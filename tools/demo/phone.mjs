@@ -151,12 +151,15 @@ const laps = async ({ page, expect, result }) => {
     const times = [];
     g.onEvent((e) => e.type === 'lapEnd' && times.push(+e.result.time.toFixed(1)));
     g.stop();
-    for (let i = 0; i < 12 * 60 * 120 && times.length < 3; i += 120) g.stepSim(120);
+    for (let i = 0; i < 12 * 60 * 120 && times.length < 3; i++) g.stepSim(1);
     const { impacts, respawns, driver } = g.stats();
+    g.stepFrames(1);
     g.run();
-    return { times, impacts, respawns, driver };
+    const text = [...document.querySelectorAll('.np-osd canvas')].map((c) => c.dataset.text);
+    return { times, impacts, respawns, driver, text };
   });
-  const { times, impacts, respawns, driver } = result.laps;
+  const { times, impacts, respawns, driver, text } = result.laps;
+  expect(!/GOLD|SILVER|BRONZE/.test(text.join(' ')), 'no medal for a lap nobody drove');
   expect(times.length === 3 && !impacts && !respawns && driver !== 'player', 'three clean laps');
 };
 

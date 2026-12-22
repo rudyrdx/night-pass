@@ -9,6 +9,7 @@ import type {
   Assists,
   CameraMount,
   CameraRig as CoreCameraRig,
+  Controls,
   FrameContext,
   Game as CoreGame,
   GameSettings as CoreGameSettings,
@@ -22,6 +23,7 @@ import type {
   Track,
   VehicleInfo,
   VehicleSim,
+  VehicleState,
 } from '../core/types';
 
 // ---------------------------------------------------------------------------
@@ -200,6 +202,23 @@ export interface RespawnPoint {
   time: number;
 }
 
+/**
+ * A lap kept as the states of the car instead of its controls. Browsers round sines and the like differently, so
+ * controls drive a car the same way only in the browser that recorded them; states look the same everywhere.
+ * Time runs on for ever: after `duration` seconds the lap comes round again. See `./demo-laps`.
+ */
+export interface StateRecording {
+  readonly duration: number;
+  /** When the car crosses the start line, seconds into the lap. */
+  readonly lineAt: number;
+  /** Writes the car as it is at `t` into `out`. Called every simulation step. */
+  sample(t: number, out: VehicleState): void;
+  /** The pedals and the stick at that time. */
+  controls(t: number, out: Controls): void;
+  /** Adds what happened after `from`, up to and including `to`. */
+  events(from: number, to: number, out: SimEvent[]): void;
+}
+
 /** The path of a lap. 30 samples a second. */
 export interface PathRecording {
   hz: number;
@@ -350,6 +369,8 @@ export interface Game extends CoreGame {
   getReplay(which?: 'best' | 'current'): ControlRecording | null;
   /** Drive a recording (or its JSON text). Throws if it belongs to another track or car. */
   playReplay(recording: ControlRecording | string): void;
+  /** Show a recorded lap round and round, without simulating anything, until somebody else drives. */
+  playStates(recording: StateRecording): void;
   /** Path of the best lap, or null. */
   readonly bestPath: PathRecording | null;
 

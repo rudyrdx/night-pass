@@ -42,7 +42,7 @@ function play(): void {
   import('../main').catch((e: unknown) => {
     window.clearInterval(watch);
     console.error('[boot] the game could not be loaded', e);
-    void page().then((p) => p.showCannotRun(String(e)));
+    void page().then((p) => p.showCannotRun(String(e), p.NOT_LOADED));
   });
 }
 

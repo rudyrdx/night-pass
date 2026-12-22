@@ -15,6 +15,8 @@ import { earned, targetRows } from './targets';
 /** How long results stay up, seconds. */
 const SECTOR_SECONDS = 2;
 const LAP_SECONDS = 4;
+/** How long the camera talks about a controller, milliseconds of real time: the game's clock stands still in a pause. */
+const NOTICE_MS = 3000;
 
 /** The camera's clock reads this when the page opens: it is always night here. */
 const CLOCK_START = { hours: 1, minutes: 12 };
@@ -28,6 +30,8 @@ export interface Osd {
   /** Once per rendered frame. */
   update(): void;
   event(e: GameEvent): void;
+  /** Say something about the controller for a moment, whatever else is going on. */
+  notice(text: string): void;
   hidden: boolean;
 }
 
@@ -55,6 +59,18 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   const origin = new Date();
   origin.setHours(CLOCK_START.hours, CLOCK_START.minutes, 0, 0);
   const now = new Date(origin);
+
+  let noticed = '';
+  let noticeTimer = 0;
+
+  /** The third line: a controller that came or went, then the demo, then why there is no sound. */
+  function writeNote(): void {
+    const silent = !!demo?.silent && game.phase !== 'title';
+    note.element.hidden = !noticed && !demo?.on && !silent;
+    if (noticed) note.set('CONTROLLER  ', [noticed, 'dim']);
+    else if (demo?.on) note.set('DEMO  ', [demoNote(demo), 'dim']);
+    else if (silent) note.set(['Press a key or click for sound', 'dim']);
+  }
 
   let state = '';
   let shownSecond = NaN;
@@ -87,6 +103,8 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   }
 
   function lapResult(r: LapResult): void {
+    // A lap the car drove by itself is no achievement: only its time.
+    if (r.driver !== 'player') return hold(LAP_SECONDS, row(`LAP ${r.number}`, clock(r.time, 2), ''));
     const had = before.lap === null ? null : earned(before.lap, game.targets);
     const won = earned(r.time, game.targets);
     const next = targetRows(game.best.lap, game.targets).find((row) => row.target && !row.beaten)?.target;
@@ -129,8 +147,7 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
       time.set(stamp(now));
     }
 
-    note.element.hidden = !demo?.on;
-    if (demo?.on) note.set('DEMO  ', [demoNote(demo), 'dim']);
+    writeNote();
 
     if (t < resultUntil) return;
     if (afterwards) return hold(LAP_SECONDS, afterwards);
@@ -188,6 +205,15 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
     element,
     update,
     event,
+    notice(text) {
+      noticed = text;
+      writeNote();
+      window.clearTimeout(noticeTimer);
+      noticeTimer = window.setTimeout(() => {
+        noticed = '';
+        writeNote();
+      }, NOTICE_MS);
+    },
     get hidden() {
       return element.hidden === true;
     },

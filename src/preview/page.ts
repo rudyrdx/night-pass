@@ -54,10 +54,13 @@ export function showChoices(pick: (map: string) => void): void {
   );
 }
 
+const NOT_HERE = 'This device cannot run the game. It needs a computer with a graphics card and a current Chrome or Edge.';
+export const NOT_LOADED = 'The game did not load. Check the connection and open the page again.';
+
 /** `detail`: what went wrong, for a report. */
-export function showCannotRun(detail = ''): void {
+export function showCannotRun(detail = '', text = NOT_HERE): void {
   show(
-    el('p', '', 'This device cannot run the game. It needs a computer with a graphics card and a current Chrome or Edge.'),
+    el('p', '', text),
     ...(detail ? [el('p', 'pv-detail', detail.slice(0, 160))] : []),
     el('footer', '', link(SOURCE_URL.replace(/^https:\/\//, ''), SOURCE_URL)),
   );

@@ -42,6 +42,7 @@ import type {
   LapStatus,
   PathRecording,
   RespawnPoint,
+  StateRecording,
 } from './api';
 import { Autopilot } from './autopilot';
 import { Environment } from './env';
@@ -101,6 +102,9 @@ const ROLL_DISTANCE = 120;
 const ROLL_SPEED = 80 / 3.6;
 const ROLL_MAX_CURVATURE = 1 / 300;
 
+/** A recorded lap is shown from this long before the line, seconds. */
+const STATES_LEAD = 2;
+
 export function createGame(deps: GameDeps): Game {
   return new NightPass(deps);
 }
@@ -142,6 +146,9 @@ class NightPass implements Game {
   private autopilot: Autopilot | null = null;
   private replay: ControlPlayer | null = null;
   private replayExact: boolean | null = null;
+  /** A lap shown from its states: the simulation stands still meanwhile, and only its state object is used. */
+  private states: StateRecording | null = null;
+  private statesTime = 0;
   /** The player's own assists while a replay uses the recorded ones. */
   private ownAssists: Assists | null = null;
 
@@ -278,7 +285,7 @@ class NightPass implements Game {
   }
 
   respawn(): void {
-    if (this.phase === 'title' || this.replay) return;
+    if (this.phase === 'title' || this.replay || this.states) return;
     this.goBack();
     this.resume();
     this.flush();
@@ -403,6 +410,24 @@ class NightPass implements Game {
     this.replayExact = null;
     this.setDriver('replay');
     this.beginRun(recording.start);
+    this.emit({ type: 'cut' });
+    this.resume();
+    this.flush();
+  }
+
+  playStates(recording: StateRecording): void {
+    this.start();
+    this.endReplay();
+    // From shortly before the line, so that the clock starts at once.
+    const from = Math.max(0, recording.lineAt + (recording.lineAt < STATES_LEAD ? recording.duration : 0) - STATES_LEAD);
+    const { state } = this.sim;
+    recording.sample(from, state);
+    this.beginRun({ s: state.s, d: state.d, speed: state.speed });
+    recording.sample(from, state);
+    this.carMoved();
+    this.states = recording;
+    this.statesTime = from;
+    this.setDriver('replay');
     this.emit({ type: 'cut' });
     this.resume();
     this.flush();
@@ -568,10 +593,14 @@ class NightPass implements Game {
   /** One simulation step of SIM_DT. Everything that affects the car happens in here. */
   private stepOnce(): void {
     const { sim, controls, timer } = this;
-    this.chooseControls();
-    this.recorder.add(controls);
     copyPose(this.now, this.before);
-    sim.step(controls);
+    if (this.states) {
+      this.showNext(this.states);
+    } else {
+      this.chooseControls();
+      this.recorder.add(controls);
+      sim.step(controls);
+    }
     copyPose(sim.state, this.now);
     this.steps++;
     this.ignition.time += SIM_DT;
@@ -595,6 +624,15 @@ class NightPass implements Game {
     }
     this.syncLap();
     if (this.replay?.done) this.finishReplay();
+  }
+
+  /** In place of a simulation step: the recorded lap one step further on. */
+  private showNext(lap: StateRecording): void {
+    const from = this.statesTime;
+    this.statesTime += SIM_DT;
+    lap.sample(this.statesTime, this.sim.state);
+    lap.controls(this.statesTime, this.controls);
+    lap.events(from, this.statesTime, this.simEvents);
   }
 
   private chooseControls(): void {
@@ -731,6 +769,14 @@ class NightPass implements Game {
 
   /** The player takes over from wherever the car is. */
   private endReplay(): void {
+    if (this.states) {
+      // The simulation knows nothing of the lap that was shown: put its car where the picture has it.
+      this.states = null;
+      const { s, d, speed } = this.sim.state;
+      this.sim.reset({ s, d, speed });
+      this.carMoved();
+      this.setDriver('player');
+    }
     if (!this.replay) return;
     this.replay = null;
     const own = this.ownAssists!;
