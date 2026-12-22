@@ -69,13 +69,15 @@ export interface ControllerSection {
 
 const LAYOUT_TEXT: Readonly<Record<PadStatus['layout'], string>> = {
   standard: 'Standard layout',
-  guessed: 'Unknown layout: this is a guess',
+  guessed: 'Guessed layout',
   player: 'Set up by you',
 };
 
 /** What a player can copy into a report: the devices exactly as the browser describes them. */
 function createReadout(pad: UiPad) {
   const text = el('pre', 'np-seen');
+  const box = el('div', 'np-readout', chars(['What the browser sees', 'dim']), text);
+  box.tabIndex = -1; // Marking the text must not take it off the screen.
   let label = 'Copy for feedback';
   const refresh = () => {
     const now = pad.describePads();
@@ -99,9 +101,17 @@ function createReadout(pad: UiPad) {
     );
   });
   refresh();
-  const stop: Stop = { ...copy, refresh() { copy.refresh!(); refresh(); } };
-  const box = el('div', 'np-readout', chars(['What the browser sees', 'dim']), text);
-  box.tabIndex = -1; // Marking the text must not take it off the screen.
+  const stop: Stop = {
+    ...copy,
+    refresh() {
+      copy.refresh!();
+      refresh();
+      // With a controller it takes room from other rows, so it goes when the cursor is on one of them.
+      const at = document.activeElement;
+      if (at && at !== document.body && !box.contains(at) && !copy.element.contains(at)) box.hidden = pad.getPad() !== null;
+    },
+  };
+  copy.element.addEventListener('focusin', () => (box.hidden = false));
   return { stop, box };
 }
 
@@ -157,6 +167,7 @@ export function createController(pad: UiPad, setUp: () => void): ControllerSecti
     if (!status) {
       stops = [readout.stop];
       readout.stop.refresh!();
+      readout.box.hidden = false;
       element.replaceChildren(
         chars('Press any button on your controller'),
         chars(['Browsers hide it until then. Keys work too.', 'dim']),
@@ -164,10 +175,8 @@ export function createController(pad: UiPad, setUp: () => void): ControllerSecti
         readout.stop.element,
         readout.box,
       );
-      element.classList.add('np-unseen');
       return;
     }
-    element.classList.remove('np-unseen');
     const { layout } = status;
     const shown = all.filter(({ info }) =>
       (!info.only || info.only === status.kind) &&
@@ -183,9 +192,9 @@ export function createController(pad: UiPad, setUp: () => void): ControllerSecti
       readout.stop,
     ];
     for (const s of stops) s.refresh?.();
+    readout.box.hidden = !readout.stop.element.contains(document.activeElement);
     element.replaceChildren(
-      chars(status.name),
-      chars([LAYOUT_TEXT[layout], 'dim']),
+      chars(`${status.name}  `, [LAYOUT_TEXT[layout], 'dim']),
       live,
       ...stops.map((s) => s.element),
       readout.box,

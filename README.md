@@ -12,7 +12,8 @@ This is an early play-test build. Please [say how it went](#feedback).
 
 ## What it needs
 
-- **A desktop browser with WebGPU.** It has only been run in Chrome on Windows. A current Edge should work too; nothing else has been tried. Without WebGPU the start screen still comes up, but the picture is plainer, has no tape look and shows a technical list in the corner. Nobody has tested driving that way.
+- **A desktop browser with WebGPU.** It has only been run in Chrome on Windows. A current Edge should work too; nothing else has been tried. A browser without a working WebGPU graphics card gets a message saying the game cannot run there.
+- **Phones and tablets get a demo, not the game.** Opening the link on a phone offers the two maps and then shows the game driving itself, drifting round a full lap, at the lowest quality. It has only been tried with phone emulation in desktop Chrome, never on a real phone, and it downloads about 40 MB once a map is chosen. On a computer, "Watch demo" on the standby screen, or `?demo=1` in the address, shows the same lap.
 - **A graphics card around an NVIDIA GTX 1060 6 GB.** It is designed for that card at 1920x1080 and 72 frames a second. Whether it reaches that has not been measured properly yet.
 
 If it runs slowly, try https://rudyrdx.github.io/night-pass/?quality=low, which leaves out some shadows and reflections.
@@ -49,7 +50,7 @@ Switch with "Map" on the pause screen, or open the city directly: https://rudyrd
 
 - The steering was reworked just before this build and has hardly been driven by hand.
 - The sound has been checked with measurements, not yet by ear.
-- No real controller has been tried, only simulated ones.
+- No real controller has been tried, only simulated ones. Controllers and wheels with an unknown layout get a guessed layout and a guided set-up on the pause screen; "Copy for feedback" there copies what the browser sees, which is the most useful thing to paste into a report.
 - The lap times to beat are provisional.
 - The scenery on both maps is still being worked on.
 

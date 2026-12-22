@@ -152,8 +152,10 @@
 .np-centred::after { content: ''; position: absolute; left: calc(50% - 1px); top: 0; width: 2px; height: 100%; background: var(--ink); }
 .np-centred > i { left: 50%; width: 50%; }
 
-/* What the browser reports, as text that can be marked and copied. With a controller only while it is wanted. */
-.np-controller:not(.np-unseen) > :not(:focus-within) + .np-readout:not(:focus-within) { display: none; }
+/* Many rows: a little closer together, so that the way back to the car stays on the screen. */
+.np-controller > .np-row { height: calc(var(--char) * 1.15); }
+
+/* What the browser reports, as text that can be marked and copied. */
 .np-readout:focus { outline: 0; }
 .np-seen {
   margin: calc(var(--char) * 0.2) 0 0;
