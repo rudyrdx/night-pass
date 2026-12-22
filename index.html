@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Night Pass</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+      canvas#view { display: block; width: 100vw; height: 100vh; }
+      /* The interface sets pointer-events on its own panels; the layer itself must let the mouse through. */
+      #ui { position: fixed; inset: 0; pointer-events: none; }
+      /* The interface is built before the scene has warmed up; it stays out of sight until the boot ends, so its text and the loading line never overlap. */
+      #ui.booting { visibility: hidden; }
+      /*
+       * Shown from the first painted frame, before any script has loaded: the page must never be
+       * plain black while the game loads. main.ts names the stage in #boot-stage and removes the
+       * block when the boot has finished. Styled like the camera's own burned-in text.
+       */
+      #boot-line {
+        position: fixed; left: 3.2vw; top: 3.4vh; z-index: 40; pointer-events: none;
+        font: 500 clamp(13px, 2.4vh, 28px)/1.4 ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+        letter-spacing: 0.08em; color: #e9e6dc; white-space: pre;
+        text-shadow: 0 0 2px #000, 0 0 5px rgba(0, 0, 0, 0.9);
+      }
+      #boot-line .dim { color: #a9a69c; }
+      #boot-line .blink { animation: boot-blink 1.1s steps(1) infinite; }
+      @keyframes boot-blink { 50% { opacity: 0; } }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="ui" class="booting"></div>
+    <div id="boot-line">NIGHT PASS
+<span class="dim">STBY  LOADING </span><span id="boot-stage">GAME</span><span class="blink"> _</span></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

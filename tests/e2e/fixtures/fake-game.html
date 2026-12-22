@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>harness fixture: fake-game</title>
+<!-- A stand-in for the game with the same window.__game (GameHook in src/game/api.ts), so that
+     drive.mjs and bench.mjs can be tested without it. Query: hitch=<ms> blocks the page for that
+     long every 2 s; load=<n> draws n times more; idle=1 ignores the autopilot; pause=<s> pauses itself. -->
+<style>html, body { margin: 0; height: 100%; background: #000 } canvas { display: block; width: 100vw; height: 100vh }</style>
+<canvas id="view"></canvas>
+<script type="module" src="./fake-game.js"></script>

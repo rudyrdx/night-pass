@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Night Pass: weather</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+      canvas { display: block; width: 100vw; height: 100vh; }
+      #panel { position: fixed; left: 12px; bottom: 10px; color: #9a9a9a; font: 12px/1.7 ui-monospace, monospace; }
+      #panel input { width: 160px; vertical-align: middle; }
+      #panel.off { display: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="panel"></div>
+    <script type="module" src="/src/weather/demo.ts"></script>
+  </body>
+</html>

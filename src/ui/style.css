@@ -1,0 +1,166 @@
+.np-ui {
+  --ink: #ebebeb;
+  /* Height of a line of camera text while driving; its capitals are 9/17 of that. */
+  --char: clamp(20px, min(3.1vh, 2.4vw), 68px);
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  color: var(--ink);
+  pointer-events: none;
+  user-select: none;
+}
+.np-ui [hidden] { display: none !important; }
+.np-ui * { box-sizing: border-box; }
+.np-ui button {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.np-ui :focus-visible { outline: 0; } /* The cursor mark shows where you are. */
+
+.np-chars {
+  display: block;
+  height: var(--char);
+  /* The raster has a margin of 3 units in 17; pull it back so letters sit on the edge. */
+  margin-left: calc(var(--char) * -3 / 17);
+}
+
+.np-loading > .np-osd { display: none; }
+
+/* ---- While driving ---- */
+
+.np-block { position: absolute; left: 3.4vw; top: 3.4vh; }
+.np-block > div, .np-rec { display: flex; align-items: center; }
+.np-startkeys, .np-panel { --char: clamp(16px, min(2.5vh, 1.4vw), 56px); }
+
+/* Recording: a small red lamp. Paused: two bars. Before the start: standby. */
+.np-lamp {
+  width: calc(var(--char) * 0.3);
+  height: calc(var(--char) * 0.3);
+  margin: 0 calc(var(--char) * 0.45) 0 calc(var(--char) * 0.55);
+  border-radius: 50%;
+  background: #e0402e;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.7);
+}
+[data-state='recording'] .np-lamp { animation: np-blink 1s steps(1) infinite; }
+[data-state='paused'] .np-lamp {
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--ink) 34%, #000 34% 66%, var(--ink) 66%);
+}
+[data-state='standby'] .np-rec,
+.np-osd:not([data-state='standby']) .np-stby { display: none; }
+.np-stby { margin-left: calc(var(--char) * 0.35); }
+@keyframes np-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-state='recording'] .np-lamp { animation: none; }
+}
+
+/* ---- Before the start ---- */
+
+.np-start { position: absolute; inset: 0; pointer-events: auto; cursor: pointer; }
+.np-corner { position: absolute; left: 3.4vw; bottom: 3.4vh; }
+.np-corner > h1 { margin: 0 0 0.6vh; }
+.np-corner > h1 > .np-chars { --char: clamp(34px, min(6.2vh, 4.8vw), 136px); }
+.np-startkeys { margin-top: 2vh; }
+
+/* ---- Pause ---- */
+
+.np-panel {
+  position: absolute;
+  inset: 0;
+  padding: 15vh 3.4vw 6vh;
+  background: rgb(0 0 0 / 0.66);
+  pointer-events: auto;
+}
+/* Changing how the picture looks: let it be seen. The letters have their own dark edge. */
+.np-pause:has(.np-look:focus-within) { background: rgb(0 0 0 / 0.12); }
+.np-pause { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4vh 5vw; overflow-y: auto; }
+.np-keylist > .np-chars, .np-times > .np-chars, .np-bench > div > .np-chars { margin-bottom: 0.45vh; }
+.np-gap { height: calc(var(--char) * 0.8); }
+
+.np-settings { width: 29vw; min-width: 330px; --label: calc(var(--char) * 7.6); }
+/* With a controller's settings in the column: their labels are longer. A character is 9/17 of a line wide. */
+.np-wide { column-gap: 3.5vw; }
+.np-wide > .np-settings { width: 36vw; min-width: 470px; --label: calc(var(--char) * (var(--label-length) * 9 + 14) / 17); }
+.np-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--label) 1fr calc(var(--char) * 2.8);
+  align-items: center;
+  height: calc(var(--char) * 1.45);
+  opacity: 0.72;
+}
+.np-row:focus-within { opacity: 1; }
+.np-row > .np-cursor { position: absolute; left: calc(var(--char) * -0.75); display: none; }
+.np-row:focus-within > .np-cursor { display: block; }
+.np-row > .np-chars:last-child { justify-self: end; }
+.np-row > button:nth-child(2) { grid-column: 1 / 4; }
+.np-track { margin: calc(var(--char) * -0.3) 0 calc(var(--char) * 0.25) var(--label); overflow: hidden; }
+
+.np-row input {
+  appearance: none;
+  width: 100%;
+  height: var(--char);
+  margin: 0;
+  background: none;
+  cursor: pointer;
+}
+.np-row input::-webkit-slider-runnable-track {
+  height: 2px;
+  background: linear-gradient(to right, var(--ink) var(--fill), rgb(235 235 235 / 0.3) var(--fill));
+}
+.np-row input::-webkit-slider-thumb {
+  appearance: none;
+  width: calc(var(--char) * 0.22);
+  height: calc(var(--char) * 0.56);
+  margin-top: calc(1px - var(--char) * 0.28);
+  background: var(--ink);
+}
+
+/* The controller: its name, a readout, its settings, and one line about the one being changed. */
+.np-live {
+  display: grid;
+  grid-template-columns: var(--label) 1fr auto;
+  align-items: center;
+  margin: calc(var(--char) * 0.15) 0;
+}
+.np-bar {
+  position: relative;
+  height: calc(var(--char) * 0.5);
+  margin-right: calc(var(--char) * 0.4);
+  background: linear-gradient(rgb(235 235 235 / 0.3), rgb(235 235 235 / 0.3)) center / 100% 1px no-repeat;
+}
+.np-bar > i { position: absolute; left: 0; width: 100%; transform: scaleX(0); transform-origin: left; }
+.np-raw { top: 0; height: 30%; background: #a9a9a4; }
+.np-out { bottom: 0; height: 40%; background: var(--ink); }
+.np-centred::after { content: ''; position: absolute; left: calc(50% - 1px); top: 0; width: 2px; height: 100%; background: var(--ink); }
+.np-centred > i { left: 50%; width: 50%; }
+
+/* ---- Credits and benchmark ---- */
+
+.np-credits, .np-bench { background: rgb(0 0 0 / 0.86); }
+.np-credits { display: flex; flex-direction: column; align-items: flex-start; gap: 3vh; }
+.np-scroll {
+  overflow-y: auto;
+  width: 100%;
+  max-width: 100em;
+  font: clamp(12px, 1.45vh, 30px) / 1.45 Consolas, 'Cascadia Mono', Menlo, monospace;
+  user-select: text;
+  scrollbar-width: thin;
+  scrollbar-color: #6b6b66 transparent;
+}
+.np-scroll table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.np-scroll p { margin: 0 0 2em; }
+.np-scroll table + table { margin-top: 2em; }
+.np-scroll caption { text-align: left; padding-bottom: 0.4em; }
+.np-scroll th, .np-scroll caption { font-weight: 400; color: #a9a9a4; }
+.np-scroll th, .np-scroll td { padding: 0.15em 2em 0.15em 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.np-scroll th:nth-child(1) { width: 32%; }
+.np-scroll th:nth-child(2) { width: 22%; }
+.np-scroll th:nth-child(3) { width: 12%; }
+.np-scroll a { color: inherit; text-underline-offset: 0.2em; text-decoration-color: rgb(235 235 235 / 0.45); }
+.np-scroll a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }

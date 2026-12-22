@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["../../src/sim", "../../src/core/types.ts", "../../tests/sim", "."],
+  "exclude": []
+}

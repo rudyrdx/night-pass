@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>harness fixture: webgl</title>
+<!-- Deliberately shaped page used by tests/e2e/run.mjs. Draws with WebGL2 instead of WebGPU: must fail. -->
+<style>html, body { margin: 0; height: 100%; background: #000 } canvas { display: block; width: 100vw; height: 100vh }</style>
+<canvas id="view"></canvas>
+<script type="module">
+  const gl = document.querySelector("canvas").getContext("webgl2");
+  const f = (t) => { gl.clearColor(Math.sin(t / 500) ** 2, 0.4, 0.2, 1); gl.clear(gl.COLOR_BUFFER_BIT); requestAnimationFrame(f); };
+  requestAnimationFrame(f);
+  window.__ready = true;
+</script>

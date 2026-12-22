@@ -1,0 +1,236 @@
+/**
+ * Where the glass is, in the car's body frame, and how a pixel finds the point
+ * of glass it looks through.
+ *
+ * The windscreen water is drawn in one full-screen pass after everything else,
+ * so the glass is not rasterised: each pixel intersects its view ray with three
+ * simple surfaces (a gently bent windscreen and two flat side windows).
+ *
+ * PANE COORDINATES (metres on the glass, used by the water simulation too)
+ *   windscreen   a = to the right,   b = up the slope from the bottom edge
+ *   side windows a = to the rear from the front edge, b = up from the bottom
+ *
+ * WATER MAP ATLAS (2048 x 1152, y down): windscreen on top, left and right side
+ * windows next to each other below it.
+ */
+import { Matrix3, Matrix4, Quaternion, Vector2, Vector3, type Node } from 'three/webgpu';
+import { float, renderGroup, select, uniform, vec2, vec3 } from 'three/tsl';
+import { SIDE, WINDSCREEN, windscreenPoint, WIPERS } from '../car/layout';
+import type { CameraState, Pose, Vec3 } from '../core/types';
+
+export interface WiperSpec {
+  /** Pivot in windscreen coordinates (a, b), metres. Usually just below the glass. */
+  pivot: [number, number];
+  /** Inner and outer end of the rubber, metres from the pivot. */
+  inner: number;
+  outer: number;
+  /** Angle at env.wiper = 0 and = 1, radians, counter-clockwise from +a as the driver sees it. */
+  parkAngle: number;
+  endAngle: number;
+}
+
+export interface GlassSpec {
+  /** Middle of the bottom edge of the windscreen, body frame. */
+  origin: [number, number, number];
+  /** Slope: angle between the glass and the horizontal, radians. */
+  rake: number;
+  /** Half width at the bottom and at the top, and length up the slope, metres. */
+  halfWidthBottom: number;
+  halfWidthTop: number;
+  height: number;
+  /** How far the glass falls back from its middle: metres of sag = bend * a^2. */
+  bend: number;
+  wipers: [WiperSpec, WiperSpec];
+  side: {
+    /** Distance of the lower edge from the car's centre line, and its height, body frame. */
+    x: number;
+    y: number;
+    /** Front edge of the window (z), its length to the rear and its height, metres. */
+    frontZ: number;
+    length: number;
+    height: number;
+    /** How far the window leans inwards, radians. */
+    lean: number;
+  };
+}
+
+/**
+ * The glass of our car, from the cabin's own layout numbers, so the water, the
+ * wiper blades and the pillars agree. The mesh bows; `bend` is fitted to it.
+ */
+export const DEFAULT_GLASS: GlassSpec = (() => {
+  const lo: Vec3 = [0, 0, 0];
+  const hi: Vec3 = [0, 0, 0];
+  const p: Vec3 = [0, 0, 0];
+  windscreenPoint(0, 0, lo);
+  windscreenPoint(0, 1, hi);
+  const dy = hi[1] - lo[1];
+  const dz = hi[2] - lo[2];
+  const height = Math.hypot(dy, dz);
+  let num = 0;
+  let den = 0;
+  for (let j = 0; j <= 4; j++) {
+    for (let i = 1; i <= 8; i++) {
+      windscreenPoint(i / 8, j / 4, p);
+      const sag = -((p[1] - lo[1]) * dz - (p[2] - lo[2]) * dy) / height;
+      num += sag * p[0] * p[0];
+      den += p[0] ** 4;
+    }
+  }
+  const wiper = (w: (typeof WIPERS)[number]): WiperSpec => ({
+    pivot: [w.a, w.b],
+    inner: w.inner,
+    outer: w.outer,
+    parkAngle: w.park,
+    endAngle: w.end,
+  });
+  const sideLean = Math.atan2(SIDE.x0 - SIDE.x1, SIDE.y1 - SIDE.y0);
+  return {
+    origin: lo,
+    rake: Math.atan2(dy, dz),
+    halfWidthBottom: WINDSCREEN.halfWidthBottom,
+    halfWidthTop: WINDSCREEN.halfWidthTop,
+    height,
+    bend: num / den,
+    wipers: [wiper(WIPERS[0]), wiper(WIPERS[1])],
+    side: { x: SIDE.x0, y: SIDE.y0, frontZ: SIDE.front[0], length: SIDE.rearEnd[0] - SIDE.front[0], height: (SIDE.y1 - SIDE.y0) / Math.cos(sideLean), lean: sideLean },
+  };
+})();
+
+export const ATLAS_WIDTH = 2048;
+export const ATLAS_HEIGHT = 1152;
+
+/** One pane's place in the atlas: pane metres -> atlas uv is `uv = off + (a, b) * scale`. */
+export interface PaneRect {
+  /** Pane metres covered: a from a0 to a1, b from b0 to b1. */
+  a0: number;
+  a1: number;
+  b0: number;
+  b1: number;
+  /** Atlas uv (y down) of a0 and b0, and uv per metre. */
+  offU: number;
+  offV: number;
+  scaleU: number;
+  scaleV: number;
+}
+
+function pane(a0: number, a1: number, b0: number, b1: number, x: number, y: number, w: number, h: number): PaneRect {
+  const scaleU = w / ATLAS_WIDTH / (a1 - a0);
+  const scaleV = -h / ATLAS_HEIGHT / (b1 - b0);
+  return { a0, a1, b0, b1, offU: x / ATLAS_WIDTH - a0 * scaleU, offV: (y + h) / ATLAS_HEIGHT - b0 * scaleV, scaleU, scaleV };
+}
+
+export function paneRects(spec: GlassSpec): [PaneRect, PaneRect, PaneRect] {
+  const half = Math.max(spec.halfWidthBottom, spec.halfWidthTop) + 0.03;
+  const s = spec.side;
+  return [
+    pane(-half, half, -0.02, spec.height + 0.02, 0, 0, 2048, 768),
+    pane(0, s.length, 0, s.height, 0, 768, 1024, 384),
+    pane(0, s.length, 0, s.height, 1024, 768, 1024, 384),
+  ];
+}
+
+const inverse = new Matrix4();
+const cameraMatrix = new Matrix4();
+const qa = new Quaternion();
+const qb = new Quaternion();
+const va = new Vector3();
+const one = new Vector3(1, 1, 1);
+
+export class Glass {
+  readonly panes: [PaneRect, PaneRect, PaneRect];
+  /** Rotation from view space to the body frame, and the eye in the body frame. */
+  readonly bodyFromView = uniform(new Matrix3()).setGroup(renderGroup);
+  readonly eye = uniform(new Vector3()).setGroup(renderGroup);
+  /** Half size of the image plane at distance 1. */
+  readonly tanHalf = uniform(new Vector2(1, 1)).setGroup(renderGroup);
+
+  constructor(readonly spec: GlassSpec) {
+    this.panes = paneRects(spec);
+  }
+
+  /** Call once per frame. `aspect` = width / height of the image. */
+  update(camera: CameraState, pose: Pose, aspect: number): void {
+    const c = camera.position;
+    const o = camera.orientation;
+    const p = pose.position;
+    const r = pose.orientation;
+    cameraMatrix.compose(va.set(c[0], c[1], c[2]), qa.set(o[0], o[1], o[2], o[3]), one);
+    inverse.compose(va.set(p[0], p[1], p[2]), qb.set(r[0], r[1], r[2], r[3]), one).invert().multiply(cameraMatrix);
+    this.bodyFromView.value.setFromMatrix4(inverse);
+    this.eye.value.setFromMatrixPosition(inverse);
+    const t = Math.tan(camera.fovY / 2);
+    this.tanHalf.value.set(t * aspect, t);
+  }
+
+  /**
+   * TSL, call inside an Fn. For the pixel at `uv` (0..1, y down):
+   *   t        distance to the glass along the view axis, comparable with viewDistance()
+   *   ab       pane coordinates of the hit, metres
+   *   atlas    where that is in the water map
+   *   front    1 on the windscreen, 0 on a side window
+   *   axisA/B  view-space x, y of the pane's two axes (to turn slopes into image offsets)
+   */
+  hit(uv: Node<'vec2'>) {
+    const s = this.spec;
+    const sin = Math.sin(s.rake);
+    const cos = Math.cos(s.rake);
+    const up = vec3(0, sin, cos);
+    const normal = vec3(0, cos, -sin);
+    const ndc = vec2(uv.x.mul(2).sub(1), uv.y.mul(-2).add(1));
+    const view = vec3(ndc.mul(this.tanHalf), -1);
+    const dir = this.bodyFromView.mul(view).toVar();
+    const o = this.eye.sub(vec3(...s.origin)).toVar();
+
+    // Windscreen: a plane, then two corrections for its bend.
+    const dn = dir.dot(normal).toVar();
+    const on = o.dot(normal).toVar();
+    const safe = select(dn.greaterThan(1e-4), dn, float(1e-4));
+    const t = on.negate().div(safe).toVar();
+    for (let i = 0; i < 2; i++) {
+      const a = o.x.add(dir.x.mul(t));
+      t.assign(a.mul(a).mul(-s.bend).sub(on).div(safe));
+    }
+    const tFront = select(dn.greaterThan(1e-4).and(t.greaterThan(0)), t, float(1e4)).toVar();
+    const frontAB = vec2(o.x.add(dir.x.mul(t)), o.add(dir.mul(t)).dot(up)).toVar();
+
+    // Side windows: mirror the ray so that both are the right-hand one.
+    const right = dir.x.greaterThan(0).toVar();
+    const flip = select(right, float(1), float(-1));
+    const sl = Math.sin(s.side.lean);
+    const cl = Math.cos(s.side.lean);
+    const od = vec3(this.eye.x.mul(flip).sub(s.side.x), this.eye.y.sub(s.side.y), this.eye.z.sub(s.side.frontZ)).toVar();
+    const dd = vec3(dir.x.mul(flip), dir.y, dir.z).toVar();
+    const denom = dd.x.mul(cl).add(dd.y.mul(sl)).toVar();
+    const tSide = od.x.mul(cl).add(od.y.mul(sl)).negate().div(denom.max(1e-4)).toVar();
+    const tSideOk = select(denom.greaterThan(1e-4).and(tSide.greaterThan(0)), tSide, float(1e4)).toVar();
+    const hs = od.add(dd.mul(tSide));
+    const sideAB = vec2(hs.z, hs.x.mul(-sl).add(hs.y.mul(cl))).toVar();
+
+    const front = tFront.lessThan(tSideOk).toVar();
+    const ab = select(front, frontAB, sideAB).toVar();
+    const [p0, p1, p2] = this.panes;
+    const off = select(front, vec2(p0.offU, p0.offV), select(right, vec2(p2.offU, p2.offV), vec2(p1.offU, p1.offV)));
+    const scale = select(front, vec2(p0.scaleU, p0.scaleV), vec2(p1.scaleU, p1.scaleV));
+    const rectMin = select(front, vec2(p0.a0, p0.b0), vec2(p1.a0, p1.b0));
+    const rectMax = select(front, vec2(p0.a1, p0.b1), vec2(p1.a1, p1.b1));
+    const inside = ab.x.greaterThan(rectMin.x).and(ab.x.lessThan(rectMax.x)).and(ab.y.greaterThan(rectMin.y)).and(ab.y.lessThan(rectMax.y));
+
+    // Body axes seen from the camera: transpose of a rotation = its inverse.
+    const column = (i: number) => (this.bodyFromView as unknown as { element(i: number): Node<'vec3'> }).element(i);
+    const toView = (axis: Node<'vec3'>): Node<'vec2'> =>
+      vec2(column(0).dot(axis), column(1).dot(axis)) as unknown as Node<'vec2'>;
+    const axisA = select(front, toView(vec3(1, 0, 0)), toView(vec3(0, 0, 1)));
+    const axisB = select(front, toView(up), toView(vec3(flip.mul(-sl), cl, 0)));
+
+    return {
+      t: tFront.min(tSideOk).toVar(),
+      ab,
+      atlas: off.add(ab.mul(scale)).toVar(),
+      front: select(front, float(1), float(0)).toVar(),
+      inside: select(inside, float(1), float(0)).toVar(),
+      axisA: axisA.toVar(),
+      axisB: axisB.toVar(),
+    };
+  }
+}

@@ -1,0 +1,687 @@
+{
+  "version": 1,
+  "textures": {
+    "asphalt_02": {
+      "role": "road",
+      "res": "2k",
+      "sizeM": [
+        3,
+        3
+      ],
+      "maps": {
+        "diff": {
+          "file": "asphalt_02/asphalt_02_diff_2k.jpg",
+          "bytes": 3075676,
+          "md5": "336af399fd98a39ab986d8b3bf73b4ff",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/asphalt_02/asphalt_02_diff_2k.jpg",
+          "width": 2048,
+          "height": 2048
+        },
+        "nor_gl": {
+          "file": "asphalt_02/asphalt_02_nor_gl_2k.jpg",
+          "bytes": 4943950,
+          "md5": "77ebd1cc0b020ccaa1c6b58f103d1f75",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/asphalt_02/asphalt_02_nor_gl_2k.jpg",
+          "width": 2048,
+          "height": 2048
+        },
+        "arm": {
+          "file": "asphalt_02/asphalt_02_arm_2k.jpg",
+          "bytes": 1299186,
+          "md5": "152c0fb79ad6f33040b79779fea98664",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/asphalt_02/asphalt_02_arm_2k.jpg",
+          "width": 2048,
+          "height": 2048
+        }
+      },
+      "note": "Weathered grey asphalt, coarse aggregate, fine cracks.",
+      "source": "https://polyhaven.com/a/asphalt_02",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license",
+      "albedo": {
+        "mean": 0.1138,
+        "p05": 0.0342,
+        "p95": 0.2796,
+        "rgb": [
+          0.1162,
+          0.1143,
+          0.102
+        ],
+        "plausible": [
+          0.04,
+          0.12
+        ],
+        "flag": null
+      }
+    },
+    "asphalt_04": {
+      "role": "road",
+      "res": "2k",
+      "sizeM": [
+        4.04,
+        4.04
+      ],
+      "maps": {
+        "diff": {
+          "file": "asphalt_04/asphalt_04_diff_2k.jpg",
+          "bytes": 3999385,
+          "md5": "a9c6f84cfd568368607898351fce9b51",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/asphalt_04/asphalt_04_diff_2k.jpg",
+          "width": 2048,
+          "height": 2048
+        },
+        "nor_gl": {
+          "file": "asphalt_04/asphalt_04_nor_gl_2k.jpg",
+          "bytes": 4581129,
+          "md5": "7c908104ea09ed7749d287a85bdae485",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/asphalt_04/asphalt_04_nor_gl_2k.jpg",
+          "width": 2048,
+          "height": 2048
+        },
+        "arm": {
+          "file": "asphalt_04/asphalt_04_arm_2k.jpg",
+          "bytes": 2548131,
+          "md5": "86aa0c868aa1a4c3a0bc0e96732b506a",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/asphalt_04/asphalt_04_arm_2k.jpg",
+          "width": 2048,
+          "height": 2048
+        }
+      },
+      "note": "Worn, discoloured asphalt with fine aggregate.",
+      "source": "https://polyhaven.com/a/asphalt_04",
+      "authors": [
+        "Jenelle van Heerden",
+        "Sergej Majboroda"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license",
+      "albedo": {
+        "mean": 0.23,
+        "p05": 0.1407,
+        "p95": 0.3745,
+        "rgb": [
+          0.2434,
+          0.2275,
+          0.2154
+        ],
+        "plausible": [
+          0.04,
+          0.12
+        ],
+        "flag": "too bright"
+      }
+    },
+    "asphalt_06": {
+      "role": "road",
+      "res": "2k",
+      "sizeM": [
+        3,
+        3
+      ],
+      "maps": {
+        "diff": {
+          "file": "asphalt_06/asphalt_06_diff_2k.jpg",
+          "bytes": 3588718,
+          "md5": "0a3cafc1d71b794577bb837006a1b460",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/asphalt_06/asphalt_06_diff_2k.jpg",
+          "width": 2048,
+          "height": 2048
+        },
+        "nor_gl": {
+          "file": "asphalt_06/asphalt_06_nor_gl_2k.jpg",
+          "bytes": 3952618,
+          "md5": "35a0a4079ea9128e3722d40bf94616d0",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/asphalt_06/asphalt_06_nor_gl_2k.jpg",
+          "width": 2048,
+          "height": 2048
+        },
+        "arm": {
+          "file": "asphalt_06/asphalt_06_arm_2k.jpg",
+          "bytes": 1946290,
+          "md5": "cf3e294f15c2c8c850e6a2d980d43c11",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/asphalt_06/asphalt_06_arm_2k.jpg",
+          "width": 2048,
+          "height": 2048
+        }
+      },
+      "note": "Dirty, scuffed asphalt.",
+      "source": "https://polyhaven.com/a/asphalt_06",
+      "authors": [
+        "Jan Martens"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license",
+      "albedo": {
+        "mean": 0.2745,
+        "p05": 0.2173,
+        "p95": 0.3458,
+        "rgb": [
+          0.3108,
+          0.2696,
+          0.2157
+        ],
+        "plausible": [
+          0.04,
+          0.12
+        ],
+        "flag": "too bright"
+      }
+    },
+    "concrete_layers_02": {
+      "role": "concrete-wall",
+      "res": "1k",
+      "sizeM": [
+        2,
+        2
+      ],
+      "maps": {
+        "diff": {
+          "file": "concrete_layers_02/concrete_layers_02_diff_1k.jpg",
+          "bytes": 598800,
+          "md5": "d308cd7bb23bcf1208d37d4ba670c2e6",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_layers_02/concrete_layers_02_diff_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "nor_gl": {
+          "file": "concrete_layers_02/concrete_layers_02_nor_gl_1k.jpg",
+          "bytes": 734532,
+          "md5": "7706ee74f02099fda216a1815cf037eb",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_layers_02/concrete_layers_02_nor_gl_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "arm": {
+          "file": "concrete_layers_02/concrete_layers_02_arm_1k.jpg",
+          "bytes": 509499,
+          "md5": "41cf57c26706eaa048ea639c7b18b90f",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_layers_02/concrete_layers_02_arm_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        }
+      },
+      "note": "Grey board-marked concrete, stained, horizontal formwork lines. Seams run horizontally, so keep V vertical.",
+      "source": "https://polyhaven.com/a/concrete_layers_02",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license",
+      "albedo": {
+        "mean": 0.1971,
+        "p05": 0.1507,
+        "p95": 0.2508,
+        "rgb": [
+          0.2069,
+          0.1963,
+          0.1768
+        ],
+        "plausible": [
+          0.2,
+          0.4
+        ],
+        "flag": "too dark"
+      }
+    },
+    "dark_rock_02": {
+      "role": "rock-face",
+      "res": "1k",
+      "sizeM": [
+        2.001,
+        2.001
+      ],
+      "maps": {
+        "diff": {
+          "file": "dark_rock_02/dark_rock_02_diff_1k.jpg",
+          "bytes": 592452,
+          "md5": "92e53acc3f9878b525d0234d8c51fadf",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_rock_02/dark_rock_02_diff_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "nor_gl": {
+          "file": "dark_rock_02/dark_rock_02_nor_gl_1k.jpg",
+          "bytes": 1028835,
+          "md5": "ddae04d066a75ff94b7dd34e8c0f9b74",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_rock_02/dark_rock_02_nor_gl_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "arm": {
+          "file": "dark_rock_02/dark_rock_02_arm_1k.jpg",
+          "bytes": 660892,
+          "md5": "bfb86b730d4a917a55b7e98e843edaa1",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_rock_02/dark_rock_02_arm_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        }
+      },
+      "note": "Dark layered rock with strong relief; already reads as wet. Its diagonal crack repeats every tile: scale up and break up with generated/variation.",
+      "source": "https://polyhaven.com/a/dark_rock_02",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license",
+      "albedo": {
+        "mean": 0.0358,
+        "p05": 0.0235,
+        "p95": 0.0496,
+        "rgb": [
+          0.0435,
+          0.0345,
+          0.0256
+        ],
+        "plausible": [
+          0.1,
+          0.3
+        ],
+        "flag": "too dark"
+      }
+    },
+    "rusty_metal_sheet": {
+      "role": "painted-metal",
+      "res": "1k",
+      "sizeM": [
+        2,
+        2
+      ],
+      "maps": {
+        "diff": {
+          "file": "rusty_metal_sheet/rusty_metal_sheet_diff_1k.jpg",
+          "bytes": 793031,
+          "md5": "ccbfebdd62b6d021d1b3f890ab0e5a6d",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_sheet/rusty_metal_sheet_diff_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "nor_gl": {
+          "file": "rusty_metal_sheet/rusty_metal_sheet_nor_gl_1k.jpg",
+          "bytes": 409291,
+          "md5": "ace5dbc3f612ed8f46e70a0bef3c162e",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_sheet/rusty_metal_sheet_nor_gl_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "arm": {
+          "file": "rusty_metal_sheet/rusty_metal_sheet_arm_1k.jpg",
+          "bytes": 732574,
+          "md5": "a91f97aaae115b5c3e86a17f9ffbd45b",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_sheet/rusty_metal_sheet_arm_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        }
+      },
+      "albedo": {
+        "mean": 0.1587,
+        "p05": 0.1178,
+        "p95": 0.1875,
+        "rgb": [
+          0.1856,
+          0.1572,
+          0.0934
+        ],
+        "plausible": null,
+        "flag": null
+      },
+      "note": "Blue-grey painted sheet with rust bloom, nearly flat normals, metal channel 0, roughness high (mean 0.82). Not for the guard rails: use galvanised_steel.",
+      "source": "https://polyhaven.com/a/rusty_metal_sheet",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license"
+    },
+    "rusty_metal_04": {
+      "role": "rusty-metal",
+      "res": "1k",
+      "sizeM": [
+        2,
+        2
+      ],
+      "maps": {
+        "diff": {
+          "file": "rusty_metal_04/rusty_metal_04_diff_1k.jpg",
+          "bytes": 938338,
+          "md5": "91832efd8e5896387e2af18a5b49b895",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_diff_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "nor_gl": {
+          "file": "rusty_metal_04/rusty_metal_04_nor_gl_1k.jpg",
+          "bytes": 896980,
+          "md5": "25f7f28b3546391532a5567b86e65aeb",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_nor_gl_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "arm": {
+          "file": "rusty_metal_04/rusty_metal_04_arm_1k.jpg",
+          "bytes": 787679,
+          "md5": "279a6d62861e32e4ee43cce84b932e43",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_arm_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        }
+      },
+      "note": "Dark rust with bare pale metal showing through; the metal channel is a real mask here.",
+      "source": "https://polyhaven.com/a/rusty_metal_04",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license",
+      "albedo": {
+        "mean": 0.0795,
+        "p05": 0.0158,
+        "p95": 0.223,
+        "rgb": [
+          0.1063,
+          0.0739,
+          0.0564
+        ],
+        "plausible": null,
+        "flag": null
+      }
+    },
+    "gravel_stones": {
+      "role": "gravel",
+      "res": "1k",
+      "sizeM": [
+        2,
+        2
+      ],
+      "maps": {
+        "diff": {
+          "file": "gravel_stones/gravel_stones_diff_1k.jpg",
+          "bytes": 802344,
+          "md5": "0e04ba65c86cbc55554877bad6a40354",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravel_stones/gravel_stones_diff_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "nor_gl": {
+          "file": "gravel_stones/gravel_stones_nor_gl_1k.jpg",
+          "bytes": 1485214,
+          "md5": "ae11c45b9bf93346c4b521ab02ec165d",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravel_stones/gravel_stones_nor_gl_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "arm": {
+          "file": "gravel_stones/gravel_stones_arm_1k.jpg",
+          "bytes": 1051915,
+          "md5": "c59176ad39cf572390a45463d94bc789",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravel_stones/gravel_stones_arm_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        }
+      },
+      "note": "Dark grey crushed stone, neutral colour, strong normals.",
+      "source": "https://polyhaven.com/a/gravel_stones",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license",
+      "albedo": {
+        "mean": 0.0798,
+        "p05": 0.0497,
+        "p95": 0.1341,
+        "rgb": [
+          0.0809,
+          0.0799,
+          0.0752
+        ],
+        "plausible": [
+          0.1,
+          0.3
+        ],
+        "flag": "too dark"
+      }
+    },
+    "concrete": {
+      "role": "tunnel-lining",
+      "res": "1k",
+      "sizeM": [
+        4,
+        4
+      ],
+      "maps": {
+        "diff": {
+          "file": "concrete/concrete_diff_1k.jpg",
+          "bytes": 543902,
+          "md5": "795b1fbb460fb38d29c5859ff2c4b5d4",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_diff_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "nor_gl": {
+          "file": "concrete/concrete_nor_gl_1k.jpg",
+          "bytes": 114447,
+          "md5": "17d4bd534e153db3ff469fdfc4484355",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_nor_gl_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        },
+        "arm": {
+          "file": "concrete/concrete_arm_1k.jpg",
+          "bytes": 123414,
+          "md5": "e53e32dabc5ba580141ed8221654d4c0",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_arm_1k.jpg",
+          "width": 1024,
+          "height": 1024
+        }
+      },
+      "note": "Sooty concrete with vertical casting joints, 4 m tile, medium roughness (mean 0.51). Joints run vertically, so keep V vertical.",
+      "source": "https://polyhaven.com/a/concrete",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license",
+      "albedo": {
+        "mean": 0.1521,
+        "p05": 0.0703,
+        "p95": 0.2555,
+        "rgb": [
+          0.1745,
+          0.1499,
+          0.1085
+        ],
+        "plausible": [
+          0.2,
+          0.4
+        ],
+        "flag": "too dark"
+      }
+    },
+    "galvanised_steel": {
+      "role": "guard-rail",
+      "res": "1k",
+      "sizeM": [
+        1,
+        1
+      ],
+      "maps": {
+        "diff": {
+          "file": "generated/galvanised_steel_diff_1k.png",
+          "bytes": 1074473,
+          "md5": "8a94ccbbdd642a095ebf68baa78e1907",
+          "width": 1024,
+          "height": 1024
+        },
+        "nor_gl": {
+          "file": "generated/galvanised_steel_nor_gl_1k.png",
+          "bytes": 1496053,
+          "md5": "545386f3622edf2c0e98ddbfce152abb",
+          "width": 1024,
+          "height": 1024
+        },
+        "arm": {
+          "file": "generated/galvanised_steel_arm_1k.png",
+          "bytes": 1150660,
+          "md5": "4b9598eaced37f136506bc2df99f65b7",
+          "width": 1024,
+          "height": 1024
+        }
+      },
+      "albedo": {
+        "mean": 0.55,
+        "p05": 0.4835,
+        "p95": 0.6101,
+        "rgb": [
+          0.541,
+          0.5514,
+          0.5635
+        ],
+        "plausible": [
+          0.4,
+          0.7
+        ],
+        "flag": null
+      },
+      "note": "Dull grey zinc with crystal pattern (spangle, about 14 mm) and faint streaks along U: keep U along the rail. Metal channel 1, roughness 0.45 on average. Clean metal only: add rust, dirt, joints and bolts in the material.",
+      "source": "tools/assets/generate.mjs",
+      "authors": [
+        "Night Pass project"
+      ],
+      "licence": "original work of this project, no third-party material"
+    }
+  },
+  "skies": {
+    "kloppenheim_07_puresky": {
+      "role": "ambient",
+      "res": "1k",
+      "file": "kloppenheim_07_puresky/kloppenheim_07_puresky_1k.hdr",
+      "bytes": 1282823,
+      "md5": "63a735ad768ed8564fa19a19368ae2f4",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloppenheim_07_puresky_1k.hdr",
+      "width": 1024,
+      "height": 512,
+      "note": "Overcast night, no ground. For faint ambient light only.",
+      "source": "https://polyhaven.com/a/kloppenheim_07_puresky",
+      "authors": [
+        "Greg Zaal",
+        "Jarod Guest"
+      ],
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://polyhaven.com/license"
+    }
+  },
+  "generated": {
+    "blue_noise": {
+      "file": "generated/blue_noise.png",
+      "bytes": 49453,
+      "md5": "7d5e4c74d686313bc4d37169be0a3ee6",
+      "width": 128,
+      "height": 128,
+      "tileable": true,
+      "kind": "noise",
+      "channels": {
+        "r": "blue noise",
+        "g": "blue noise, independent",
+        "b": "blue noise, independent"
+      },
+      "note": "Uniform 0..1 values, void-and-cluster. Sample with nearest filtering at 1 texel per pixel; offset per frame for temporal use.",
+      "source": "tools/assets/generate.mjs",
+      "authors": [
+        "Night Pass project"
+      ],
+      "licence": "original work of this project, no third-party material"
+    },
+    "variation": {
+      "file": "generated/variation.png",
+      "bytes": 778319,
+      "md5": "645278a7bb3c9138a9d72ef0ea8fb94b",
+      "width": 512,
+      "height": 512,
+      "tileable": true,
+      "kind": "data",
+      "channels": {
+        "r": "broad patches",
+        "g": "medium patches",
+        "b": "streaky patches, stretched along V"
+      },
+      "note": "Each channel has a flat histogram: \"value > t\" covers exactly 1 - t of the area. For breaking up tiling, puddle placement, colour drift. Stretch over 20 to 60 m.",
+      "source": "tools/assets/generate.mjs",
+      "authors": [
+        "Night Pass project"
+      ],
+      "licence": "original work of this project, no third-party material"
+    },
+    "wall_grime": {
+      "file": "generated/wall_grime.png",
+      "bytes": 1876653,
+      "md5": "159ef68dfac77e63db1028f2cb40156b",
+      "width": 1024,
+      "height": 1024,
+      "tileable": true,
+      "kind": "data",
+      "sizeM": [
+        4,
+        4
+      ],
+      "channels": {
+        "r": "drip streaks running down",
+        "g": "cloudy grime",
+        "b": "fine speckle and pits"
+      },
+      "note": "0 clean, 1 dirty. Streaks run down the image, so keep V up on walls. No top-to-bottom gradient is baked in (it tiles vertically): add damp near the ground in the shader.",
+      "source": "tools/assets/generate.mjs",
+      "authors": [
+        "Night Pass project"
+      ],
+      "licence": "original work of this project, no third-party material"
+    },
+    "droplets_normal": {
+      "file": "generated/droplets_normal.png",
+      "bytes": 1373345,
+      "md5": "5853091aa8e1165deb8d5987e29764b9",
+      "width": 1024,
+      "height": 1024,
+      "tileable": true,
+      "kind": "normal",
+      "sizeM": [
+        0.25,
+        0.25
+      ],
+      "channels": {
+        "rgb": "tangent-space normal, OpenGL style"
+      },
+      "note": "Sitting water drops, 1 to 11 mm wide, on flat glass. Flat (128,128,255) where there is no water, so 1 - normal.z works as a mask.",
+      "source": "tools/assets/generate.mjs",
+      "authors": [
+        "Night Pass project"
+      ],
+      "licence": "original work of this project, no third-party material"
+    },
+    "ripples_normal": {
+      "file": "generated/ripples_normal.png",
+      "bytes": 463910,
+      "md5": "16b65c1afaa65918a0164bc1a9200f16",
+      "width": 512,
+      "height": 512,
+      "tileable": true,
+      "kind": "normal",
+      "sizeM": [
+        1,
+        1
+      ],
+      "channels": {
+        "rgb": "tangent-space normal, OpenGL style"
+      },
+      "note": "Water surface agitated by rain and light wind. Scroll two copies at different scales and directions; scale the strength with rain. Keep it for puddles near the camera.",
+      "source": "tools/assets/generate.mjs",
+      "authors": [
+        "Night Pass project"
+      ],
+      "licence": "original work of this project, no third-party material"
+    }
+  },
+  "failures": []
+}

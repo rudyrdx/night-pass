@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Night Pass: audio</title>
+    <style>
+      :root { color-scheme: dark; }
+      body { margin: 0; background: #101214; color: #d6d9dc; font: 15px/1.45 system-ui, sans-serif; }
+      main { max-width: 760px; margin: 0 auto; padding: 28px 20px 60px; }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      p { margin: 4px 0 14px; color: #9aa1a8; }
+      button { font: inherit; color: inherit; background: #1d2126; border: 1px solid #343a41; border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+      button:hover { background: #272c33; }
+      button[aria-pressed='true'], #start { background: #c9852b; border-color: #c9852b; color: #14100a; }
+      .row { display: grid; grid-template-columns: 130px 1fr 76px; gap: 14px; align-items: center; padding: 5px 0; }
+      .row output { text-align: right; font-variant-numeric: tabular-nums; }
+      input[type='range'] { width: 100%; accent-color: #c9852b; }
+      .bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+      #meter { font-variant-numeric: tabular-nums; color: #9aa1a8; }
+      h2 { font-size: 14px; margin: 22px 0 6px; color: #9aa1a8; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Night Pass: audio</h1>
+      <p id="status">Loading sounds…</p>
+      <div class="bar"><button id="start" disabled>Start sound</button><button id="auto" aria-pressed="false">Drive a scripted run</button></div>
+      <div id="sliders"></div>
+      <h2>One-off sounds</h2>
+      <div class="bar" id="shots"></div>
+      <p id="meter"></p>
+    </main>
+    <script type="module" src="/src/audio/demo.ts"></script>
+  </body>
+</html>

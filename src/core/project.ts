@@ -1,0 +1,37 @@
+/**
+ * Facts about the project that more than one module needs. Owner: the lead
+ * (kept by the integration architect). Nothing here depends on any module.
+ */
+
+/**
+ * Where the game's source can be read. The game is licensed AGPL-3.0-or-later
+ * (it ships Strudel), which requires that anyone who plays a published copy is
+ * offered its source: the credits screen shows this address when it is set.
+ * Empty until the user publishes the repository; nobody but the user fills it in.
+ */
+export const SOURCE_URL = '';
+
+/** The map the game boots on when none is chosen and the one it falls back to. */
+export const DEFAULT_MAP = 'mountain';
+
+/**
+ * Maps the game knows by name. A map other than the default is made of its own
+ * modules, `src/track-<id>` and `src/world-<id>`, with the same contracts as
+ * `src/track` and `src/world`. Best laps, ghosts and targets are kept per map.
+ */
+export const MAP_IDS = ['mountain', 'city'] as const;
+export type MapId = (typeof MAP_IDS)[number];
+
+/** What the pause screen calls each map. The same as `Track.name`, known before a map is built. */
+export const MAP_NAMES: Record<string, string> = { mountain: 'Night Pass', city: 'Glass District' };
+
+/** Which tape the car stereo plays on each map; the music module owns the tapes. */
+export const MAP_TAPES: Record<string, string> = { mountain: 'trance', city: 'synthwave' };
+
+/**
+ * How much the game spends on the picture. Chosen at start (`?quality=` or the
+ * saved setting) and handed to every module's factory as `quality`; a module
+ * with no such switch ignores it. Undefined means the module's own default.
+ */
+export const QUALITY_LEVELS = ['low', 'medium', 'high'] as const;
+export type QualityLevel = (typeof QUALITY_LEVELS)[number];

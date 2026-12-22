@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>harness fixture: missing-asset</title>
+<!-- Deliberately shaped page used by tests/e2e/run.mjs. Loads a texture that is not there and hides the failure: a note, or a failure with --strict. -->
+<style>html, body { margin: 0; height: 100%; background: #000 } canvas { display: block; width: 100vw; height: 100vh }</style>
+<canvas id="view"></canvas>
+<script type="module">
+  import { drawForever } from "./scene.js";
+  await drawForever();
+  await fetch("/assets/textures/no-such-texture_diff_2k.jpg").catch(() => {});
+</script>

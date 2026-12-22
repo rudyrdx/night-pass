@@ -1,0 +1,1036 @@
+/**
+ * The game: runs the loop, keeps the time, and decides who is driving.
+ *
+ *   const game = createGame(deps);
+ *   game.onFrame((frame, simEvents) => { ...update modules, draw, audio... });
+ *   game.run();                      // the car is on the grid behind the title
+ *   game.start();                    // from a key press
+ *
+ * One mode: time attack. Laps follow each other without stopping. Drawing and
+ * sound belong to the assembler, which does them in its onFrame listener.
+ */
+import {
+  CAMERA_MOUNTS,
+  SIM_DT,
+  type Assists,
+  type CameraMount,
+  type CameraState,
+  type Controls,
+  type FrameContext,
+  type GameEvent as CoreGameEvent,
+  type GamePhase,
+  type GhostState,
+  type IgnitionState,
+  type RaceState,
+  type SimEvent,
+  type StartPose,
+  type Track,
+  type VehicleInfo,
+  type VehicleSim,
+} from '../core/types';
+import type {
+  BestTimes,
+  ControlRecording,
+  Driver,
+  Game,
+  GameDeps,
+  GameEvent,
+  GameSettings,
+  GameStats,
+  KeyValueStore,
+  LapResult,
+  LapStatus,
+  PathRecording,
+  RespawnPoint,
+} from './api';
+import { Autopilot } from './autopilot';
+import { Environment } from './env';
+import { FixedClock, FrameTimes } from './loop';
+import { copyPose, hashState, lerpPose, mod, newPose, newTrackFrame } from './maths';
+import {
+  ControlPlayer,
+  ControlRecorder,
+  PathRecorder,
+  copyControls,
+  newControls,
+  samplePath,
+} from './recording';
+import { Records, versionKey } from './records';
+import { FEEL, hitOf, newRumble, rumbleOf } from './rumble';
+import { targetsOf } from './targets';
+import { LapTimer, TRACE_STEP, traceSpeed, traceTime } from './timing';
+
+export type * from './api';
+
+const DEFAULT_SETTINGS: Omit<GameSettings, 'assists'> = {
+  renderScale: 0.75,
+  masterVolume: 0.8,
+  musicVolume: 0.5,
+  musicOn: true,
+  cameraShake: 0.75,
+  units: 'kmh',
+  ghost: true,
+  rain: 0.5,
+  mist: 0.3,
+};
+
+const CAMERA_KEY = 'night-pass.camera';
+
+const DEFAULT_MAX_FPS = 72;
+/** Length of a frame when there is no earlier one to measure from. */
+const NOMINAL_FRAME = 1 / 60;
+/** A frame drawn while paused: modules divide by dt, so it is short rather than zero. */
+const STILL_FRAME = 1e-3;
+/** Frames drawn after a change during a pause, enough for the upscaler to settle. */
+const STILL_FRAMES = 24;
+
+/** How long the starter turns before the engine catches, seconds. */
+const CRANK_TIME = 0.7;
+
+/** Longer than a frame, so that the motors run on evenly from one frame to the next, ms. */
+const RUMBLE_MS = 80;
+
+/** A lap this close to the best is worth a sound, seconds. */
+const CLOSE = 0.5;
+/** This far behind, the ghost of a lap just driven is let back onto the road, seconds. */
+const FALLEN_BEHIND = 0.05;
+
+/** The rolling start: this far before the line, or as much of it as is straight. */
+const ROLL_DISTANCE = 120;
+const ROLL_SPEED = 80 / 3.6;
+const ROLL_MAX_CURVATURE = 1 / 300;
+
+export function createGame(deps: GameDeps): Game {
+  return new NightPass(deps);
+}
+
+class NightPass implements Game {
+  readonly track: Track;
+  readonly sim: VehicleSim;
+  readonly info: VehicleInfo;
+  readonly frame: FrameContext;
+  readonly ignition: IgnitionState = { state: 'standby', time: 0 };
+  readonly settings: GameSettings;
+  readonly lap: LapStatus;
+  readonly race: RaceState;
+  readonly ghost: GhostState = { visible: false, pose: newPose(), brake: 0 };
+  readonly targets: Game['targets'];
+  phase: 'title' | 'driving' = 'title';
+  paused = false;
+  driver: Driver = 'player';
+  cameraMount: CameraMount = 'head';
+  lastLap: LapResult | null = null;
+
+  private readonly window: Window | null;
+  private readonly store: KeyValueStore | null;
+  private readonly minFrameMs: number;
+  private readonly clock = new FixedClock();
+  private readonly frameTimes = new FrameTimes();
+  private readonly env: Environment;
+  private readonly timer: LapTimer;
+  private readonly records: Records;
+  private readonly key: string;
+  private readonly recorder = new ControlRecorder();
+  private readonly path = new PathRecorder();
+  private readonly controls: Controls = newControls();
+  /** The car at the ends of the latest simulation step. */
+  private readonly before = newPose();
+  private readonly now = newPose();
+  private readonly rollingStart: StartPose;
+
+  private autopilot: Autopilot | null = null;
+  private replay: ControlPlayer | null = null;
+  private replayExact: boolean | null = null;
+  /** The player's own assists while a replay uses the recorded ones. */
+  private ownAssists: Assists | null = null;
+
+  /** Whose lap this is: once somebody else has driven part of it, it is not the player's. */
+  private lapDriver: Driver = 'player';
+  /** The best lap was driven just now: its ghost would sit on top of the player. */
+  private ghostHeld = false;
+  private lapStartStep = 0;
+  private clockBefore = 0;
+  /** Speed at which the car crossed the line where this sector starts. */
+  private lineSpeed = 0;
+
+  private readonly rumble = { ...newRumble(), ms: RUMBLE_MS };
+  private rumbling = false;
+  /** What can still be felt of the last blow, 0..1. */
+  private hit = 0;
+
+  private readonly simEvents: SimEvent[] = [];
+  private readonly actions: { readonly type: string }[] = [];
+  private readonly queue: GameEvent[] = [];
+  private readonly coreQueue: CoreGameEvent[] = [];
+  private readonly frameListeners = new Set<Parameters<Game['onFrame']>[0]>();
+  private readonly eventListeners = new Set<(event: GameEvent) => void>();
+  private readonly coreListeners = new Set<(event: CoreGameEvent) => void>();
+
+  private request = 0;
+  private running = false;
+  private lastTick: number | null = null;
+  private stillFrames = 0;
+  private frames = 0;
+  private steps = 0;
+  private simMs = 0;
+  private impacts = 0;
+  private respawns = 0;
+  private maxScrape = 0;
+  private saveWaiting = false;
+  private readonly undo: (() => void)[] = [];
+
+  constructor(private readonly deps: GameDeps) {
+    const { track, sim } = deps;
+    this.track = track;
+    this.sim = sim;
+    this.info = sim.info;
+    this.targets = targetsOf(track.id);
+    this.window =
+      deps.window === undefined ? (typeof window === 'undefined' ? null : window) : deps.window;
+    this.minFrameMs = 1000 / (deps.maxFps ?? DEFAULT_MAX_FPS);
+
+    this.env = new Environment(track);
+    this.timer = new LapTimer(track, {
+      onStart: () => this.lapStarted(),
+      onSplit: (index, time, sectorTime) => this.splitCrossed(index, time, sectorTime),
+      onFinish: (time, sectors) => this.lapFinished(time, sectors),
+    });
+    this.key = versionKey(track, sim);
+    this.store = deps.storage === undefined ? browserStorage(this.window) : deps.storage;
+    this.records = new Records(
+      this.store,
+      track,
+      this.key,
+      this.timer.splitDistance.length + 1,
+    );
+    this.rollingStart = findRollingStart(track);
+
+    this.lap = {
+      phase: 'waiting',
+      number: 1,
+      time: 0,
+      distance: 0,
+      sector: 0,
+      splits: this.timer.splits,
+      valid: true,
+      delta: null,
+      clip: 1,
+    };
+    this.race = {
+      phase: 'ready',
+      lap: 0,
+      lapTime: 0,
+      sector: 0,
+      sectorTimes: [],
+      lastLap: null,
+      bestLap: null,
+      delta: null,
+      wrongWay: false,
+    };
+    this.frame = {
+      dt: NOMINAL_FRAME,
+      vehicle: sim.state,
+      pose: newPose(),
+      camera: newCameraState(),
+      env: this.env.state,
+      controls: this.controls,
+      ghost: this.ghost,
+      ignition: this.ignition,
+    };
+
+    this.settings = { ...DEFAULT_SETTINGS, assists: sim.getAssists() };
+    this.setSettings({ ...DEFAULT_SETTINGS, ...deps.settings });
+    this.setMount(this.savedMount());
+    this.beginRun(this.gridPose());
+    copyPose(this.now, this.frame.pose);
+    this.attach();
+  }
+
+  get best(): BestTimes {
+    return this.records.best;
+  }
+
+  get bestPath(): PathRecording | null {
+    return this.records.lap?.path ?? null;
+  }
+
+  // --- What the player and the interface can do ------------------------------
+
+  start(): void {
+    void this.deps.audio?.resume();
+    this.run();
+    if (this.phase === 'driving') return;
+    this.beginRun(this.gridPose());
+    this.phase = 'driving';
+    this.turnKey('cranking');
+    this.flush();
+  }
+
+  restart(): void {
+    if (this.phase === 'title') return this.start();
+    this.endReplay();
+    this.rollAgain();
+    this.resume();
+    this.flush();
+  }
+
+  respawn(): void {
+    if (this.phase === 'title' || this.replay) return;
+    this.goBack();
+    this.resume();
+    this.flush();
+  }
+
+  pause(): void {
+    if (this.paused || this.phase === 'title') return;
+    this.paused = true;
+    this.stopRumble();
+    const { audio } = this.deps;
+    if (audio?.setPaused) audio.setPaused(true);
+    else void audio?.context?.suspend();
+    this.emit({ type: 'pause' });
+    this.flush();
+  }
+
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    this.lastTick = null;
+    // Whatever was pressed during the pause was not meant for the car.
+    this.deps.input.clearPending?.();
+    const { audio } = this.deps;
+    if (audio?.setPaused) audio.setPaused(false);
+    else void audio?.context?.resume();
+    this.emit({ type: 'resume' });
+    this.flush();
+  }
+
+  setSettings(change: Partial<GameSettings>): void {
+    const { settings } = this;
+    const { audio, renderer, camera } = this.deps;
+    const { assists, ...rest } = change;
+    Object.assign(settings, rest);
+    if (assists) this.setAssists(assists);
+    if (rest.renderScale !== undefined) renderer?.setScale(settings.renderScale);
+    if (rest.masterVolume !== undefined) audio?.setVolume(settings.masterVolume);
+    if (rest.musicVolume !== undefined) audio?.setMusicVolume?.(settings.musicVolume);
+    if (rest.cameraShake !== undefined) camera.setIntensity?.(settings.cameraShake);
+    this.stillFrames = STILL_FRAMES;
+  }
+
+  setCamera(mount: CameraMount): void {
+    if (!CAMERA_MOUNTS.includes(mount)) throw new Error(`No camera mount called ${mount}`);
+    if (mount === this.cameraMount) return;
+    this.setMount(mount);
+    try {
+      this.store?.setItem(CAMERA_KEY, mount);
+    } catch {
+      // Not remembered, that is all.
+    }
+    this.stillFrames = STILL_FRAMES;
+    this.emit({ type: 'cut' });
+    this.flush();
+  }
+
+  private setMount(mount: CameraMount): void {
+    this.cameraMount = mount;
+    this.deps.camera.setMount?.(mount);
+  }
+
+  private savedMount(): CameraMount {
+    try {
+      const saved = this.store?.getItem(CAMERA_KEY);
+      return CAMERA_MOUNTS.find((mount) => mount === saved) ?? 'head';
+    } catch {
+      return 'head';
+    }
+  }
+
+  /** Goes through here, not straight to the sim, so that recordings stay exact. */
+  setAssists(change: Partial<Assists>): void {
+    this.settings.assists = { ...this.settings.assists, ...change };
+    if (this.ownAssists) {
+      Object.assign(this.ownAssists, change);
+      return;
+    }
+    this.sim.setAssists(change);
+    this.recorder.setAssists(this.sim.getAssists());
+  }
+
+  clearBest(): void {
+    this.records.clear();
+    this.syncLap();
+  }
+
+  setAutopilot(on: boolean): void {
+    if (on) this.start();
+    this.endReplay();
+    if (on) {
+      this.autopilot ??= new Autopilot(this.track, this.info);
+      this.autopilot.reset();
+    }
+    this.setDriver(on ? 'autopilot' : 'player');
+    this.flush();
+  }
+
+  jumpTo(s: number, speed = 0): void {
+    this.start();
+    this.endReplay();
+    if (this.timer.phase === 'running') this.spoilLap('moved');
+    this.beginRun({ s: this.track.closed ? mod(s, this.track.length) : s, d: 0, speed });
+    this.emit({ type: 'cut' });
+    this.flush();
+  }
+
+  getReplay(which: 'best' | 'current' = 'best'): ControlRecording | null {
+    if (which === 'best') return this.records.lap?.replay ?? null;
+    return this.record(this.driver, null);
+  }
+
+  playReplay(source: ControlRecording | string): void {
+    const recording = typeof source === 'string' ? (JSON.parse(source) as ControlRecording) : source;
+    if (recording.version !== 1 || recording.key !== this.key) {
+      throw new Error('This recording was made on another version of the track or the car');
+    }
+    this.start();
+    this.endReplay();
+    this.ownAssists = this.sim.getAssists();
+    this.sim.setAssists(recording.assists);
+    this.replay = new ControlPlayer(recording);
+    this.replayExact = null;
+    this.setDriver('replay');
+    this.beginRun(recording.start);
+    this.emit({ type: 'cut' });
+    this.resume();
+    this.flush();
+  }
+
+  handleAction(action: string): boolean {
+    switch (action) {
+      case 'pause':
+        if (this.paused) this.resume();
+        else this.pause();
+        return true;
+      case 'restartLap':
+      case 'restart':
+        if (this.phase === 'driving') this.restart();
+        return true;
+      case 'respawn':
+        this.respawn();
+        return true;
+      case 'camera': {
+        const next = (CAMERA_MOUNTS.indexOf(this.cameraMount) + 1) % CAMERA_MOUNTS.length;
+        this.setCamera(CAMERA_MOUNTS[next]!);
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  onFrame(listener: Parameters<Game['onFrame']>[0]): () => void {
+    this.frameListeners.add(listener);
+    return () => void this.frameListeners.delete(listener);
+  }
+
+  onEvent(listener: (event: GameEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => void this.eventListeners.delete(listener);
+  }
+
+  on(listener: (event: CoreGameEvent) => void): () => void {
+    this.coreListeners.add(listener);
+    return () => void this.coreListeners.delete(listener);
+  }
+
+  // --- The loop --------------------------------------------------------------
+
+  run(): void {
+    const win = this.window;
+    if (this.running || !win) return;
+    this.running = true;
+    // Only now, when everything is loaded, may automated checks find the game.
+    (win as Window & { __game?: Game }).__game = this;
+    this.lastTick = null;
+    let drawn = -Infinity;
+    const next = (time: number) => {
+      if (!this.running) return;
+      this.request = win.requestAnimationFrame(next);
+      // Refreshes come at slightly uneven times; do not miss one by a hair.
+      if (time - drawn < this.minFrameMs - 2) return;
+      drawn = time;
+      this.tick(time);
+    };
+    this.request = win.requestAnimationFrame(next);
+  }
+
+  stop(): void {
+    this.running = false;
+    this.window?.cancelAnimationFrame(this.request);
+  }
+
+  tick(nowMs: number): void {
+    this.obeyKeys();
+    if (this.paused) {
+      this.lastTick = null;
+      if (this.stillFrames > 0) {
+        this.stillFrames--;
+        this.draw(STILL_FRAME);
+      }
+      return;
+    }
+    const dt = this.lastTick === null ? NOMINAL_FRAME : (nowMs - this.lastTick) / 1000;
+    if (dt <= 0) return;
+    if (this.lastTick !== null) this.frameTimes.add(dt * 1000);
+    this.lastTick = nowMs;
+    this.advance(dt);
+  }
+
+  stepFrames(n: number, dt = NOMINAL_FRAME): void {
+    for (let i = 0; i < n; i++) {
+      this.obeyKeys();
+      this.advance(dt);
+    }
+  }
+
+  step(n: number): void {
+    for (let i = 0; i < n; i++) this.stepOnce();
+    this.clock.reset();
+    copyPose(this.now, this.before);
+    this.draw(Math.max(STILL_FRAME, Math.min(0.1, n * SIM_DT)));
+  }
+
+  stepSim(n: number): void {
+    for (let i = 0; i < n; i++) this.stepOnce();
+    this.simEvents.length = 0;
+    this.flush();
+  }
+
+  private advance(dt: number): void {
+    const steps = this.clock.advance(dt);
+    if (steps > 0) {
+      const from = performance.now();
+      for (let i = 0; i < steps; i++) this.stepOnce();
+      this.simMs += (performance.now() - from - this.simMs) * 0.05;
+    }
+    this.draw(Math.min(dt, 0.1));
+  }
+
+  /** Bring everything that depends on the frame up to date, then let the listeners draw it. */
+  private draw(dt: number): void {
+    const { frame, sim, timer } = this;
+    const { alpha } = this.clock;
+    this.flush();
+
+    frame.dt = dt;
+    frame.horn = this.deps.input.held?.('horn') ?? false;
+    lerpPose(this.before, this.now, alpha, frame.pose);
+    this.env.update(this.settings, sim.state.s, dt, this.ignition.state === 'running');
+    this.deps.camera.update(sim.state, frame.pose, this.controls, dt, frame.camera);
+    frame.camera.mount = this.cameraMount;
+
+    this.ghost.visible = false;
+    if ((this.lap.delta ?? 0) > FALLEN_BEHIND) this.ghostHeld = false;
+    if (this.settings.ghost && this.bestPath && timer.phase === 'running' && !this.ghostHeld) {
+      // The drawn car lies between two steps, so the ghost is taken at the same moment.
+      const time = Math.max(0, timer.time - (1 - alpha) * SIM_DT);
+      samplePath(this.bestPath, time, this.ghost);
+    }
+
+    this.shakeController(dt);
+    this.frames++;
+    for (const listener of this.frameListeners) listener(frame, this.simEvents);
+    this.simEvents.length = 0;
+  }
+
+  /** Only for a player who is driving with a controller right now. */
+  private shakeController(dt: number): void {
+    const { input } = this.deps;
+    this.hit = Math.max(this.hit * Math.exp(-dt / FEEL.hitFade), hitOf(this.simEvents));
+    const device = input.activeDevice ?? (this.controls.analog ? 'gamepad' : 'keyboard');
+    const driving = this.driver === 'player' && this.ignition.state === 'running' && !this.paused;
+    if (!input.rumble || !driving || device !== 'gamepad') return this.stopRumble();
+    rumbleOf(this.sim.state, this.info.idleRpm, this.hit, this.rumble);
+    input.rumble(this.rumble);
+    this.rumbling = true;
+  }
+
+  private stopRumble(): void {
+    if (!this.rumbling) return;
+    this.rumbling = false;
+    this.hit = 0;
+    this.deps.input.rumble?.(Object.assign(this.rumble, newRumble()));
+  }
+
+  /** One simulation step of SIM_DT. Everything that affects the car happens in here. */
+  private stepOnce(): void {
+    const { sim, controls, timer } = this;
+    this.chooseControls();
+    this.recorder.add(controls);
+    copyPose(this.now, this.before);
+    sim.step(controls);
+    copyPose(sim.state, this.now);
+    this.steps++;
+    this.ignition.time += SIM_DT;
+    if (this.ignition.state === 'cranking' && this.ignition.time >= CRANK_TIME) {
+      this.turnKey('running');
+    }
+
+    const seen = this.simEvents.length;
+    sim.drainEvents(this.simEvents);
+    for (let i = seen; i < this.simEvents.length; i++) {
+      if (this.simEvents[i]!.type === 'impact') this.impacts++;
+    }
+    this.maxScrape = Math.max(this.maxScrape, sim.state.scrape);
+    if (this.phase === 'title') return;
+
+    this.clockBefore = timer.time;
+    timer.step(sim.state.s, SIM_DT);
+    if (timer.phase === 'running') {
+      this.recordPath(timer.time);
+      if (timer.jumped) this.spoilLap('shortcut');
+    }
+    this.syncLap();
+    if (this.replay?.done) this.finishReplay();
+  }
+
+  private chooseControls(): void {
+    const { controls, sim } = this;
+    if (this.ignition.state !== 'running') {
+      copyControls(PARKED, controls);
+    } else if (this.replay) {
+      for (let op = this.replay.nextOp(); op; op = this.replay.nextOp()) {
+        if (op.type === 'respawn') {
+          this.placeOnLine(op.to);
+        } else {
+          sim.setAssists(op.assists);
+          this.recorder.setAssists(op.assists);
+        }
+      }
+      this.replay.next(controls);
+    } else if (this.driver === 'autopilot') {
+      const pilot = this.autopilot!;
+      if (pilot.stuck) this.goBack();
+      pilot.drive(sim.state, SIM_DT, !sim.getAssists().autoShift, controls);
+    } else {
+      copyControls(this.deps.input.sample(), controls);
+    }
+  }
+
+  private obeyKeys(): void {
+    const { actions } = this;
+    this.deps.input.drainEvents?.(actions);
+    for (const { type } of actions) {
+      if (this.handleAction(type)) continue;
+      this.emit({ type: 'action', action: type });
+      this.coreQueue.push({ type: 'action', action: type });
+    }
+    actions.length = 0;
+    this.flush();
+  }
+
+  // --- Moving the car ----------------------------------------------------------
+
+  private gridPose(): StartPose {
+    return { s: this.track.gridS, d: 0, speed: 0 };
+  }
+
+  private turnKey(state: 'cranking' | 'running'): void {
+    if (this.ignition.state === state) return;
+    this.ignition.state = state;
+    this.ignition.time = 0;
+    // Shifts pressed while the starter turned are forgotten; a held pedal stays held.
+    if (state === 'running') this.deps.input.clearPending?.();
+    this.emit({ type: 'ignition', state });
+  }
+
+  /** A new run: the recording, the clock and the counters start again from this pose. */
+  private beginRun(start: StartPose): void {
+    this.sim.reset(start);
+    if (this.phase === 'driving') this.turnKey('running');
+    this.recorder.begin(start, this.sim.getAssists());
+    this.timer.place(start.s);
+    this.autopilot?.reset();
+    this.clock.reset();
+    this.impacts = 0;
+    this.respawns = 0;
+    this.maxScrape = 0;
+    this.ghostHeld = false;
+    this.lap.number = 1;
+    this.lap.valid = true;
+    this.lapDriver = this.driver;
+    this.carMoved();
+    this.syncLap();
+  }
+
+  private rollAgain(): void {
+    this.beginRun(this.rollingStart);
+    this.lap.clip++;
+    this.emit({ type: 'restart' });
+    this.emit({ type: 'cut' });
+    this.coreQueue.push({ type: 'reset' });
+  }
+
+  /** To the start of this sector, as the best lap went through it. */
+  private goBack(): void {
+    const { timer, records } = this;
+    if (timer.phase !== 'running') return this.rollAgain();
+    const { sector } = timer;
+    const distance = sector > 0 ? timer.splitDistance[sector - 1]! : 0;
+    const s = this.track.startS + distance;
+    const own = sector > 0 ? timer.splits[sector - 1]! : 0;
+    this.placeOnLine({
+      pose: {
+        s: this.track.closed ? mod(s, this.track.length) : s,
+        d: 0,
+        speed: records.lap ? traceSpeed(records.lap.trace, distance) : this.lineSpeed,
+      },
+      sector,
+      time: sector > 0 ? (records.splitTime(sector - 1) ?? own) : 0,
+    });
+  }
+
+  private placeOnLine(to: RespawnPoint): void {
+    this.recorder.respawn(to);
+    this.sim.reset(to.pose);
+    this.timer.placeInLap(to.sector, to.time);
+    this.autopilot?.reset();
+    this.respawns++;
+    this.ghostHeld = false;
+    this.lap.clip++;
+    this.carMoved();
+    this.spoilLap('respawn');
+    this.emit({ type: 'respawn', sector: to.sector });
+    this.emit({ type: 'cut' });
+    this.coreQueue.push({ type: 'reset' });
+    this.syncLap();
+  }
+
+  private carMoved(): void {
+    copyPose(this.sim.state, this.now);
+    copyPose(this.sim.state, this.before);
+    this.hit = 0;
+    this.deps.camera.reset?.();
+  }
+
+  private setDriver(driver: Driver): void {
+    if (driver === this.driver) return;
+    this.driver = driver;
+    if (driver !== 'player') this.lapDriver = driver;
+    this.emit({ type: 'driver', driver });
+  }
+
+  private finishReplay(): void {
+    this.replayExact = hashState(this.sim.state) === this.replay!.recording.endHash;
+    this.emit({ type: 'replayEnd', exact: this.replayExact });
+    this.endReplay();
+  }
+
+  /** The player takes over from wherever the car is. */
+  private endReplay(): void {
+    if (!this.replay) return;
+    this.replay = null;
+    const own = this.ownAssists!;
+    this.ownAssists = null;
+    this.setAssists(own);
+    this.setDriver('player');
+  }
+
+  // --- Laps --------------------------------------------------------------------
+
+  private lapStarted(): void {
+    this.lapStartStep = this.recorder.steps - 1;
+    this.lapDriver = this.driver;
+    this.lineSpeed = this.sim.state.speed;
+    this.lap.valid = true;
+    this.path.begin();
+    this.syncLap();
+    this.emit({ type: 'lapStart', number: this.lap.number });
+  }
+
+  /** Only a whole lap driven by the player sets records. */
+  private get counts(): boolean {
+    return this.lapDriver === 'player' && this.lap.valid && !this.timer.jumped;
+  }
+
+  private spoilLap(reason: 'respawn' | 'shortcut' | 'moved'): void {
+    if (!this.lap.valid) return;
+    this.lap.valid = false;
+    this.emit({ type: 'lapInvalid', reason });
+  }
+
+  private splitCrossed(index: number, time: number, sectorTime: number): void {
+    const { records } = this;
+    this.lineSpeed = this.sim.state.speed;
+    const bestTime = records.splitTime(index);
+    const bestSector = records.best.lapSectors?.[index];
+    const isBestSector = this.counts && records.offerSector(index, sectorTime);
+    this.emit({
+      type: 'split',
+      index,
+      time,
+      sectorTime,
+      delta: bestTime === null ? null : time - bestTime,
+      isBestSector,
+    });
+    this.coreQueue.push({
+      type: 'sector',
+      index,
+      time: sectorTime,
+      delta: bestSector === undefined ? null : sectorTime - bestSector,
+    });
+    if (isBestSector) this.saveSoon();
+  }
+
+  private lapFinished(time: number, sectors: number[]): void {
+    const { timer, records } = this;
+    const old = records.best.lap;
+    const last = sectors.length - 1;
+    const oldLast = records.best.lapSectors?.[last];
+    const { counts } = this;
+    const valid = this.lap.valid && !timer.jumped;
+    const isBest = counts && (old === null || time < old);
+    const isBestSector = counts && records.offerSector(last, sectors[last]!);
+    if (isBest) {
+      this.recordPath(this.clockBefore + SIM_DT);
+      this.ghostHeld = true;
+      records.setLap({
+        time,
+        sectors,
+        clip: this.lap.clip,
+        trace: finishedTrace(timer, time),
+        path: this.path.snapshot(time),
+        replay: this.record('player', {
+          startStep: this.lapStartStep,
+          endStep: this.recorder.steps,
+          time,
+        }),
+      });
+    }
+    this.lastLap = {
+      driver: this.lapDriver,
+      number: this.lap.number,
+      time,
+      sectors,
+      valid,
+      rating: isBest ? 'best' : counts && time - old! <= CLOSE ? 'close' : 'other',
+      isBest,
+      deltaToBest: old === null ? null : time - old,
+    };
+    this.race.lastLap = { time, sectors, valid };
+    this.emit({ type: 'lapEnd', result: this.lastLap });
+    this.coreQueue.push(
+      {
+        type: 'sector',
+        index: last,
+        time: sectors[last]!,
+        delta: oldLast === undefined ? null : sectors[last]! - oldLast,
+      },
+      { type: 'lap', lap: this.race.lastLap, best: isBest },
+    );
+    this.lap.number++;
+    if (isBest || isBestSector) this.saveSoon();
+  }
+
+  private record(driver: Driver, lap: ControlRecording['lap']): ControlRecording {
+    return this.recorder.snapshot(this.track.id, this.key, driver, hashState(this.sim.state), lap);
+  }
+
+  private recordPath(time: number): void {
+    const { brake, gear } = this.sim.state;
+    this.path.step(this.before, this.now, time, this.timer.distance, brake, gear);
+  }
+
+  private syncLap(): void {
+    const { lap, timer } = this;
+    lap.phase = timer.phase;
+    lap.time = timer.time;
+    lap.distance = timer.distance;
+    lap.sector = timer.sector;
+    const best = this.records.lap;
+    lap.delta =
+      best && timer.phase === 'running' ? timer.time - traceTime(best.trace, timer.distance) : null;
+  }
+
+  /** The same facts in the words of core's contract. */
+  private syncRace(): void {
+    const { race, lap, best } = this;
+    const { state } = this.sim;
+    race.lap = lap.phase === 'waiting' && lap.number === 1 ? 0 : lap.number;
+    race.lapTime = lap.time;
+    race.sector = lap.sector;
+    race.sectorTimes.length = lap.sector;
+    for (let i = 0; i < lap.sector; i++) {
+      race.sectorTimes[i] = lap.splits[i]! - (i > 0 ? lap.splits[i - 1]! : 0);
+    }
+    race.delta = lap.delta;
+    if (best.lap === null) race.bestLap = null;
+    else if (race.bestLap?.time !== best.lap) {
+      race.bestLap = { time: best.lap, sectors: best.lapSectors!, valid: true };
+    }
+    const f = this.track.frameAt(state.s, trackFrame);
+    const along =
+      state.velocity[0] * f.tangent[0] +
+      state.velocity[1] * f.tangent[1] +
+      state.velocity[2] * f.tangent[2];
+    race.wrongWay = along < -3;
+
+    let phase: GamePhase = 'driving';
+    if (this.phase === 'title') phase = 'ready';
+    else if (this.paused) phase = 'paused';
+    else if (lap.phase === 'finished') phase = 'finished';
+    if (phase !== race.phase) {
+      race.phase = phase;
+      this.coreQueue.push({ type: 'phase', phase });
+    }
+  }
+
+  // --- Events, saving, page ------------------------------------------------------
+
+  /** Events wait until the current step is over, so that a listener may call any method. */
+  private emit(event: GameEvent): void {
+    this.queue.push(event);
+  }
+
+  private flush(): void {
+    this.syncRace();
+    while (this.queue.length > 0) {
+      const event = this.queue.shift()!;
+      for (const listener of this.eventListeners) listener(event);
+    }
+    while (this.coreQueue.length > 0) {
+      const event = this.coreQueue.shift()!;
+      for (const listener of this.coreListeners) listener(event);
+    }
+  }
+
+  /** Writing a lap takes a few milliseconds: not in the frame that crosses the line. */
+  private saveSoon(): void {
+    if (this.saveWaiting) return;
+    const save = () => {
+      this.saveWaiting = false;
+      this.records.save();
+    };
+    if (!this.window) return save();
+    this.saveWaiting = true;
+    if (this.window.requestIdleCallback) this.window.requestIdleCallback(save, { timeout: 2000 });
+    else this.window.setTimeout(save, 200);
+  }
+
+  private attach(): void {
+    const win = this.window;
+    if (!win) return;
+    const pause = () => this.pause();
+    const visibility = () => {
+      if (win.document.hidden) this.pause();
+    };
+    const leave = () => {
+      if (this.saveWaiting) this.records.save();
+    };
+    const resized = () => {
+      this.stillFrames = STILL_FRAMES;
+    };
+    win.addEventListener('blur', pause);
+    win.addEventListener('pagehide', leave);
+    win.addEventListener('resize', resized);
+    win.document.addEventListener('visibilitychange', visibility);
+    const holder = win as Window & { __game?: Game };
+    this.undo.push(
+      () => win.removeEventListener('blur', pause),
+      () => win.removeEventListener('pagehide', leave),
+      () => win.removeEventListener('resize', resized),
+      () => win.document.removeEventListener('visibilitychange', visibility),
+      () => {
+        if (holder.__game === this) delete holder.__game;
+      },
+    );
+  }
+
+  stats(): GameStats {
+    const { state } = this.sim;
+    return {
+      ...this.frameTimes.summary(),
+      modules: { ...this.deps.moduleStatus },
+      simMs: this.simMs,
+      simSteps: this.steps,
+      render: this.deps.renderer?.stats() ?? null,
+      phase: this.phase,
+      paused: this.paused,
+      driver: this.driver,
+      frames: this.frames,
+      droppedTime: this.clock.dropped,
+      speedKmh: state.speed * 3.6,
+      s: state.s,
+      d: state.d,
+      gear: state.gear,
+      rpm: state.engine.rpm,
+      onRoad: state.onRoad,
+      impacts: this.impacts,
+      respawns: this.respawns,
+      maxScrape: this.maxScrape,
+      lap: { ...this.lap, splits: [...this.lap.splits] },
+      best: structuredClone(this.best),
+      lastLap: this.lastLap,
+      replayExact: this.replayExact,
+      hash: hashState(state),
+    };
+  }
+
+  dispose(): void {
+    this.stop();
+    this.stopRumble();
+    if (this.saveWaiting) this.records.save();
+    for (const undo of this.undo) undo();
+    this.undo.length = 0;
+    this.frameListeners.clear();
+    this.eventListeners.clear();
+    this.coreListeners.clear();
+  }
+}
+
+/** Handbrake on, with the engine off. */
+const PARKED: Controls = { ...newControls(), handbrake: 1 };
+
+const trackFrame = newTrackFrame();
+
+const newCameraState = (): CameraState => ({
+  position: [0, 0, 0],
+  orientation: [0, 0, 0, 1],
+  fovY: 1,
+  velocity: [0, 0, 0],
+  angularVelocity: [0, 0, 0],
+  shutter: 0.5,
+  shake: 0,
+});
+
+/** As far before the line as the road stays straight enough to appear on it at speed. */
+function findRollingStart(track: Track): StartPose {
+  let distance = 5;
+  while (distance < ROLL_DISTANCE) {
+    const s = track.startS - distance - 5;
+    if (!track.closed && s < 0) break;
+    if (Math.abs(track.frameAt(mod(s, track.length), trackFrame).curvature) > ROLL_MAX_CURVATURE) break;
+    distance += 5;
+  }
+  return { s: mod(track.startS - distance, track.length), d: 0, speed: ROLL_SPEED };
+}
+
+/** The trace with its last entries, beyond the line, continued at the final pace. */
+function finishedTrace(timer: LapTimer, time: number): Float32Array {
+  const trace = timer.trace.slice();
+  const n = timer.traceCount;
+  const last = trace[n - 1]!;
+  const gap = timer.lapDistance - (n - 1) * TRACE_STEP;
+  const pace = gap > 0 ? (time - last) / gap : 0;
+  for (let i = n; i < trace.length; i++) trace[i] = last + (i - n + 1) * TRACE_STEP * pace;
+  return trace;
+}
+
+/** Reading `localStorage` throws when the browser blocks it. */
+function browserStorage(win: Window | null): KeyValueStore | null {
+  try {
+    return win?.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}

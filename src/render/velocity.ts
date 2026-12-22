@@ -1,0 +1,95 @@
+/**
+ * Motion vectors for the scene pass. Replaces three's `velocity` node for two reasons:
+ * - previous model-view matrices are multiplied on the CPU in double precision. Two kilometres from
+ *   the origin, 32-bit matrices on the GPU make the dashboard (0.5 m away) wobble by half a pixel;
+ * - it also writes the change in view depth, which the upscaler needs to recognise that the cabin,
+ *   which travels with the camera, has valid history.
+ *
+ * Output (vec4): xy = NDC now minus NDC one frame ago (y up), z = view-space z now minus then
+ * (metres), w = 1 where geometry was drawn.
+ */
+import { BlendMode, Matrix4, NormalBlending, Vector2 } from 'three/webgpu';
+import type { Material, MRTNode, Node, NodeBuilder, NodeMaterial, Object3D } from 'three/webgpu';
+import { Fn, mrt, output, positionLocal, positionPrevious, positionView, renderGroup, uniform, vec4 } from 'three/tsl';
+
+interface ObjectMotion {
+  frame: number;
+  current: Matrix4;
+  previous: Matrix4;
+  previousModelView: Matrix4;
+}
+
+const objects = new WeakMap<Object3D, ObjectMotion>();
+const previousView = new Matrix4();
+let frameNumber = 0;
+let isCut = true;
+
+/** Projection scale (P00, P11) without jitter, now and one frame ago. */
+const projection = uniform(new Vector2(1, 1)).setGroup(renderGroup);
+const previousProjection = uniform(new Vector2(1, 1)).setGroup(renderGroup);
+
+/** Call once per frame before drawing the scene. */
+export function beginMotionFrame(
+  view: Matrix4, projX: number, projY: number, lastView: Matrix4, lastProjX: number, lastProjY: number, cut: boolean,
+): void {
+  frameNumber++;
+  isCut = cut;
+  previousView.copy(cut ? view : lastView);
+  projection.value.set(projX, projY);
+  previousProjection.value.set(cut ? projX : lastProjX, cut ? projY : lastProjY);
+}
+
+function previousModelViewOf(object: Object3D): Matrix4 {
+  let m = objects.get(object);
+  if (m === undefined) {
+    m = { frame: -1, current: new Matrix4(), previous: new Matrix4(), previousModelView: new Matrix4() };
+    objects.set(object, m);
+  }
+  if (m.frame !== frameNumber) {
+    // Not drawn last frame (it was culled) or a camera cut: assume the object itself did not move.
+    if (m.frame === frameNumber - 1 && !isCut) m.previous.copy(m.current);
+    else m.previous.copy(object.matrixWorld);
+    m.current.copy(object.matrixWorld);
+    m.frame = frameNumber;
+    m.previousModelView.multiplyMatrices(previousView, m.previous);
+  }
+  return m.previousModelView;
+}
+
+const previousModelView = uniform(new Matrix4()).onObjectUpdate(({ object }) => previousModelViewOf(object as Object3D));
+
+export const sceneVelocity = Fn((builder: NodeBuilder) => {
+  const material = builder.material as NodeMaterial;
+  const own = material.userData.previousPositionNode as Node<'vec3'> | undefined;
+  // A static displacement (positionNode) has no "previous" version, so take the displaced position itself.
+  const local = own ?? (material.positionNode ? positionLocal : positionPrevious);
+  const before = previousModelView.mul(vec4(local, 1)).xyz.toVarying('v_previousView');
+  const ndcNow = positionView.xy.mul(projection).div(positionView.z.negate());
+  const ndcBefore = before.xy.mul(previousProjection).div(before.z.negate().max(1e-4));
+  return vec4(ndcNow.sub(ndcBefore), positionView.z.sub(before.z), 1);
+})();
+
+/**
+ * The scene pass's outputs. Motion is blended by its w: 1 replaces what is there, 0 leaves it alone.
+ * (Blend modes set on a material's own MRT are ignored by three r188; only the pass's count.)
+ */
+export function sceneOutputs(): MRTNode {
+  const outputs = mrt({ output, velocity: sceneVelocity });
+  outputs.setBlendMode('velocity', new BlendMode(NormalBlending));
+  outputs.setClearColor('velocity', 0x000000, 0);
+  return outputs;
+}
+
+const keep = mrt({ velocity: vec4(0) });
+
+/**
+ * For see-through things (mist, beams, halos): the motion of what is behind stays in the velocity buffer.
+ * Applied automatically to transparent materials without depth write that are present at warm-up,
+ * unless `material.userData.ownMotion` is true.
+ */
+export function keepBackgroundMotion(material: Material): void {
+  const m = material as NodeMaterial;
+  if (m.mrtNode || m.userData.ownMotion === true) return;
+  m.mrtNode = keep;
+  m.needsUpdate = true;
+}

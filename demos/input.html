@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Input demo</title>
+    <style>
+      /* Taller than the window, so a key that still scrolls the page shows. */
+      body { margin: 0; padding: 24px; min-height: 200vh; background: #111; color: #ddd; font: 15px/1.5 system-ui, sans-serif; }
+      main { display: flex; flex-wrap: wrap; gap: 48px; }
+      table { border-collapse: collapse; }
+      td { padding: 3px 20px 3px 0; }
+      td + td { color: #fff; font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <h1>Input</h1>
+    <main>
+      <table id="keys"></table>
+      <table id="values"></table>
+      <pre id="log"></pre>
+    </main>
+    <script type="module" src="/src/input/demo.ts"></script>
+  </body>
+</html>

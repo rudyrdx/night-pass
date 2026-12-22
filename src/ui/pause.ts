@@ -1,0 +1,199 @@
+/**
+ * The pause screen: the camera's own menu page. Up and down move the cursor,
+ * left and right change a value, Enter or Space flips a switch. Every setting
+ * is a real form element, so Tab, the mouse and screen readers work as well.
+ * A controller moves the same cursor.
+ */
+import type { LapResult } from '../game/api';
+import type { PadLevels } from '../input';
+import { CharLine, EMPTY, FULL } from './chargen';
+import { createController } from './controller';
+import { controlLines, type Hints } from './controls';
+import { chars, el } from './dom';
+import { clock } from './format';
+import type { Direction, UiPad } from './pad';
+import type { UiGame, UiOptions } from './ports';
+import type { Row } from './settings';
+import { buttonStop, settingStop, type Stop } from './stops';
+import { targetRows } from './targets';
+
+/** Laps listed. */
+const LAPS_KEPT = 5;
+const NO_TIME = '-:--.--';
+
+export interface PausePanel {
+  readonly element: HTMLElement;
+  open(): void;
+  close(): void;
+  /** Move the cursor, or change the value it stands on. */
+  go(direction: Direction): void;
+  /** Press what the cursor stands on. */
+  accept(): void;
+  /** Whether the cursor stands on one of the controller's settings. */
+  readonly onController: boolean;
+  /** Move the controller's readout. */
+  show(levels: PadLevels): void;
+  /** After a controller came or went. */
+  rebuild(): void;
+  /** After the player changed between keys and controller. */
+  refreshHints(): void;
+  /** Keep a finished lap for the list. */
+  lap(result: LapResult): void;
+}
+
+export interface PauseOptions {
+  game: UiGame;
+  music: UiOptions['music'];
+  rows: Row[];
+  hints: Hints;
+  pad: UiPad | null;
+  resume(): void;
+  credits(): void;
+}
+
+export function createPause(opts: PauseOptions): PausePanel {
+  const { game, music, hints } = opts;
+  const laps: LapResult[] = [];
+  const track = new CharLine();
+
+  const settings = opts.rows.map(settingStop);
+  // The picture has to be seen while this one is changed; the style sheet clears the panel for it.
+  settings[opts.rows.findIndex((r) => r.id === 'tapeLook')]?.element.classList.add('np-look');
+  const controller = opts.pad && createController(opts.pad);
+  const credits = buttonStop('Credits', opts.credits);
+  const resume = buttonStop('Keep driving', opts.resume);
+  /** From top to bottom. The controller's rows come and go with it. */
+  const stops = (): Stop[] => [...settings, ...(controller?.stops ?? []), credits, resume];
+  const settingRows = settings.map((s) => s.element);
+  if (music) {
+    const at = opts.rows.findIndex((r) => r.id === 'musicVolume');
+    settingRows.splice(at + 1, 0, el('div', 'np-track', track.element));
+  }
+
+  const times = el('div', 'np-times');
+  const keys = el('div', 'np-keylist');
+  const column = el(
+    'div',
+    'np-settings',
+    ...settingRows,
+    ...(controller ? [el('div', 'np-gap'), controller.element] : []),
+    el('div', 'np-gap'),
+    credits.element,
+    resume.element,
+  );
+  const element = el('section', 'np-panel np-pause', column, times, keys);
+  element.setAttribute('role', 'dialog');
+  element.setAttribute('aria-modal', 'true');
+  element.setAttribute('aria-label', 'Paused');
+  element.hidden = true;
+
+  function writeTimes(): void {
+    const { best } = game;
+    const line = (name: string, value: string, mark = '') =>
+      chars([name.padEnd(14), 'dim'], value, mark && `  ${mark}`);
+    const sum = best.sectors.every((s) => s !== null)
+      ? best.sectors.reduce<number>((a, s) => a + (s ?? 0), 0)
+      : null;
+    const time = (t: number | null) => (t === null ? NO_TIME : clock(t, 2));
+    const blocks: HTMLElement[][] = [
+      [line('Best lap', time(best.lap)), line('Best sectors', time(best.sectors.length ? sum : null))],
+      targetRows(best.lap, game.targets).map(({ target, beaten }) =>
+        line(target?.name ?? '------', time(target?.time ?? null), beaten ? FULL : EMPTY),
+      ),
+      laps.map((l) => line(`Lap ${l.number}`, clock(l.time, 2))),
+    ];
+    times.replaceChildren(
+      ...blocks.filter((b) => b.length > 0).flatMap((b, i) => (i ? [el('div', 'np-gap'), ...b] : b)),
+    );
+  }
+
+  /** Labels of the controller's settings are long: all rows move over for them, so that the values line up. */
+  function fit(): void {
+    const length = controller?.labelLength ?? 0;
+    element.classList.toggle('np-wide', length > 0);
+    if (length > 0) column.style.setProperty('--label-length', String(length));
+    else column.style.removeProperty('--label-length');
+  }
+  fit();
+
+  const onController = () => controller?.element.contains(document.activeElement) ?? false;
+  /** What is in the list: the buttons for whoever is holding the controller or setting it up, the keys otherwise. */
+  let listed = '';
+  function writeKeys(): void {
+    const list = hints.all(hints.pad || onController() ? 'pad' : 'keys');
+    const text = JSON.stringify(list);
+    if (text === listed) return;
+    listed = text;
+    keys.replaceChildren(...controlLines(list));
+  }
+
+  const refresh = () => {
+    for (const s of stops()) s.refresh?.();
+    if (music) track.set([music.on ? music.trackName : 'Off', 'dim']);
+  };
+
+  let last: Stop = stops()[0]!;
+  let timer = 0;
+  const current = () => stops().find((s) => s.element.contains(document.activeElement));
+  const move = (by: number) => {
+    const list = stops();
+    const from = current();
+    // Nothing in focus, after a click beside the rows: come back to where the cursor was.
+    last = (from ? list[(list.indexOf(from) + by + list.length) % list.length] : last) ?? list[0]!;
+    last.focus();
+  };
+  element.addEventListener('focusin', () => {
+    last = current() ?? last;
+    writeKeys();
+  });
+
+  return {
+    element,
+    open() {
+      writeTimes();
+      writeKeys();
+      refresh();
+      element.hidden = false;
+      last.focus();
+      // The track can change by itself, and the stereo's keys work here too.
+      timer = window.setInterval(refresh, 250);
+    },
+    close() {
+      // Coming back from the credits, stand where we left; otherwise start at the top of the list.
+      last = current() ?? last;
+      if (last === resume) last = stops()[0]!;
+      window.clearInterval(timer);
+      if (element.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      element.hidden = true;
+    },
+    go(direction) {
+      if (direction === 'up' || direction === 'down') move(direction === 'up' ? -1 : 1);
+      else {
+        current()?.nudge?.(direction === 'left' ? -1 : 1);
+        writeKeys(); // The other stick may steer now.
+      }
+    },
+    accept() {
+      const focused = document.activeElement;
+      if (focused instanceof HTMLButtonElement && element.contains(focused)) focused.click();
+      writeKeys();
+    },
+    get onController() { return onController(); },
+    show: (levels) => controller?.show(levels),
+    rebuild() {
+      const at = element.hidden ? undefined : current();
+      controller?.rebuild();
+      fit();
+      // The row the cursor stood on may be gone.
+      if (!stops().includes(last)) last = settings.at(-1)!;
+      if (at && !element.contains(document.activeElement)) (stops().includes(at) ? at : last).focus();
+      writeKeys();
+    },
+    refreshHints: writeKeys,
+    lap(result) {
+      if (!result.valid || result.driver !== 'player') return;
+      laps.unshift(result);
+      laps.length = Math.min(laps.length, LAPS_KEPT);
+    },
+  };
+}

@@ -1,0 +1,268 @@
+import { describe, expect, it } from 'vitest';
+import type { Game, Target } from '../game/api';
+import {
+  ACTION_LABELS,
+  BOUND_ACTIONS,
+  DEFAULT_BINDINGS,
+  DEFAULT_PAD_BINDINGS,
+  PAD_BUTTON,
+  PAD_SETTINGS,
+  createInput,
+  keyLabel,
+  padButtonLabel,
+  padRows,
+} from '../input';
+import { FakeWindow, setButton } from '../../tests/input/fakes';
+import { printable } from './chargen';
+import { padRow } from './controller';
+import { allControls, createHints, drivingControls, padControls } from './controls';
+import { readCredits, webAddress } from './credits';
+import { clipName, clock, difference, stamp } from './format';
+import { createRepeat, dpadDirection, drives, isPedal, menuButtons, stickDirection } from './pad';
+import type { UiGame, UiOptions } from './ports';
+import { createSettings } from './settings';
+import { stepped } from './stops';
+import { earned, targetRows } from './targets';
+
+// Fails to compile when the real game no longer fits the interface.
+const _fits: (game: Game) => UiGame = (game) => game;
+void _fits;
+
+describe('times', () => {
+  it('cuts instead of rounding up', () => {
+    expect(clock(59.999, 1)).toBe('0:59.9');
+    expect(clock(59.999, 2)).toBe('0:59.99');
+    expect(clock(125.07, 2)).toBe('2:05.07');
+    expect(clock(-1, 1)).toBe('0:00.0');
+  });
+  it('survives binary fractions', () => {
+    expect(clock(1.1 + 2.2, 1)).toBe('0:03.3');
+    expect(clock(0.29, 2)).toBe('0:00.29');
+  });
+  it('signs differences, except nothing at all', () => {
+    expect(difference(-0.34, 1)).toBe('-0.3');
+    expect(difference(1.25, 2)).toBe('+1.25');
+    expect(difference(-0.04, 1)).toBe(' 0.0');
+  });
+  it('names clips like a camera', () => {
+    expect(clipName(14)).toBe('REC 0014');
+    expect(clipName(12345)).toBe('REC 12345');
+  });
+  it('writes the date like a camera', () => {
+    expect(stamp(new Date(2026, 0, 5, 1, 2, 3))).toBe('2026/01/05 01:02:03');
+  });
+});
+
+describe('camera lettering', () => {
+  it('can print every key name and action the input module has', () => {
+    for (const a of BOUND_ACTIONS) {
+      for (const text of [ACTION_LABELS[a], ...DEFAULT_BINDINGS[a].map((c) => keyLabel(c))]) {
+        expect(printable(text), text).toBe(text.toUpperCase());
+      }
+    }
+  });
+  it('can print everything there is to say about a controller', () => {
+    const texts = PAD_SETTINGS.flatMap((s) => [s.label, s.help, ...(s.kind === 'choice' ? s.options.map((o) => o.label) : [])]);
+    for (const style of ['xbox', 'playstation', 'nintendo'] as const) {
+      for (const button of Object.values(PAD_BUTTON)) texts.push(padButtonLabel(button, style));
+    }
+    for (const text of texts) expect(printable(text), text).toBe(text.toUpperCase());
+  });
+  it('drops accents and blanks what it does not have', () => {
+    expect(printable('Été 90 \u2603!')).toBe('ETE 90  !');
+  });
+});
+
+describe('controls', () => {
+  it('lists what is bound and leaves out what is not', () => {
+    const table = { ...DEFAULT_BINDINGS, toggleGhost: [], restartLap: ['KeyR', 'Backspace'] };
+    const list = allControls(table);
+    expect(list).toHaveLength(BOUND_ACTIONS.length - 1);
+    expect(list).toContainEqual({ keys: 'R / Backspace', action: ACTION_LABELS.restartLap });
+  });
+  it('keeps the short list to driving and pause', () => {
+    expect(drivingControls(DEFAULT_BINDINGS).map((c) => c.keys)).toEqual(['W', 'S', 'A', 'D', 'Space', 'Esc']);
+  });
+});
+
+describe('controller', () => {
+  const setUp = () => {
+    const win = new FakeWindow();
+    return { win, gamepad: win.connectPad(), input: createInput(win.asWindow()) };
+  };
+
+  it('lists buttons in place of keys, whichever is in use', () => {
+    const { input } = setUp();
+    let pad = true;
+    const hints = createHints(() => DEFAULT_BINDINGS, input, () => pad);
+    expect(hints.driving().map((c) => c.keys)).toEqual(['RT', 'LT', 'Left stick', 'A', 'Start']);
+    expect(hints.all()).toHaveLength(padRows().length);
+    expect(hints.back()).toBe('B');
+    pad = false;
+    expect(hints.driving()).toEqual(drivingControls(DEFAULT_BINDINGS));
+    expect(hints.all()).toEqual(allControls(DEFAULT_BINDINGS));
+    expect(hints.all('pad')).toEqual(padControls(padRows(), 'all'));
+    expect(hints.back()).toBe('Esc');
+  });
+  it('leaves out what has no button', () => {
+    const rows = padRows({ ...DEFAULT_PAD_BINDINGS, horn: [] });
+    expect(padControls(rows, 'all').some((c) => c.action === ACTION_LABELS.horn)).toBe(false);
+  });
+  it('makes a row of every setting, whatever settings there are, and each one takes effect', () => {
+    const { input } = setUp();
+    for (const info of PAD_SETTINGS) {
+      const row = padRow(info, input);
+      expect(row.label).toBe(info.label);
+      if (row.kind === 'level' && info.kind === 'level') {
+        expect(row.get()).toBe(info.default);
+        row.set(info.min);
+        expect(input.getPadSettings()[info.key]).toBe(info.min);
+        expect(row.get()).toBe(info.min);
+      } else if (row.kind === 'choice' && info.kind === 'choice') {
+        row.set(info.options.at(-1)!.value);
+        expect(input.getPadSettings()[info.key]).toBe(info.options.at(-1)!.value);
+      } else throw new Error(`${info.key}: ${info.kind} became ${row.kind}`);
+    }
+  });
+  it('steps along a setting and stops at its ends', () => {
+    expect(stepped(0.1, 1, 0, 0.4, 0.01)).toBe(0.11);
+    expect(stepped(0.103, 1, 0, 0.4, 0.01)).toBe(0.11);
+    expect(stepped(0.103, -1, 0, 0.4, 0.01)).toBe(0.1);
+    expect(stepped(0.95, 1, 0.5, 1, 0.05)).toBe(1);
+    expect(stepped(1, 1, 0.5, 1, 0.05)).toBe(1);
+    expect(stepped(0.5, -1, 0.5, 1, 0.05)).toBe(0.5);
+  });
+  it('follows the stick only where it clearly points', () => {
+    expect(stickDirection({ stickX: 0.1, stickY: 1 })).toBe('down');
+    expect(stickDirection({ stickX: 0, stickY: -0.7 })).toBe('up');
+    expect(stickDirection({ stickX: -0.9, stickY: 0.3 })).toBe('left');
+    expect(stickDirection({ stickX: 0, stickY: 0.4 })).toBeNull();
+    expect(stickDirection({ stickX: 0.7, stickY: 0.7 })).toBeNull();
+  });
+  it('sees which side of the d-pad is held', () => {
+    const { win, gamepad } = setUp();
+    const pads = () => dpadDirection(win.pads as unknown as Gamepad[]);
+    expect(pads()).toBeNull();
+    setButton(gamepad, PAD_BUTTON.left, 1);
+    expect(pads()).toBe('left');
+  });
+  it('repeats while held, but not what was held from the start', () => {
+    const repeat = createRepeat();
+    expect(repeat('down', 0)).toBeNull();
+    expect(repeat('down', 5000)).toBeNull();
+    expect(repeat(null, 5010)).toBeNull();
+    expect(repeat('down', 5020)).toBe('down');
+    expect(repeat('down', 5400)).toBeNull();
+    expect(repeat('down', 5421)).toBe('down');
+    expect(repeat('down', 5440)).toBeNull();
+    expect(repeat('down', 5502)).toBe('down');
+    expect(repeat('up', 5503)).toBe('up');
+  });
+  it('knows the buttons that must reach the car, and those that run a menu', () => {
+    expect(drives(DEFAULT_PAD_BINDINGS, PAD_BUTTON.rt)).toBe(true);
+    expect(drives(DEFAULT_PAD_BINDINGS, PAD_BUTTON.start)).toBe(false);
+    expect(isPedal(DEFAULT_PAD_BINDINGS, PAD_BUTTON.lt)).toBe(true);
+    expect(isPedal(DEFAULT_PAD_BINDINGS, PAD_BUTTON.a)).toBe(false);
+    // Whatever the pad, the button that confirms is the one its maker uses for it.
+    expect(padButtonLabel(menuButtons('nintendo').accept, 'nintendo')).toBe('A');
+    expect(padButtonLabel(menuButtons('xbox').accept, 'xbox')).toBe('A');
+    expect(padButtonLabel(menuButtons('playstation').back, 'playstation')).toBe('Circle');
+  });
+});
+
+describe('map', () => {
+  const game = { settings: { assists: { steeringHelp: 0.7 } }, setSettings() {}, setAssists() {} } as unknown as UiGame;
+  const store = { get: () => undefined, set() {} };
+  const list = [{ id: 'mountain', name: 'Mountain pass' }, { id: 'city', name: 'City' }];
+  it('is a setting only when there is a choice', () => {
+    const ids = (map?: UiOptions['map']) => createSettings(game, store, { map }).map((r) => r.id);
+    expect(ids()).not.toContain('map');
+    expect(ids({ id: 'mountain', set() {} })).not.toContain('map');
+    expect(ids({ id: 'mountain', list: list.slice(0, 1), set() {} })).not.toContain('map');
+    expect(ids({ id: 'mountain', list, set() {} }).at(-1)).toBe('map');
+  });
+  it('passes the choice on once and shows it', () => {
+    const chosen: string[] = [];
+    const row = createSettings(game, store, { map: { id: 'mountain', list, set: (id) => void chosen.push(id) } }).at(-1)!;
+    if (row.kind !== 'choice') throw new Error('not a choice');
+    expect(row.get()).toBe('mountain');
+    row.set('city');
+    expect([row.get(), chosen]).toEqual(['city', ['city']]);
+  });
+});
+
+describe('tape look', () => {
+  const game = { settings: { assists: { steeringHelp: 0.7 } }, setAssists() {} } as unknown as UiGame;
+  it('is there only with a picture that has one, comes back, and asks for a new picture', () => {
+    const saved = new Map<string, unknown>();
+    const store = { get: (k: string) => saved.get(k), set: (k: string, v: unknown) => void saved.set(k, v) };
+    let drawn = 0;
+    const g = { ...game, setSettings: () => void drawn++ };
+    expect(createSettings(g, store).some((r) => r.id === 'tapeLook')).toBe(false);
+    let value = 1;
+    const look = { get: () => value, set: (v: number) => void (value = v) };
+    const row = createSettings(g, store, { look }).find((r) => r.id === 'tapeLook');
+    if (row?.kind !== 'level') throw new Error('not a level');
+    expect([row.label, row.get(), saved.size]).toEqual(['Tape look', 1, 0]);
+    drawn = 0;
+    row.set(0.4);
+    expect([value, saved.get('tapeLook'), drawn]).toEqual([0.4, 0.4, 1]);
+    value = 1; // The next visit starts at the default.
+    createSettings(g, store, { look });
+    expect(value).toBe(0.4);
+  });
+});
+
+describe('targets', () => {
+  const list: Target[] = [
+    { name: 'Bronze', time: 240 },
+    { name: 'Silver', time: 215 },
+    { name: 'Gold', time: 195 },
+    { name: 'Last', time: 185 },
+  ];
+  it('names the best one a lap beats', () => {
+    expect(earned(250, list)).toBeNull();
+    expect(earned(215, list)?.name).toBe('Bronze');
+    expect(earned(180, list)?.name).toBe('Last');
+  });
+  it('keeps the last one secret until gold is beaten', () => {
+    expect(targetRows(null, list).map((r) => r.target?.name)).toEqual(['Bronze', 'Silver', 'Gold', undefined]);
+    expect(targetRows(195, list)[3]).toEqual({ target: null, beaten: false });
+    expect(targetRows(194.9, list)[3]).toEqual({ target: list[3], beaten: false });
+    expect(targetRows(184, list).every((r) => r.beaten)).toBe(true);
+  });
+});
+
+describe('credits', () => {
+  it('reads the textures list', () => {
+    const data = { version: 1, textures: { a_01: { maps: {}, source: 'https://x.org/a', authors: ['A', 'B'], licence: 'CC0-1.0' } } };
+    expect(readCredits(data)).toEqual([
+      { title: 'a_01', author: 'A, B', licence: 'CC0-1.0', licenceUrl: 'https://creativecommons.org/publicdomain/zero/1.0/', url: 'https://x.org/a' },
+    ]);
+  });
+  it('reads the engine bank and does not take its files for credits', () => {
+    const data = { sampleRate: 48000, source: [{ title: 'Car', author: 'C', license: 'CC BY 4.0', url: 'https://y.org' }], files: { load: 'load.wav' }, grains: [{ bank: 'load', rpm: 900 }] };
+    expect(readCredits(data)).toMatchObject([{ title: 'Car', author: 'C', licence: 'CC BY 4.0', url: 'https://y.org' }]);
+  });
+  it('says when a recording was edited', () => {
+    const one = { title: 'Car', author: 'C', licence: 'CC BY 4.0', source: 'https://y.org' };
+    expect(readCredits([{ ...one, changes: 'cut into grains' }])[0]!.edited).toBe(true);
+    expect(readCredits([one])[0]!.edited).toBeUndefined();
+  });
+  it('joins sounds cut from one recording', () => {
+    const one = { source: 'https://z.org/1', author: 'D', licence: 'CC0' };
+    expect(readCredits([{ id: 'rain_a', ...one }, { id: 'rain_b', ...one }])).toMatchObject([{ title: 'rain_a, rain_b' }]);
+    const same = { title: 'Drive (Kramfors, Sverige)', ...one };
+    expect(readCredits([same, { ...same, changes: 'cut' }, same])).toMatchObject([{ title: same.title, edited: true }]);
+  });
+  it('never makes a link out of anything but a web address', () => {
+    expect(readCredits([{ id: 'x', source: 'javascript:alert(1)', licenceUrl: 'data:text/html,x' }])[0]).toMatchObject({ url: undefined, licenceUrl: undefined });
+  });
+  it('offers the source only at a real address', () => {
+    expect(webAddress('https://example.org/x')).toBe('https://example.org/x');
+    for (const bad of ['', undefined, 'javascript:alert(1)', 'example.org', 'https://a b']) expect(webAddress(bad)).toBeUndefined();
+  });
+  it('makes nothing of nonsense', () => {
+    for (const bad of [null, 3, 'x', {}, { grains: [1, 2] }]) expect(readCredits(bad)).toEqual([]);
+  });
+});

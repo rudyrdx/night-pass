@@ -1,0 +1,115 @@
+{
+ "gear_lever": {
+  "item": "SSE_Library_VEHICLES",
+  "name": "MISC/VEHMisc_Car gear shift lever_CS_USC.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "tire_squeals": {
+  "item": "GOLD_TAPE_39_Miscellaneous",
+  "name": "G39-21-Tire Squeals.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "belly_cement": {
+  "item": "SSE_Library_METAL",
+  "name": "MOVEMENT/METLMvmt_Car skids on its belly on cement; foley_CS_USC.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "metal_scrape_red": {
+  "item": "Red_Library_Metal",
+  "name": "R16-42-Metal Scraping and Screeching.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "side_swipes": {
+  "item": "SSE_Library_DESTRUCTION",
+  "name": "CRASH & DEBRIS/DESTRCrsh_Various side swipes and metallic crashes;_CS_USC.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "crash_sweet": {
+  "item": "SSE_Library_METAL",
+  "name": "IMPACT/METLImpt_Car crash metal sweetener_CS_USC.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "crash_two": {
+  "item": "SSE_Library_METAL",
+  "name": "CRASH & DEBRIS/METLCrsh_Two cars crash foley; good metallic bump_CS_USC.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "cement_crash": {
+  "item": "GOLD_TAPE_26_Crashes",
+  "name": "G26-06-Cement Crashes.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "stone_fall": {
+  "item": "SSE_Library_ROCKS",
+  "name": "CRASH & DEBRIS/ROCKCrsh_Heavy stone falling onto stone_CS_USC.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "rock_debris": {
+  "item": "SSE_Library_DIRT_SAND",
+  "name": "MOVEMENT/DIRTMvmt_Falling rock & dirt debris_CS_USC.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "handbrake_a": {
+  "item": "GOLD_TAPE_13_13.1_Cars",
+  "name": "G13.1-19-Car with Handbrake.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "car_in_rain": {
+  "item": "GOLD_TAPE_13_13.1_Cars",
+  "name": "G13-36-Car in Rain.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "truck_gravel": {
+  "item": "Red_Library_Trucks",
+  "name": "R16-21-Large Truck on Gravel.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "wind_steady": {
+  "item": "GOLD_TAPE_55_56_Weather-Wind",
+  "name": "G56-26-Steady Blowing Wind.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "backfire": {
+  "item": "SSE_Library_MOTORS",
+  "name": "COMBUSTION/MOTRComb-BACKFIRE_Car backfires; reverberant_CS_USC.wav",
+  "author": "USC Cinema / Sunset Editorial collection (Internet Archive)"
+ },
+ "rain_ypsilanti": {
+  "item": "aporee_39578_45235",
+  "name": "raincar.wav"
+ },
+ "rain_gorica": {
+  "item": "aporee_36864_42245",
+  "name": "dezvavtubevkov.wav"
+ },
+ "rain_beach": {
+  "item": "aporee_51774_59139",
+  "name": "2012160067ChuvacarroPiso.mp3"
+ },
+ "beep_gas": {
+  "name": "WWS Gasdetector.ogg"
+ },
+ "drive_gein": {
+  "item": "aporee_70063_81610",
+  "name": "AmsterdamGeinIntAutoRijdennaarAbcoudeBinauralDPA406020251030105918.flac"
+ },
+ "rest_stop": {
+  "item": "aporee_32067_36830",
+  "name": "apr302016711pmrothburyreststop529.mp3"
+ },
+ "volvo_bumpy": {
+  "item": "aporee_13235_15468",
+  "name": "mountaindrivedecember2011.mp3"
+ },
+ "horn_2cv": {
+  "name": "WWS CITROEN2CV6Charlestonhorn.ogg"
+ },
+ "night_quiet": {
+  "item": "aporee_62755_73752",
+  "name": "042620242319WSiquietnight20240427153241.flac"
+ },
+ "forest_road": {
+  "item": "CarInteriorAmbienceDrivingUpAForestServiceRoad",
+  "name": "FSR033.flac"
+ }
+}

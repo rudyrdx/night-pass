@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Night Pass: textures</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+      canvas { display: block; width: 100vw; height: 100vh; }
+      #labels div { position: absolute; font: 13px monospace; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+      #info { position: absolute; left: 8px; bottom: 6px; font: 13px monospace; color: #9f9; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="labels"></div>
+    <div id="info"></div>
+    <script type="module" src="/src/assets/demo.ts"></script>
+  </body>
+</html>

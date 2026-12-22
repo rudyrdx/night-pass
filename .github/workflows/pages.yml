@@ -1,0 +1,58 @@
+# Builds the game and publishes it with GitHub Pages. It needs one setting in the repository:
+# Settings > Pages > Build and deployment > Source: "GitHub Actions". No secrets.
+#
+# The tests and the type check do not run here for now, so a push that breaks them is still
+# published. Run `pnpm typecheck` and `pnpm test` before pushing.
+name: Publish the game
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time. A running one is left to finish; of those waiting, only the newest runs.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+# Every action is pinned to the commit of the release named beside it.
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.13.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Pages serves the site from a folder with the name of the repository.
+      - run: pnpm build
+        env:
+          NP_BASE: ${{ github.event.repository.name }}
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

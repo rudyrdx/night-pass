@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.playwright-mcp/
+assets-raw/
+tools/.venv/
+*.log
+dist-play/
+node_modules/.vite-*/
+__pycache__/
+*.pyc
+dist-*/
+docs/SWARM.md

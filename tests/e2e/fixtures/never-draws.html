@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>harness fixture: never-draws</title>
+<!-- Deliberately shaped page used by tests/e2e/run.mjs. Has a WebGPU canvas and never draws: must fail. -->
+<style>html, body { margin: 0; height: 100%; background: #000 } canvas { display: block; width: 100vw; height: 100vh }</style>
+<canvas id="view"></canvas>
+<script type="module">
+  const adapter = await navigator.gpu.requestAdapter();
+  const device = await adapter.requestDevice();
+  document.querySelector("canvas").getContext("webgpu").configure({ device, format: navigator.gpu.getPreferredCanvasFormat() });
+</script>

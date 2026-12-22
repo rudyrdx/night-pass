@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>harness fixture: throws-at-load</title>
+<!-- Deliberately shaped page used by tests/e2e/run.mjs. Throws before drawing anything: must fail. -->
+<style>html, body { margin: 0; height: 100%; background: #000 } canvas { display: block; width: 100vw; height: 100vh }</style>
+<canvas id="view"></canvas>
+<script type="module">
+  throw new Error("fixture: thrown while loading");
+</script>
