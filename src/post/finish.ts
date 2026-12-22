@@ -1,6 +1,7 @@
 import type { DataTexture, Node, TextureNode } from 'three/webgpu';
-import { Fn, If, hash, int, ivec2, luminance, max, min, mix, smoothstep, sqrt, tanh, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, If, exp2, hash, int, ivec2, log2, luminance, max, min, mix, smoothstep, sqrt, tanh, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { EffectInputs } from '../render/api';
+import { createHaze } from './haze';
 import type { LightNodes } from './light';
 import { NOISE_SIGMA, NOISE_SIZE } from './noise';
 import { createTape } from './tape';
@@ -16,12 +17,13 @@ export interface FinishStage {
   dispose(): void;
 }
 
-/** Lens, sensor, camera processing, tape: one full-screen pass and a half-size one. */
+/** Lens, sensor, camera processing, tape: one full-screen pass, a half-size and a quarter-size one. */
 export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise: DataTexture, u: PostUniforms): FinishStage {
   const { p } = u;
   const noiseNode = texture(noise);
   const color: TextureNode = inputs.color;
   const tape = createTape(inputs, light, noiseNode, u);
+  const haze = createHaze(inputs, u);
 
   const node = Fn(() => {
     const screen = uv().toVar();
@@ -49,7 +51,8 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
     // brightness, and its lens cannot resolve the corners.
     const pixel = vec2(u.output.y.div(1080)).div(u.output).toVar(); // one 1080-line pixel in uv
     const step = pixel.mul(mix(p.centreSoftness, p.cornerSoftness, r2)).toVar();
-    const gain = mix(p.manualGain, light.gain.load(ivec2(0, 0)).r, p.exposureOn).mul(u.huntGain).toVar();
+    const meter = light.gain.load(ivec2(0, 0)).toVar();
+    const gain = mix(p.manualGain, meter.r, p.exposureOn).mul(u.huntGain).toVar();
     const around = vec3(0).toVar();
     const picture = vec3(0).toVar();
     // The tape is so much softer than the lens that the lens can be left out once the tape takes over.
@@ -88,7 +91,10 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
     // --- GLOW: shares of all light, scattered by lens, glass and air; no threshold, nothing "switches on"
     picture.mulAssign(u.core.add(u.wide).oneMinus());
     picture.addAssign(quarter.mul(u.core));
-    picture.addAssign(smooth(light.halos, source));
+    // The part that wet glass and air scatter lies behind the cabin.
+    const pane = smooth(haze.map, source).toVar(); // r: seen through the glass, g: thickness of the film
+    const scattered = smooth(light.halos, source).toVar();
+    picture.addAssign(scattered.mul(p.cabinClear.mul(pane.r.oneMinus()).oneMinus()));
 
     // --- VIGNETTE: light lost on the way to the sensor
     const falloff = p.vignette.mul(p.lensOn).oneMinus().sqrt().reciprocal().sub(1);
@@ -97,6 +103,20 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
 
     // --- SENSOR: signal, black level, then noise in signal units, before any curve
     const signal = picture.mul(gain).toVar();
+
+    // --- WHITE BALANCE: the camera takes the main light for white, and gets most of the way there. The main light
+    // itself keeps its brightness.
+    const lamp = vec3(meter.b, 0, meter.a).toVar();
+    const turn = exp2(lamp.mul(p.whiteBalance).mul(vec3(p.whiteBalanceWarmth.oneMinus(), 1, 1)).negate()).toVar();
+    const lampLight = exp2(lamp).toVar();
+    const hue = vec2(log2(signal.r.add(0.01).div(signal.g.add(0.01))), log2(signal.b.add(0.01).div(signal.g.add(0.01)))).toVar();
+    const alike = hue.dot(meter.ba).div(max(hue.length().mul(meter.ba.length()), 1e-3)).toVar(); // 1 = the hue of the main light
+    signal.mulAssign(turn.mul(luminance(lampLight).div(luminance(lampLight.mul(turn)))));
+    // Where two channels clip, a light of that colour is recorded as white; around it a rim of colour is left.
+    const most = max(max(signal.r, signal.g), signal.b).toVar();
+    const middle = signal.r.add(signal.g).add(signal.b).sub(most).sub(min(min(signal.r, signal.g), signal.b));
+    const burnt = smoothstep(0.75, 3.6, middle).mul(smoothstep(0.5, 0.9, alike)).mul(p.clipFade);
+    signal.assign(mix(signal, vec3(most), burnt));
     const level = luminance(signal).toVar();
     const push = min(gain.div(u.gainNoise), 1.5).toVar(); // how hard the camera amplifies; 1 = the noise as listed
     const keep = mix(p.darkSaturation, p.saturation, smoothstep(0.02, 0.25, level));
@@ -112,12 +132,21 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
     const floor = p.blackFloor.mul(p.exposureOn);
     const shown = mix(x, curve, p.exposureOn).clamp(0, 1).mul(floor.oneMinus()).add(floor).toVar();
     If(p.look.greaterThan(0), () => {
-      shown.assign(tape.playBack(shown as unknown as V3, screen as V2, aspect as F, line as F));
+      const near = luminance(scattered).mul(gain).toVar();
+      const uneven = pane.g.mul(0.6).add(near.div(near.add(0.02))).sub(0.35).mul(p.hazeUneven).add(1);
+      const black = mix(p.cabinBlack, p.tapeBlack.mul(uneven), pane.r);
+      shown.assign(tape.playBack(shown as unknown as V3, screen as V2, aspect as F, line as F, black as F));
     });
     return vec4(shown, 1);
   })() as Node<'vec4'>;
 
-  return { node, dispose: () => tape.dispose() };
+  return {
+    node,
+    dispose() {
+      tape.dispose();
+      haze.dispose();
+    },
+  };
 
   /** Enlarges a small picture: four bilinear taps half a texel out, no visible squares. */
   function smooth(map: TextureNode, at: V2): V3 {

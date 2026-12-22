@@ -2,6 +2,7 @@ import { Vector2, Vector3, Vector4 } from 'three/webgpu';
 import type { UniformNode } from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import type { FrameContext } from '../core/types';
+import { DEFAULT_GLASS, Glass } from '../weather/glass';
 import { blurFrames, evToGain, type BodycamParams, type NumericKey, type TapeParams } from './params';
 
 export type ParamUniforms = Record<NumericKey, UniformNode<'float'>>;
@@ -30,8 +31,14 @@ export class PostUniforms {
   readonly gainMax = uniform(0.3);
   readonly rateToBright = uniform(0);
   readonly rateToDark = uniform(0);
+  readonly rateOfColour = uniform(0);
   /** 1 while the light meter may jump straight to its goal: the first frames ever, and after cut(). */
   readonly settle = uniform(1);
+
+  /** Where the car's glass is: the weather module's own description, so water and milk lie on the same panes. */
+  readonly glass = new Glass(DEFAULT_GLASS);
+  /** 1 = the camera is outside the car and there is no cabin in front of it. */
+  readonly outsideCar = uniform(0);
 
   /** Camera rotation relative to the car, camera space, rad/s. */
   readonly shakeRate = uniform(new Vector3());
@@ -152,6 +159,15 @@ export class PostUniforms {
     }
     now.standby = params.standby;
     now.halo = params.halo;
+
+    // Both switches scale what `look` has set, so the clean picture never has either.
+    const { p } = this;
+    const haze = now.glassHazeOn;
+    p.cabinBlack.value = now.tapeBlack + (now.cabinBlack - now.tapeBlack) * haze;
+    p.cabinClear.value = now.cabinClear * haze;
+    p.hazeUneven.value = now.hazeUneven * haze;
+    p.whiteBalance.value = now.whiteBalance * now.whiteBalanceOn;
+    p.clipFade.value = now.clipFade * now.whiteBalanceOn;
   }
 
   /** Once per noise picture: move the blotches on, and now and then lose a line. */
@@ -200,6 +216,10 @@ export class PostUniforms {
     if (this.settleFrames > 0) this.settleFrames--;
     this.rateToBright.value = 1 - Math.exp(-dt / Math.max(params.adaptToBright, 0.01));
     this.rateToDark.value = 1 - Math.exp(-dt / Math.max(params.adaptToDark, 0.01));
+    this.rateOfColour.value = 1 - Math.exp(-dt / Math.max(params.whiteBalanceTime, 0.01));
+
+    this.glass.update(frame.camera, frame.pose, this.output.value.x / Math.max(this.output.value.y, 1));
+    this.outsideCar.value = frame.camera.mount === 'bumper' ? 1 : 0;
 
     this.huntGain.value = 2 ** (this.syncJoin(dt) + this.syncStandby(dt, frame.ignition?.state === 'standby'));
     this.setShake(frame);

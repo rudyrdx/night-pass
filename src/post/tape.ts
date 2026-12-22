@@ -27,8 +27,8 @@ export interface Tape {
   wobble(line: F): F;
   /** The recorded picture, as scene light. */
   picture(at: V2, pixel: V2): V3;
-  /** What the tape adds when it is played. Display-linear in and out. */
-  playBack(shown: V3, screen: V2, aspect: F, line: F): V3;
+  /** What the tape adds when it is played. `black` is the level that black is lifted to here. Display-linear in and out. */
+  playBack(shown: V3, screen: V2, aspect: F, line: F, black: F): V3;
   dispose(): void;
 }
 
@@ -94,7 +94,7 @@ export function createTape(inputs: EffectInputs, light: LightNodes, noise: Textu
       return mixed.mul(mixed).div(gain) as unknown as V3;
     },
 
-    playBack(shown, screen, aspect, line) {
+    playBack(shown, screen, aspect, line, black) {
       const e = (sRGBTransferOETF(shown) as V3).toVar();
       const y = e.dot(LUMA).toVar();
       const tint = e.sub(y).mul(smoothstep(0.72, 0.98, y).mul(p.tapeWhite).oneMinus()).toVar();
@@ -112,7 +112,7 @@ export function createTape(inputs: EffectInputs, light: LightNodes, noise: Textu
       const c = patches.mul(p.tapeChroma.div(NOISE_SIGMA)).mul(quiet).toVar();
       tint.addAssign(vec3(c.y.mul(1.4), c.x.mul(-0.34).sub(c.y.mul(0.71)), c.x.mul(1.77)));
 
-      y.assign(y.mul(p.tapeBlack.oneMinus()).add(p.tapeBlack));
+      y.assign(y.mul(black.oneMinus()).add(black));
 
       // A flake missing from the tape: a pale streak one line high that dies away to the right.
       const along = screen.x.sub(u.dropout.y).div(u.dropout.z).toVar();

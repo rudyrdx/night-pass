@@ -23,6 +23,10 @@ export interface BodycamParams {
   lensOn: number;
   /** Loss of fine detail in dark areas. */
   smearOn: number;
+  /** The milk of the tape look lies on the car's glass and leaves the cabin dark. 0 = the same milk everywhere. */
+  glassHazeOn: number;
+  /** The camera corrects for the colour of the light. 0 = colours as they are in the scene. */
+  whiteBalanceOn: number;
 
   // --- exposure. gain = 1 / (1.2 * 2^EV100) ---
   /** Mean brightness (screen-encoded, 0..1) of what is outside the cabin that the camera aims for at EV100 = 2. */
@@ -56,6 +60,9 @@ export interface BodycamParams {
   /** Colour strength in the dark and in the light. */
   darkSaturation: number;
   saturation: number;
+  /** Seconds in which the white balance closes most of an error, and the error it leaves alone, stops of red or blue. */
+  whiteBalanceTime: number;
+  whiteBalanceDeadband: number;
 
   // --- sensor noise, standard deviations in signal units at EV100 = 1.5, falling with the gain ---
   readNoise: number;
@@ -155,8 +162,23 @@ export interface BodycamParams {
   /** Noise of the tape itself, standard deviations in level: the same in every light, and coarser than the sensor's. */
   tapeNoise: number;
   tapeChroma: number;
-  /** Level that black is lifted to. */
+  /** Level that black is lifted to. With `glassHazeOn` this holds for what is seen through the car's glass. */
   tapeBlack: number;
+  /** The same inside the cabin. Below 0 it takes away part of the sensor's own black level as well. */
+  cabinBlack: number;
+  /** Share of the wide glow that is missing in front of the cabin: wet glass and air scatter it, and both lie behind. */
+  cabinClear: number;
+  /** How uneven the milk on the glass is, 0..1: patches of film, and more of it towards bright lights. */
+  hazeUneven: number;
+  /** How far the colour of the main light is pulled to neutral, 0..1. */
+  whiteBalance: number;
+  /** Share of the correction in red that is left out, 0..1: what remains of lamp light is warm, not green. */
+  whiteBalanceWarmth: number;
+  /**
+   * How far a clipped light turns white, 0..1, if it has the colour of the main light: the camera takes that for white.
+   * Signs have other colours and keep them.
+   */
+  clipFade: number;
   /** Colour lost in the brightest parts, so that lamps end in white, 0..1. */
   tapeWhite: number;
   /** Sideways unsteadiness of single lines, px. */
@@ -192,6 +214,12 @@ export function tapeParams(): TapeParams {
     tapeNoise: 0.021,
     tapeChroma: 0.0075,
     tapeBlack: 0.055,
+    cabinBlack: -0.012,
+    cabinClear: 0.6,
+    hazeUneven: 0.35,
+    whiteBalance: 0.66,
+    whiteBalanceWarmth: 0.35,
+    clipFade: 0.9,
     tapeWhite: 0.85,
     tapeJitter: 0.7,
     tapeDropouts: 7,
@@ -224,6 +252,8 @@ export function defaultParams(): BodycamParams {
     glowOn: 1,
     lensOn: 1,
     smearOn: 1,
+    glassHazeOn: 1,
+    whiteBalanceOn: 1,
 
     target: 0.14,
     compensation: 1.2,
@@ -241,6 +271,8 @@ export function defaultParams(): BodycamParams {
     blackFloor: 0.0018,
     darkSaturation: 0.7,
     saturation: 1,
+    whiteBalanceTime: 1.1,
+    whiteBalanceDeadband: 0.12,
 
     readNoise: 0.005,
     shotNoise: 0.0025,
@@ -290,6 +322,12 @@ export function defaultParams(): BodycamParams {
     tapeNoise: 0,
     tapeChroma: 0,
     tapeBlack: 0,
+    cabinBlack: 0,
+    cabinClear: 0,
+    hazeUneven: 0,
+    whiteBalance: 0,
+    whiteBalanceWarmth: 0,
+    clipFade: 0,
     tapeWhite: 0,
     tapeJitter: 0,
     tapeDropouts: 0,

@@ -10,6 +10,9 @@ export interface MeterReading {
   ev100: number;
   /** Mean brightness of what is outside the cabin, screen-encoded, 0..1. */
   mean: number;
+  /** Colour of the main light as the white balance holds it now: red and blue against green, stops. */
+  red: number;
+  blue: number;
 }
 
 export interface LightNodes {
@@ -19,13 +22,16 @@ export interface LightNodes {
   quarter: TextureNode;
   /** Scattered light at 1/8 size: all wide halos, already weighted. Add it. */
   halos: TextureNode;
-  /** 1x1: the gain in r, the metered brightness in g. */
+  /** 1x1: the gain in r, the metered brightness in g, the colour of the main light in ba (see MeterReading). */
   gain: TextureNode;
   readMeter(renderer: Renderer): Promise<MeterReading>;
   dispose(): void;
 }
 
 const LEVELS = 6; // half, quarter, 1/8, 1/16, 1/32, 1/64
+/** Fields of the light meter. */
+const COLS = 48;
+const ROWS = 27;
 const CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const;
 
 const texel = (map: TextureNode): Node<'vec2'> => vec2(1).div(vec2(map.size(int(0)) as Node<'ivec2'>)) as Node<'vec2'>;
@@ -135,19 +141,44 @@ export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
     quadMaterial('up4', Fn(() => levels[4]!.sample(here).mul(u.halo.z).add(grow(levels[5]!, here).mul(u.halo.w)))()),
   ];
 
+  // --- colour of the light: every field of the meter looks at all the lit surfaces in it. Lamps and signs are left
+  // out because they clip, the dark because it is noise. Each surface has nearly the same say however bright it is,
+  // so a pool of light counts by its size.
+  const colours = smallTarget('colours', { nearest: true });
+  const coloursMaterial = quadMaterial(
+    'colours',
+    Fn(() => {
+      const p = uv();
+      const sum = vec4(0).toVar();
+      for (let j = 0; j < 5; j++) {
+        for (let i = 0; i < 5; i++) {
+          const q = p.add(vec2((i - 2) / 5 / COLS, (j - 2) / 5 / ROWS)).toVar();
+          const c = levels[1]!.sample(q).rgb.mul(gainBefore).toVar();
+          const peak = max(max(c.r, c.g), c.b).toVar();
+          const outside = smoothstep(u.p.cabinDepth.mul(0.9), u.p.cabinDepth, inputs.viewDistance(q as Node<'vec2'>));
+          const lit = smoothstep(0.02, 0.1, peak).mul(smoothstep(0.7, 1.4, peak).oneMinus()).mul(outside).toVar();
+          sum.addAssign(vec4(c.div(peak.add(0.05)), 1).mul(lit));
+        }
+      }
+      return sum.div(25);
+    })(),
+  );
+  const coloursNode = texture(colours.texture);
+
   // --- light meter: centre-weighted mean of the recorded picture outside the cabin, then a slow loop
-  const COLS = 48;
-  const ROWS = 27;
   const meterMaterial = quadMaterial(
     'meter',
     Fn(() => {
       const sum = float(0).toVar();
       const weight = float(1e-3).toVar();
+      const colour = vec4(0).toVar();
       Loop({ start: int(0), end: int(COLS * ROWS), type: 'int', condition: '<' }, ({ i }) => {
         const p = vec2(float(i.mod(int(COLS))), float(i.div(int(COLS)))).add(0.5).div(vec2(COLS, ROWS)).toVar();
         const d = p.sub(vec2(0.5, 0.42)).mul(vec2(1.8, 2.4)).toVar();
         const outside = smoothstep(u.p.cabinDepth.mul(0.9), u.p.cabinDepth, inputs.viewDistance(p as Node<'vec2'>));
-        const w = exp2(d.dot(d).negate()).mul(outside).toVar();
+        const centre = exp2(d.dot(d).negate()).toVar();
+        const w = centre.mul(outside).toVar();
+        colour.addAssign(coloursNode.load(ivec2(i.mod(int(COLS)), i.div(int(COLS)))).mul(centre));
         sum.addAssign(levels[3]!.sample(p).level(int(0)).a.mul(w));
         weight.addAssign(w);
       });
@@ -162,7 +193,16 @@ export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
       const beyond = max(error.abs().sub(u.p.deadband), 0).mul(error.sign());
       const rate = mix(error.lessThan(0).select(u.rateToBright, u.rateToDark), float(0.5), u.settle);
       const next = current.add(beyond.mul(rate)).clamp(log2(u.gainMin), log2(u.gainMax));
-      return vec4(exp2(next), mean, 0, 1);
+
+      // White balance: follows the light slowly, ignores small errors, and holds still when little is lit.
+      const e = max(colour.rgb, vec3(1e-4)).toVar();
+      const light = vec2(log2(e.r.div(e.g)).clamp(-1, 1.5), log2(e.b.div(e.g)).clamp(-3, 1.5));
+      const held = beforeNode.load(ivec2(0, 0)).ba.toVar();
+      const off = light.sub(held).toVar();
+      const heed = max(off.length().sub(u.p.whiteBalanceDeadband), 0).div(max(off.length(), 1e-4));
+      const sure = smoothstep(0.004, 0.03, colour.a.div(COLS * ROWS));
+      const turned = held.add(off.mul(heed).mul(mix(u.rateOfColour, float(0.5), u.settle)).mul(sure));
+      return vec4(exp2(next), mean, turned);
     })(),
   );
 
@@ -183,10 +223,12 @@ export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
     draw(upMaterials[2]!, up[2]!);
     draw(upMaterials[1]!, up[1]!);
     draw(upMaterials[0]!, up[0]!);
+    if (colours.width !== COLS) colours.setSize(COLS, ROWS);
+    draw(coloursMaterial, colours);
     draw(meterMaterial, meterNow);
   });
-  for (const m of [halfMaterial, ...downMaterials, ...upMaterials, meterMaterial]) passes.addMaterial(m);
-  for (const t of [...down, ...up, meterNow, meterBefore]) passes.own(t);
+  for (const m of [halfMaterial, ...downMaterials, ...upMaterials, coloursMaterial, meterMaterial]) passes.addMaterial(m);
+  for (const t of [...down, ...up, colours, meterNow, meterBefore]) passes.own(t);
 
   const gain = passes.output(meterNow);
   return {
@@ -195,8 +237,8 @@ export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
     halos: passes.output(up[0]!),
     gain,
     readMeter: async (renderer) => {
-      const [value = 0, mean = 0] = await renderer.readRenderTargetPixelsAsync(meterNow, 0, 0, 1, 1);
-      return { gain: value, ev100: -Math.log2(1.2 * value), mean };
+      const [value = 0, mean = 0, red = 0, blue = 0] = await renderer.readRenderTargetPixelsAsync(meterNow, 0, 0, 1, 1);
+      return { gain: value, ev100: -Math.log2(1.2 * value), mean, red, blue };
     },
     dispose: () => passes.dispose(),
   };
