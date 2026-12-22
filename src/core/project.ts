@@ -11,8 +11,8 @@
  */
 export const SOURCE_URL = 'https://github.com/rudyrdx/night-pass';
 
-/** Where a player says how the game ran and felt: the forms in .github/ISSUE_TEMPLATE. */
-export const FEEDBACK_URL = `${SOURCE_URL}/issues/new/choose`;
+/** Where a player says how the game ran and felt: a new issue with the form .github/ISSUE_TEMPLATE/playtest.yml. */
+export const FEEDBACK_URL = `${SOURCE_URL}/issues/new?template=playtest.yml`;
 
 /** The map the game boots on when none is chosen and the one it falls back to. */
 export const DEFAULT_MAP = 'mountain';

@@ -25,7 +25,7 @@ import {
   type ModuleStatus,
 } from './core/boot';
 import { computeHeadlights, createHeadlightState } from './core/headlights';
-import { DEFAULT_MAP, MAP_IDS, MAP_NAMES, MAP_TAPES, QUALITY_LEVELS, SOURCE_URL, type QualityLevel } from './core/project';
+import { DEFAULT_MAP, FEEDBACK_URL, MAP_IDS, MAP_NAMES, MAP_TAPES, QUALITY_LEVELS, SOURCE_URL, type QualityLevel } from './core/project';
 import type { GameRenderer, SceneModule } from './core/scene';
 import { createStubAudio, createStubMusic } from './core/stubs/audio';
 import { createStubCameraRig } from './core/stubs/camera';
@@ -641,8 +641,10 @@ async function boot(): Promise<void> {
       // How much the picture looks like tape, 0 to 1. The interface keeps the player's choice; without
       // the parameter in the post module there is no such setting.
       look: typeof effects?.params?.look === 'number' ? level(() => effects.params.look, (v) => { effects.params.look = v; }) : undefined,
-      /** Where the game's source can be read; empty until the game is published. For the credits. */
+      /** Where the game's source can be read. For the credits. */
       sourceUrl: SOURCE_URL,
+      /** Where a player can report on the game. For the credits and the pause screen. */
+      feedbackUrl: FEEDBACK_URL,
     };
     const built = await build<Any>(
       'ui',

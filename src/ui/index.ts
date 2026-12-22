@@ -3,13 +3,13 @@
  * looks like a game. A title until a key is pressed, two lines of camera text
  * while driving, one pause screen, credits and a benchmark result.
  *
- *   createUI(document.body, game, { onStart, music, input, map, sourceUrl });
+ *   createUI(document.body, game, { onStart, music, input, map, sourceUrl, feedbackUrl });
  */
 import './style.css';
 import { DEFAULT_BINDINGS, HELD_ACTIONS } from '../input';
 import { createBenchmark } from './benchmark';
 import { bound, createHints, layoutReady } from './controls';
-import { createCredits } from './credits';
+import { createCredits, webAddress } from './credits';
 import { el } from './dom';
 import { createOsd } from './osd';
 import {
@@ -63,8 +63,9 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
     pad,
     resume: () => game.resume(),
     credits: () => show('credits'),
+    feedbackUrl: webAddress(options.feedbackUrl),
   });
-  const credits = createCredits(hints, () => show(resting()), options.sourceUrl);
+  const credits = createCredits(hints, () => show(resting()), options);
   const benchmark = createBenchmark(hints, () => show(resting()));
   const layer = el('div', 'np-ui np-loading', osd.element, start.element, pause.element, credits.element, benchmark.element);
   root.append(layer);

@@ -5,6 +5,7 @@
  *   ?maps      two maps to choose from (choosing only notes it)
  *   ?look      the tape look slider (blurs the painted backdrop a little)
  *   ?source=https://...  an address for the credits
+ *   ?feedback=https://...  an address for the credits and the pause screen
  * The real input module listens too, so keys and controllers can be checked here.
  */
 import { createInput, type InputEvent } from '../input';
@@ -47,6 +48,7 @@ const ui = createUI(document.body, game, {
     },
   }),
   sourceUrl: query.get('source') ?? '',
+  feedbackUrl: query.get('feedback') ?? '',
 });
 
 // Sent to the body, like a real key: capture listeners on the window then run first.

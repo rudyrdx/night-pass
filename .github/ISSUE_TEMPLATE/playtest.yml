@@ -1,0 +1,71 @@
+name: Play-test feedback
+description: Tell us how the game ran, drove, looked and sounded. Only the first question is required.
+title: "Play-test: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for playing. Short answers are fine, and you can leave out anything you have nothing to say about.
+        This page is public, so please leave out personal details.
+  - type: dropdown
+    id: map
+    attributes:
+      label: Which map did you drive?
+      options:
+        - Night Pass (mountain)
+        - Glass District (city)
+        - Both
+        - The game did not start
+    validations:
+      required: true
+  - type: dropdown
+    id: input
+    attributes:
+      label: Keyboard or controller?
+      options:
+        - Keyboard
+        - Controller
+        - Both
+  - type: input
+    id: controller
+    attributes:
+      label: Which controller, if you used one?
+      placeholder: Xbox Series, DualSense, ...
+  - type: input
+    id: machine
+    attributes:
+      label: Browser and graphics card
+      description: In Chrome, the page chrome://gpu names the card, under "Driver Information".
+      placeholder: Chrome 159 on Windows 11, GeForce RTX 3060
+  - type: dropdown
+    id: smooth
+    attributes:
+      label: Did it run smoothly?
+      options:
+        - Yes, all the time
+        - Mostly, with some stutters
+        - No, it was slow or jerky
+  - type: textarea
+    id: handling
+    attributes:
+      label: How did the car feel to drive?
+      placeholder: Too hard, too easy, slides when I do not expect it, fun after ten minutes, ...
+  - type: textarea
+    id: picture
+    attributes:
+      label: How did the picture look?
+      description: It is meant to look like an old camera tape. "Tape look" on the pause screen changes how strongly.
+  - type: textarea
+    id: sound
+    attributes:
+      label: How did it sound?
+      description: The engine, the tyres, the rain, the car stereo.
+  - type: textarea
+    id: broken
+    attributes:
+      label: What broke?
+      description: What you did, and what happened. A screenshot helps; you can drag one in here.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?

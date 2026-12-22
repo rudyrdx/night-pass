@@ -1,72 +1,94 @@
 # Night Pass
 
-A single-player driving game that runs in a browser tab. You drive one car around a closed mountain circuit at night in the rain, seen and heard as if through a small camera inside the car, against your own best lap.
+A single-player driving game that runs in a browser tab: one car, a wet road at night, and your own best lap to beat. It is meant to look and sound like worn tape from a small camera inside the car.
 
-*Screenshot: to be added.*
+![The city map from the driver's seat: neon signs reflected in a wet street, seen through a rainy windscreen](docs/screenshot-city.jpg)
 
-## Run it
+**Play it: https://rudyrdx.github.io/night-pass/**
+
+The first visit downloads about 45 MB. After that, starting took 12 to 17 seconds on the computer it was made on. Sound begins when you press a key.
+
+This is an early play-test build. Please [say how it went](#feedback).
+
+## What it needs
+
+- **A desktop browser with WebGPU.** It has only been run in Chrome on Windows. A current Edge should work too; nothing else has been tried. Without WebGPU the start screen still comes up, but the picture is plainer, has no tape look and shows a technical list in the corner. Nobody has tested driving that way.
+- **A graphics card around an NVIDIA GTX 1060 6 GB.** It is designed for that card at 1920x1080 and 72 frames a second. Whether it reaches that has not been measured properly yet.
+
+If it runs slowly, try https://rudyrdx.github.io/night-pass/?quality=low, which leaves out some shadows and reflections.
+
+## Controls
+
+| Action | Keyboard | Controller (Xbox names) |
+|---|---|---|
+| Throttle | W / Up | RT |
+| Brake; at a standstill, hold to reverse | S / Down | LT |
+| Steer | A, D / Left, Right | Left stick |
+| Handbrake | Space | A |
+| Shift up, down | E, Q / full stop, comma | RB, LB |
+| Pause and settings | Esc / P | Start |
+| Restart the lap | Backspace | Back |
+| Back to the last split | Enter | Y |
+| Next camera: driver, dashboard, bumper | C | X |
+| High beam | L | B |
+| Best-lap ghost on or off | G | D-pad down |
+| Music on or off, next track | M, N | D-pad left, right |
+| Camera text on or off | H | D-pad up |
+| Horn | B | Left stick press |
+
+The gearbox is automatic until you shift yourself. The pause screen has settings for the controller, the volume, the driving aids and how worn the tape looks.
+
+## Maps
+
+- **Night Pass:** a 3.3 km circuit on a mountain road, with two tunnels.
+- **Glass District:** a 3.1 km loop through a city at night.
+
+Switch with "Map" on the pause screen, or open the city directly: https://rudyrdx.github.io/night-pass/?map=city. Best laps and ghosts are kept separately for each map, in your browser only.
+
+## Known to be rough
+
+- The steering was reworked just before this build and has hardly been driven by hand.
+- The sound has been checked with measurements, not yet by ear.
+- No real controller has been tried, only simulated ones.
+- The lap times to beat are provisional.
+- The scenery on both maps is still being worked on.
+
+More in the [release notes](docs/RELEASE-0.1.0.md).
+
+## Feedback
+
+[Fill in the play-test form](https://github.com/rudyrdx/night-pass/issues/new?template=playtest.yml). You need a GitHub account; one question is required and the rest are optional. The same link is on the pause screen.
+
+## Run it on your own computer
 
 You need [Node.js](https://nodejs.org) 22.12 or newer and [pnpm](https://pnpm.io) 10.
 
 ```
+git clone https://github.com/rudyrdx/night-pass.git
+cd night-pass
 pnpm install
 pnpm dev
 ```
 
 Then open http://127.0.0.1:5173 in Chrome.
 
-## Controls
+`pnpm test` runs the tests, `pnpm typecheck` checks the types, and `pnpm build` writes the files for a web server to `dist/`. To serve them from a folder of a site instead of its root, set `NP_BASE` to the name of the folder when building.
 
-| Key | Action |
-|---|---|
-| W / Up | Throttle |
-| S / Down | Brake |
-| A, D / Left, Right | Steer |
-| Space | Handbrake |
-| E or . | Shift up |
-| Q or , | Shift down |
-| Backspace | Restart the lap |
-| Enter | Back to the last split |
-| B | Horn |
-| C | Next camera: driver's head, dashboard, bumper |
-| G | Best-lap ghost on or off |
-| L | High beam |
-| M | Music on or off |
-| N | Next track |
-| H | Overlay on or off |
-| Esc or P | Pause and settings |
-
-The car starts with an automatic gearbox. A gamepad with the standard layout is supported in code but has not been tried with a real one.
-
-## What it needs
-
-- A browser with WebGPU. It is developed in Chrome on Windows; other browsers have not been tried. There is no fallback without WebGPU.
-- A graphics card around an NVIDIA GTX 1060 6 GB. That is the card it is designed for, at 1920x1080. Nothing slower has been tried. The aim there is 72 frames a second, which a full benchmark has not confirmed yet.
-
-## State
-
-Under construction. As of 22 December 2026:
-
-- Working: the game starts, the car can be driven on the circuit with the keyboard, the recorded sounds load, and the music plays.
-- Not yet final: the engine is cut from compressed previews of two recordings, to be replaced with the originals.
-- Not yet passing: some of the tests.
+Most parts of the game have a page of their own under `demos/`, for example http://127.0.0.1:5173/demos/car.html.
 
 ## How it is built
 
 - Rendering: [three.js](https://threejs.org) with its WebGPU renderer and shaders written in TSL.
-- Physics: a custom simulation of the car in TypeScript, without a physics engine.
-- Sound: real recordings played through Web Audio. The engine is built from short pieces cut out of recordings of a real car.
+- Physics: a simulation of the car in TypeScript, written for this game.
+- Sound: recordings played through Web Audio. The engine is built from short pieces cut out of recordings of a real car.
 - Music: generated, not recorded. The tracks are written as [Strudel](https://strudel.cc) patterns and played by a small synthesiser in the game.
-- Tools: TypeScript, Vite and Vitest. `pnpm test` runs the tests, `pnpm typecheck` checks the types, `pnpm build` makes the files for a web server.
-
-Each part of the game has a page of its own under `demos/`, for example http://127.0.0.1:5173/demos/car.html.
 
 ## Licence
 
-Copyright (C) 2026 **[COPYRIGHT HOLDER: fill in before publishing]**
+Copyright (C) 2026 rudyrdx
 
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed without any warranty. The full text is in [LICENSE](LICENSE).
 
-The licence follows from Strudel, which is part of the game and is under the same one. Anyone who publishes the game, changed or not, including as a website, must offer its players the complete source code of that version under this licence.
+If you publish the game, changed or not, you must offer the people who play it the complete source code of your version under this same licence. Putting it on a website counts as publishing. The link to the source on the credits screen is there for that: point `SOURCE_URL` in `src/core/project.ts` at your own source.
 
 Textures and recordings made by others keep their own licences. They are listed with their authors in [CREDITS.md](CREDITS.md).

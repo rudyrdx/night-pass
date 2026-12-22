@@ -46,8 +46,10 @@ export interface UiOptions {
   };
   /** How strongly the picture looks like tape, 0 to 1. Without it there is no such setting. */
   look?: { get(): number; set(value: number): void };
-  /** Where the game's own source can be read. Empty until it is published. */
+  /** Where the game's own source can be read. */
   sourceUrl?: string;
+  /** Where a player can say how the game went. Without it nothing asks for feedback. */
+  feedbackUrl?: string;
   /** Where the player's choices are kept. Defaults to localStorage; null keeps nothing. */
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
 }

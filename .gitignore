@@ -10,3 +10,8 @@ __pycache__/
 *.pyc
 dist-*/
 docs/SWARM.md
+tools/lead/extract_report.py
+tools/lead/recover_notes.py
+tools/lead/recover_notes_detail.py
+tools/lead/restore_notes.py
+tools/realism/grab.mjs

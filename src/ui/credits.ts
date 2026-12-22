@@ -7,6 +7,7 @@
 import { CharLine } from './chargen';
 import type { Hints } from './controls';
 import { button, el } from './dom';
+import type { UiOptions } from './ports';
 
 export interface Credit {
   title: string;
@@ -170,15 +171,35 @@ export interface CreditsPanel {
   refresh(): void;
 }
 
-/** The address if it can be opened, for the licence's offer of the source. */
+/** The address if it can be opened, for the source of the game and for feedback. */
 export const webAddress = (url: string | undefined): string | undefined =>
   url && /^https?:\/\/\S+$/i.test(url.trim()) ? url.trim() : undefined;
 
-export function createCredits(hints: Hints, back: () => void, sourceUrl?: string): CreditsPanel {
+/** The licence texts that are published next to the game. `node tools/credits/build.mjs` writes them. */
+const TEXTS: [label: string, file: string][] = [
+  ['licence', 'LICENSE.txt'],
+  ['credits in full', 'CREDITS.txt'],
+  ['notices of the software used', 'THIRD-PARTY-NOTICES.txt'],
+];
+
+/** One line per thing to open: the source, the way to answer, the texts. */
+function linkLines(sourceUrl?: string, feedbackUrl?: string): HTMLElement {
+  const line = (label: string, address: string | undefined) => {
+    const url = webAddress(address);
+    return url ? [`${label}: `, anchor(shortUrl(url), url), el('br')] : [];
+  };
+  const texts = TEXTS.flatMap(([label, file], i) => [i ? ', ' : '', anchor(label, import.meta.env.BASE_URL + file)]);
+  return el('p', '', ...line('Source code of this game', sourceUrl), ...line('Feedback', feedbackUrl), 'To read: ', ...texts);
+}
+
+export function createCredits(
+  hints: Hints,
+  back: () => void,
+  { sourceUrl, feedbackUrl }: Pick<UiOptions, 'sourceUrl' | 'feedbackUrl'> = {},
+): CreditsPanel {
   const leave = new CharLine();
   const refresh = () => leave.set(`${hints.back()} `, ['back', 'dim']);
   refresh();
-  const source = webAddress(sourceUrl);
   // Names and links need real text: accents, lower case, and something to click.
   const list = el('div', 'np-scroll');
   list.tabIndex = 0;
@@ -197,7 +218,7 @@ export function createCredits(hints: Hints, back: () => void, sourceUrl?: string
 
   const show = (groups: CreditGroup[]) => {
     list.replaceChildren(
-      ...(source ? [el('p', '', 'Source code of this game: ', anchor(shortUrl(source), source))] : []),
+      linkLines(sourceUrl, feedbackUrl),
       ...groups.map((g) => {
         const table = el('table');
         const head = el('tr', '', ...['Name', 'Author', 'Licence', 'Link'].map((h) => {

@@ -49,6 +49,7 @@ export interface PauseOptions {
   pad: UiPad | null;
   resume(): void;
   credits(): void;
+  feedbackUrl?: string;
 }
 
 export function createPause(opts: PauseOptions): PausePanel {
@@ -61,9 +62,13 @@ export function createPause(opts: PauseOptions): PausePanel {
   settings[opts.rows.findIndex((r) => r.id === 'tapeLook')]?.element.classList.add('np-look');
   const controller = opts.pad && createController(opts.pad);
   const credits = buttonStop('Credits', opts.credits);
+  const { feedbackUrl } = opts;
+  // In a tab of its own, so that the game waits here. From a controller the browser may refuse a new tab;
+  // the credits show the address.
+  const feedback = feedbackUrl ? [buttonStop('Feedback', () => window.open(feedbackUrl, '_blank', 'noopener'))] : [];
   const resume = buttonStop('Keep driving', opts.resume);
   /** From top to bottom. The controller's rows come and go with it. */
-  const stops = (): Stop[] => [...settings, ...(controller?.stops ?? []), credits, resume];
+  const stops = (): Stop[] => [...settings, ...(controller?.stops ?? []), ...feedback, credits, resume];
   const settingRows = settings.map((s) => s.element);
   if (music) {
     const at = opts.rows.findIndex((r) => r.id === 'musicVolume');
@@ -78,6 +83,7 @@ export function createPause(opts: PauseOptions): PausePanel {
     ...settingRows,
     ...(controller ? [el('div', 'np-gap'), controller.element] : []),
     el('div', 'np-gap'),
+    ...feedback.map((s) => s.element),
     credits.element,
     resume.element,
   );

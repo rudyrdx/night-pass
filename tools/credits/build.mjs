@@ -1,5 +1,9 @@
 /**
- * Writes CREDITS.md from the manifests that sit next to the assets, and checks them.
+ * Writes CREDITS.md from the manifests that sit next to the assets, and checks them. Also writes the
+ * texts that are published with the game, into public/:
+ *   LICENSE.txt               a copy of LICENSE
+ *   CREDITS.txt               a copy of CREDITS.md
+ *   THIRD-PARTY-NOTICES.txt   the packages that are part of the built game, with their licence texts
  *
  *   node tools/credits/build.mjs
  *
@@ -15,12 +19,13 @@
  *   - something said to be made by this project cannot be made again from the repository: its source
  *     has to be a script in here that names the file and does not read assets-raw (git-ignored,
  *     third-party downloads);
- *   - a package in package.json is not installed or states no licence.
+ *   - a package in package.json is not installed or states no licence;
+ *   - a package that is part of the game comes without a licence text.
  * CREDITS.md is written even then, with the problems listed at the top, so it never looks cleared when
  * it is not. Lossy previews are listed too, but they are allowed and do not change the exit code.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -258,6 +263,81 @@ function dependency(name) {
 const runtime = Object.keys(pkg.dependencies ?? {}).sort().map(dependency);
 const tooling = Object.keys(pkg.devDependencies ?? {}).sort().map(dependency);
 
+// ---- licence texts of the packages in the game -----------------------------------------------------
+
+/** For packages that name their licence but come without its text. */
+const STANDARD_TEXTS = {
+  MIT: `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`,
+  ISC: `Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.`,
+};
+
+/** The folder of an installed package, looked up the way Node does it, starting from `dir`. */
+function installed(name, dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    const found = path.join(d, 'node_modules', name);
+    if (existsSync(path.join(found, 'package.json'))) return realpathSync(found);
+    if (d === path.dirname(d)) return null;
+  }
+}
+
+/**
+ * The packages in `dependencies` and everything they need in turn. Strudel's published file already
+ * contains its own dependencies, so the build does not show them; this list may name one of which
+ * nothing is left in the game.
+ */
+function shippedPackages() {
+  const found = new Map();
+  const visit = (name, from) => {
+    if (name.startsWith('@types/')) return; // Types leave nothing behind.
+    const dir = installed(name, from);
+    if (!dir) return problem(`node_modules/${name}`, 'is not installed, so its licence text cannot be copied; run pnpm install');
+    if (found.has(dir)) return;
+    const p = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    found.set(dir, { dir, name: p.name, version: p.version, licence: p.license ?? '?', author: (p.author?.name ?? p.author ?? '').replace(/\s*[<(].*|^\S+@\S+$/g, '') });
+    for (const d of Object.keys(p.dependencies ?? {})) visit(d, dir);
+  };
+  for (const name of Object.keys(pkg.dependencies ?? {})) visit(name, ROOT);
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name, 'en') || a.version.localeCompare(b.version, 'en'));
+}
+
+function licenceText(p) {
+  const files = readdirSync(p.dir).filter((f) => /^(licen[cs]e|copying|notice)([.-]|$)/i.test(f)).sort();
+  if (files.length) return files.map((f) => readFileSync(path.join(p.dir, f), 'utf8').replace(/\r\n?/g, '\n').trim()).join('\n\n');
+  const standard = STANDARD_TEXTS[p.licence];
+  if (!standard) problem(p.name, `comes without a licence text, and there is no standard one here for "${p.licence}"`);
+  const by = p.author ? ` by ${p.author}` : '';
+  return `(This package${by} comes without a licence text and says it is under the ${p.licence} licence. The usual text of that licence:)\n\n${standard ?? ''}`;
+}
+
+/** Packages with the same licence text share one copy of it. */
+function notices() {
+  const texts = new Map();
+  for (const p of shippedPackages()) {
+    const t = licenceText(p);
+    if (!texts.has(t)) texts.set(t, []);
+    texts.get(t).push(p);
+  }
+  const line = '='.repeat(80);
+  const sections = [...texts].map(([t, list]) => {
+    const names = list.map((p) => `${p.name} ${p.version} (${p.licence})\n  https://www.npmjs.com/package/${p.name}`);
+    return `${line}\n${names.join('\n')}\n${line}\n\n${t}\n`;
+  });
+  return `Night Pass: notices of the software in the game
+
+The built game contains code of the packages below. Each stays under its own licence, printed after its
+name. Recordings and textures are not listed here but in CREDITS.txt. The game itself is under the GNU
+Affero General Public License, version 3 or later: see LICENSE.txt.
+
+${sections.join('\n')}`;
+}
+const noticesText = notices();
+
 // ---- output -------------------------------------------------------------------------------------
 
 const cell = (s) => String(s).replace(/[\\`*_[\]<>|]/g, '\\$&').replace(/\s+/g, ' ');
@@ -309,7 +389,7 @@ if (problems.length) {
 if (previews.length) {
   parts.push(
     '## Still lossy previews',
-    'These recordings are the compressed previews from the source page. Replace them with the originals before publishing.',
+    'These recordings are the compressed previews from the source page. They are to be replaced with the original files.',
     previews.map((p) => `- ${link(p.title, p.source)}: ${code(p.usedAs)}`).join('\n'),
   );
 }
@@ -333,7 +413,11 @@ parts.push(
   'These are only used to build and test it:',
   packages(tooling),
 );
-writeFileSync(inRoot(OUT), `${parts.join('\n\n')}\n`);
+const credits = `${parts.join('\n\n')}\n`;
+writeFileSync(inRoot(OUT), credits);
+writeFileSync(inRoot('public/CREDITS.txt'), credits);
+writeFileSync(inRoot('public/LICENSE.txt'), readFileSync(inRoot('LICENSE')));
+writeFileSync(inRoot('public/THIRD-PARTY-NOTICES.txt'), noticesText);
 
 const thirdParty = [...tables.values()].flat().length;
 console.log(
