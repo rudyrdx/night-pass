@@ -44,6 +44,7 @@ export interface PausePanel {
 export interface PauseOptions {
   game: UiGame;
   music: UiOptions['music'];
+  demo?: UiOptions['demo'];
   rows: Row[];
   hints: Hints;
   pad: UiPad | null;
@@ -66,9 +67,11 @@ export function createPause(opts: PauseOptions): PausePanel {
   // In a tab of its own, so that the game waits here. From a controller the browser may refuse a new tab;
   // the credits show the address.
   const feedback = feedbackUrl ? [buttonStop('Feedback', () => window.open(feedbackUrl, '_blank', 'noopener'))] : [];
-  const resume = buttonStop('Keep driving', opts.resume);
+  const { demo } = opts;
+  const watch = demo ? [buttonStop(() => (demo.on ? 'Drive yourself' : 'Watch demo'), () => (demo.on ? demo.stop() : demo.start()))] : [];
+  const resume = buttonStop(() => (demo?.on ? 'Keep watching' : 'Keep driving'), opts.resume);
   /** From top to bottom. The controller's rows come and go with it. */
-  const stops = (): Stop[] => [...settings, ...(controller?.stops ?? []), ...feedback, credits, resume];
+  const stops = (): Stop[] => [...settings, ...(controller?.stops ?? []), ...watch, ...feedback, credits, resume];
   const settingRows = settings.map((s) => s.element);
   if (music) {
     const at = opts.rows.findIndex((r) => r.id === 'musicVolume');
@@ -83,6 +86,7 @@ export function createPause(opts: PauseOptions): PausePanel {
     ...settingRows,
     ...(controller ? [el('div', 'np-gap'), controller.element] : []),
     el('div', 'np-gap'),
+    ...watch.map((s) => s.element),
     ...feedback.map((s) => s.element),
     credits.element,
     resume.element,

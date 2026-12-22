@@ -9,7 +9,7 @@ import type { GameEvent, LapResult } from '../game/api';
 import { CharLine } from './chargen';
 import { chars, el } from './dom';
 import { clipName, clock, difference, stamp } from './format';
-import type { UiGame } from './ports';
+import type { UiGame, UiOptions } from './ports';
 import { earned, targetRows } from './targets';
 
 /** How long results stay up, seconds. */
@@ -31,14 +31,24 @@ export interface Osd {
   hidden: boolean;
 }
 
-export function createOsd(game: UiGame): Osd {
+/** The third line while the car drives itself: that it does, and what a touch or a key would do. */
+function demoNote(demo: NonNullable<UiOptions['demo']>): string {
+  if (demo.silent) return demo.back ? 'Tap for sound' : 'Click for sound';
+  if (!demo.back) return 'Any driving key to take over';
+  return upright.matches ? 'Turn the phone sideways' : '';
+}
+const upright = matchMedia('(orientation: portrait)');
+
+export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   const time = new CharLine();
   const clip = new CharLine();
   const lap = new CharLine();
+  const note = new CharLine();
+  note.element.hidden = true;
   const recording = el('div', 'np-rec', el('span', 'np-lamp'), clip.element);
   const standby = chars('STBY');
   standby.classList.add('np-stby');
-  const block = el('div', 'np-block', el('div', '', time.element, standby, recording), lap.element);
+  const block = el('div', 'np-block', el('div', '', time.element, standby, recording), lap.element, note.element);
   const element = el('div', 'np-osd', block);
   element.setAttribute('aria-hidden', 'true');
 
@@ -119,6 +129,9 @@ export function createOsd(game: UiGame): Osd {
       time.set(stamp(now));
     }
 
+    note.element.hidden = !demo?.on;
+    if (demo?.on) note.set('DEMO  ', [demoNote(demo), 'dim']);
+
     if (t < resultUntil) return;
     if (afterwards) return hold(LAP_SECONDS, afterwards);
     if (state === 'standby' || l.phase === 'waiting') {
@@ -128,7 +141,8 @@ export function createOsd(game: UiGame): Osd {
     }
     // After a respawn the lap is practice: its total means nothing, the difference still does.
     const tenth = l.valid ? Math.floor(l.time * 10 + 1e-6) : -1;
-    const delta = l.delta === null ? null : Math.round(l.delta * 10);
+    // The player's best lap is no measure for a demo.
+    const delta = l.delta === null || demo?.on ? null : Math.round(l.delta * 10);
     if (l.number === shownLap && tenth === shownTenth && delta === shownDelta) return;
     shownLap = l.number;
     shownTenth = tenth;

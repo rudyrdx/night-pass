@@ -1,0 +1,39 @@
+/* Fills the screen, notch and all, and never scrolls. Styled like the start screen in src/ui. */
+.pv {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  height: 100vh;
+  height: 100dvh;
+  padding: max(24px, 5vh, env(safe-area-inset-top)) max(24px, 3.4vw, env(safe-area-inset-right))
+    max(20px, 3.4vh, env(safe-area-inset-bottom)) max(24px, 3.4vw, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  background: #000;
+  color: #ebebeb;
+  font: 500 clamp(14px, 3.6vmin, 20px) / 1.5 ui-monospace, 'Cascadia Mono', Consolas, Menlo, monospace;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+/* The raster of the letters has a margin of 3 units in 17: pull it back so that they stand on the edge. */
+.pv .np-chars { display: block; height: var(--char); margin-left: calc(var(--char) * -3 / 17); }
+.pv h1 { --char: clamp(44px, 14vmin, 120px); margin: 0 0 auto; }
+.pv p { max-width: 34em; margin: 0; color: #a9a9a4; }
+.pv nav { display: flex; flex-wrap: wrap; gap: 0 2.5em; margin: 1.2em 0; }
+.pv nav button {
+  --char: clamp(26px, 8vmin, 56px);
+  padding: calc((max(56px, var(--char)) - var(--char)) / 2 + 4px) 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.pv nav button:is(:hover, :active) { filter: brightness(1.25); }
+.pv :focus-visible { outline: 1px solid #a9a9a4; outline-offset: 4px; }
+.pv footer { display: flex; flex-wrap: wrap; gap: 0 1.8em; font-size: 0.85em; }
+.pv a { padding: 0.75em 0; color: #a9a9a4; text-decoration-color: rgb(235 235 235 / 0.3); text-underline-offset: 0.25em; }
+.pv .pv-detail { margin-top: 0.8em; font-size: 0.75em; color: #6b6b66; overflow-wrap: anywhere; }

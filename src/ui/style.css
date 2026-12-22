@@ -33,7 +33,7 @@
 
 /* ---- While driving ---- */
 
-.np-block { position: absolute; left: 3.4vw; top: 3.4vh; }
+.np-block { position: absolute; left: max(3.4vw, env(safe-area-inset-left)); top: max(3.4vh, env(safe-area-inset-top)); }
 .np-block > div, .np-rec { display: flex; align-items: center; }
 .np-startkeys, .np-panel { --char: clamp(16px, min(2.5vh, 1.4vw), 56px); }
 
@@ -66,6 +66,18 @@
 .np-corner > h1 { margin: 0 0 0.6vh; }
 .np-corner > h1 > .np-chars { --char: clamp(34px, min(6.2vh, 4.8vw), 136px); }
 .np-startkeys { margin-top: 2vh; }
+
+/* The other corner: watching instead of driving; during a demo picked from the maps, the way back to them. */
+.np-ui .np-watch {
+  --char: clamp(16px, min(2.5vh, 1.4vw), 56px);
+  position: absolute;
+  right: max(3.4vw, env(safe-area-inset-right));
+  bottom: max(3.4vh, env(safe-area-inset-bottom));
+  pointer-events: auto;
+  opacity: 0.8;
+}
+.np-ui .np-watch:is(:hover, :focus-visible) { opacity: 1; filter: brightness(1.4); }
+.np-ui .np-watch::after { content: ''; position: absolute; inset: -14px -18px; } /* Room for a thumb. */
 
 /* ---- Pause ---- */
 

@@ -1,6 +1,6 @@
 import { CharLine } from './chargen';
 import { controlLines, type Hints } from './controls';
-import { chars, el } from './dom';
+import { button, chars, el } from './dom';
 
 /**
  * Standby: the title, one line saying what to press, and the driving keys, in
@@ -11,6 +11,8 @@ export function createStart(
   hints: Hints,
   start: () => void,
   mapName = '',
+  /** Watch the car drive itself instead. Offered in the other corner, out of the way. */
+  watch?: () => void,
 ): { element: HTMLElement; /** Again: other keys, other letters on them, or a controller. */ refresh(): void } {
   const title = new CharLine(3);
   title.set('Night Pass');
@@ -34,5 +36,11 @@ export function createStart(
     ),
   );
   element.addEventListener('pointerdown', start);
+  if (watch) {
+    const demo = button('Watch demo', watch, chars(['> Watch demo', 'dim']));
+    demo.className = 'np-watch';
+    demo.addEventListener('pointerdown', (e) => e.stopPropagation()); // Everywhere else a click starts the game.
+    element.append(demo);
+  }
   return { element, refresh };
 }

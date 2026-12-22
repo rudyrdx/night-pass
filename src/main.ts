@@ -35,6 +35,8 @@ import { createNoopModule, createStubCabin, createStubLighting, createStubRender
 import { createStubSim } from './core/stubs/sim';
 import { createStubTrack } from './core/stubs/track';
 import { createStubUI, type HudData } from './core/stubs/ui';
+import { asked, choicesAddress, handheld, PHONE, takeScreen } from './preview/device';
+import { QUALITY } from './render/quality';
 import {
   CAMERA_MOUNTS,
   type CameraRig,
@@ -59,6 +61,12 @@ const isModule = (v: Any): string | null =>
   v && v.root && typeof v.update === 'function' ? null : 'not a SceneModule (needs root and update)';
 
 const params = new URLSearchParams(location.search);
+
+/** The game started and cannot go on: the reader is told in plain words, this says why. */
+class CannotRun extends Error {}
+
+/** Longest wait for one module, ms. */
+const PATIENCE = handheld ? PHONE.patience : 60000;
 
 /** What the loading line says while each stage runs. Plain words: a player reads this. */
 const STAGE_TEXT: Record<string, string> = {
@@ -142,17 +150,19 @@ async function boot(): Promise<void> {
   const factoryOf = (id: string, what: 'Track' | 'World'): string => 'create' + id[0].toUpperCase() + id.slice(1) + what;
   let mapId = (params.get('map') ?? text('np.map') ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') || DEFAULT_MAP;
   const wanted = (params.get('quality') ?? text('np.quality')).toLowerCase();
-  const quality: QualityLevel | undefined = (QUALITY_LEVELS as readonly string[]).includes(wanted) ? (wanted as QualityLevel) : undefined;
+  const chosen: QualityLevel | undefined = (QUALITY_LEVELS as readonly string[]).includes(wanted) ? (wanted as QualityLevel) : undefined;
+  const quality = chosen ?? (handheld ? PHONE.quality : undefined);
+  const renderScale = handheld && !chosen ? PHONE.scale : QUALITY[quality ?? 'medium'].scale;
   const q = quality ? { quality } : {};
 
   // The renderer needs nothing from the other modules, and getting a WebGPU device takes a while
   // in another process: start it now and collect it at its own stage.
   const rendererReady = build<GameRenderer>(
     'render',
-    (m) => m.createRenderer(canvas, { scale: 0.75, ...q }),
+    (m) => m.createRenderer(canvas, { scale: renderScale, ...(handheld ? { maxPixelRatio: PHONE.pixelRatio } : {}), ...q }),
     () => createStubRenderer(canvas),
     (v) => needsFunctions(v, ['add', 'render', 'stats', 'setScale', 'warmup']),
-    60000,
+    PATIENCE,
   );
 
   await stage('track');
@@ -241,13 +251,16 @@ async function boot(): Promise<void> {
   // --- renderer (started at the top of the boot) -----------------------------------
   const renderer = await rendererReady;
   const realRenderer = bootReport.render.status === 'real';
+  // The stand-in renderer draws boxes. Only somebody who insists gets to see it.
+  if (!realRenderer && !asked('play')) throw new CannotRun(bootReport.render.note);
   const r = renderer as Any;
   // The sky map is far too bright for night at 1 (textures report): start very low.
   if (r.scene && 'environmentIntensity' in r.scene) r.scene.environmentIntensity = 0.02;
 
   // The maps the pause screen may offer: those whose own modules load. Asked beside the slow stage below.
+  // A phone loads the map it shows and no other.
   const mapsReady = Promise.all(
-    MAP_IDS.map(async (id) => {
+    (handheld ? [mapId] : MAP_IDS).map(async (id) => {
       const usable =
         id === mapId ||
         id === DEFAULT_MAP ||
@@ -259,25 +272,25 @@ async function boot(): Promise<void> {
   await stage('scene modules');
   // --- drawable modules, built side by side -----------------------------------------
   const [lighting, road, world, car, weather, ghostModule] = await Promise.all([
-    build<SceneModule>('lighting', (m) => m.createLighting({ track, geometry, info: sim.info, map: mapId, ...q }), () => createStubLighting(), isModule, 60000),
-    build<SceneModule>('road', (m) => m.createRoad({ track, geometry, map: mapId, ...q }), () => createStubSurfaces(geometry, 'road'), isModule, 60000),
+    build<SceneModule>('lighting', (m) => m.createLighting({ track, geometry, info: sim.info, map: mapId, ...q }), () => createStubLighting(), isModule, PATIENCE),
+    build<SceneModule>('road', (m) => m.createRoad({ track, geometry, map: mapId, ...q }), () => createStubSurfaces(geometry, 'road'), isModule, PATIENCE),
     // The scenery belongs to the map: src/world for the mountain, src/world-<id> for another map.
     mapId === DEFAULT_MAP
-      ? build<SceneModule>('world', (m) => m.createWorld({ track, geometry, ...q }), () => createStubSurfaces(geometry, 'world'), isModule, 60000)
+      ? build<SceneModule>('world', (m) => m.createWorld({ track, geometry, ...q }), () => createStubSurfaces(geometry, 'world'), isModule, PATIENCE)
       : build<SceneModule>(
           'world-' + mapId,
           (m) => (m[factoryOf(mapId, 'World')] ?? m.createWorld)({ track, geometry, map: mapId, ...q }),
           () => createStubSurfaces(geometry, 'world'),
           isModule,
-          60000,
+          PATIENCE,
         ),
-    build<SceneModule>('car', (m) => m.createCabin({ info: sim.info, track, ...q }), () => createStubCabin(sim.info), isModule, 60000),
+    build<SceneModule>('car', (m) => m.createCabin({ info: sim.info, track, ...q }), () => createStubCabin(sim.info), isModule, PATIENCE),
     build<Any>(
       'weather',
       (m) => m.createWeather({ track, nodes: realRenderer ? r.nodes : null, map: mapId, ...q }),
       () => ({ module: createNoopModule('weather') }),
       (v) => isModule(v.module ?? v),
-      60000,
+      PATIENCE,
     ),
     build<SceneModule>('ghost', (m) => (m.createGhost ?? m.default)({ track, info: sim.info }), () => createNoopModule('ghost'), isModule),
   ]);
@@ -372,7 +385,7 @@ async function boot(): Promise<void> {
       const cap = capParam === null ? NaN : Number(capParam);
       const maxFps = cap === 0 ? Infinity : cap > 0 ? cap : undefined;
       // `map` keeps best laps, ghosts and targets apart per map.
-      game = gameMod.createGame({ track, sim, input, camera, audio, canvas, geometry, renderer, modules, music, moduleStatus, map: mapId, ...q, ...(maxFps ? { maxFps } : {}) });
+      game = gameMod.createGame({ settings: { renderScale }, track, sim, input, camera, audio, canvas, geometry, renderer, modules, music, moduleStatus, map: mapId, ...q, ...(maxFps ? { maxFps } : {}) });
       const complaint = needsFunctions(game, ['onFrame', 'onEvent', 'run', 'start', 'stats']);
       if (complaint) throw new Error(complaint);
       realGame = true;
@@ -559,6 +572,8 @@ async function boot(): Promise<void> {
   });
 
   await stage('ui');
+  /** The car driving itself, lap after lap: see src/game/attract.ts. */
+  const demo = realGame && typeof gameMod?.createDemo === 'function' ? gameMod.createDemo(game, mapId) : null;
   /** What createUI returned (it can show the benchmark panel); null with the stand-in overlay. */
   let ui: Any = null;
   // --- interface -------------------------------------------------------------------------------------
@@ -579,7 +594,8 @@ async function boot(): Promise<void> {
     const level = (get: () => number, set: (v: number) => void): { get(): number; set(v: number): void } => ({ get, set });
     let volume = 0.8;
     let musicVolume = 0.5;
-    let scale = 0.75;
+    let scale = renderScale;
+    const choices = choicesAddress();
     const hooks = {
       onStart,
       volume: level(() => volume, (v) => {
@@ -641,6 +657,20 @@ async function boot(): Promise<void> {
       // How much the picture looks like tape, 0 to 1. The interface keeps the player's choice; without
       // the parameter in the post module there is no such setting.
       look: typeof effects?.params?.look === 'number' ? level(() => effects.params.look, (v) => { effects.params.look = v; }) : undefined,
+      demo: demo && {
+        get on(): boolean {
+          return demo.on;
+        },
+        get silent(): boolean {
+          return !!audio.context && audio.context.state !== 'running';
+        },
+        start(): void {
+          onStart();
+          void demo.start();
+        },
+        stop: () => demo.stop(),
+        ...(choices ? { back: () => location.replace(choices) } : {}),
+      },
       /** Where the game's source can be read. For the credits. */
       sourceUrl: SOURCE_URL,
       /** Where a player can report on the game. For the credits and the pause screen. */
@@ -699,13 +729,14 @@ async function boot(): Promise<void> {
   // The module list covers the top right of the picture: it starts closed (F2 opens it) and opens
   // by itself only when a module failed or fell back to a stand-in.
   const allReal = Object.values(bootReport).every((e) => e.status === 'real');
-  if (params.get('report') !== '0') showBootReport(document.body, allReal);
+  if (params.get('report') !== '0') showBootReport(document.body, allReal || handheld);
 
   // A stray Ctrl+W with a finger resting on Left Ctrl must not close the tab mid-lap. Ask only
   // while the player is actually driving: not in standby, not paused, not under automation.
   const automated = params.has('autostart') || params.has('autopilot');
   const isDriving = (): boolean => {
     if (automated || !started) return false;
+    if (demo?.on) return false;
     if (realGame) return game.phase === 'driving' && !game.paused && (game.ignition?.state ?? 'running') === 'running';
     return game.race.phase === 'driving';
   };
@@ -729,13 +760,30 @@ async function boot(): Promise<void> {
     game.start();
   }
   if (params.has('autopilot')) game.setAutopilot(true);
+  if (asked('demo') && demo) {
+    onStart();
+    await demo.start();
+  }
+
+  // Whatever started without a tap or a key has no sound yet: the first one brings it. The same
+  // tap gives a phone's whole screen to a demo that was opened by its address.
+  const touched = (e: Event): void => {
+    if (started && audio.context && audio.context.state !== 'running') void Promise.resolve(audio.resume()).catch(() => {});
+    if (handheld && demo?.on && !(e.target as Element).closest?.('.np-watch')) void takeScreen();
+  };
+  for (const type of ['pointerup', 'touchend', 'keydown']) window.addEventListener(type, touched, { capture: true, passive: true });
+
+  // A phone that runs out of memory takes the graphics device away: say so instead of a frozen picture.
+  if (handheld && realRenderer) {
+    void (r.renderer?.backend?.device as GPUDevice | undefined)?.lost.then((info) => {
+      if (info.reason !== 'destroyed') void cannotRun('The graphics device was lost: ' + info.message);
+    });
+  }
 }
+
+const cannotRun = async (why: string): Promise<void> => (await import('./preview/page')).showCannotRun(why);
 
 boot().catch((e) => {
   console.error('[boot] fatal', e);
-  document.getElementById('boot-line')?.remove();
-  const el = document.createElement('pre');
-  el.style.cssText = 'position:fixed;inset:0;margin:0;padding:24px;background:#000;color:#f07178;font:13px ui-monospace,Consolas,monospace;white-space:pre-wrap';
-  el.textContent = 'Night Pass could not start.\n\n' + (e instanceof Error ? (e.stack ?? e.message) : String(e)) + '\n\nThis game needs a browser with WebGPU (Chrome or Edge 113 or newer).';
-  document.body.appendChild(el);
+  void cannotRun(e instanceof CannotRun ? e.message : describeError(e));
 });

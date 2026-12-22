@@ -61,6 +61,7 @@ import { targetsOf } from './targets';
 import { LapTimer, TRACE_STEP, traceSpeed, traceTime } from './timing';
 
 export type * from './api';
+export { createDemo, type Demo } from './attract';
 
 const DEFAULT_SETTINGS: Omit<GameSettings, 'assists'> = {
   renderScale: 0.75,
@@ -239,7 +240,9 @@ class NightPass implements Game {
     };
 
     this.settings = { ...DEFAULT_SETTINGS, assists: sim.getAssists() };
-    this.setSettings({ ...DEFAULT_SETTINGS, ...deps.settings });
+    // The renderer starts at the scale of its quality level: only a scale that was asked for replaces it.
+    const { renderScale: _usual, ...defaults } = DEFAULT_SETTINGS;
+    this.setSettings({ ...defaults, ...deps.settings });
     this.setMount(this.savedMount());
     this.beginRun(this.gridPose());
     copyPose(this.now, this.frame.pose);
@@ -920,7 +923,10 @@ class NightPass implements Game {
   private attach(): void {
     const win = this.window;
     if (!win) return;
-    const pause = () => this.pause();
+    // A car that drives itself needs nobody's attention: it goes on beside another window.
+    const pause = () => {
+      if (this.driver === 'player') this.pause();
+    };
     const visibility = () => {
       if (win.document.hidden) this.pause();
     };

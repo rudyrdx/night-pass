@@ -10,7 +10,7 @@ import { DEFAULT_BINDINGS, HELD_ACTIONS } from '../input';
 import { createBenchmark } from './benchmark';
 import { bound, createHints, layoutReady } from './controls';
 import { createCredits, webAddress } from './credits';
-import { el } from './dom';
+import { button, chars, el } from './dom';
 import { createOsd } from './osd';
 import {
   createRepeat,
@@ -51,13 +51,15 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   let padInUse = pad?.getPad()?.active ?? false;
   const hints = createHints(bindings, pad, () => padInUse);
   const store = createStore(options.storage);
-  const osd = createOsd(game);
+  const { demo } = options;
+  const osd = createOsd(game, demo);
   const maps = options.map?.list ?? [];
   const mapName = maps.length > 1 ? maps.find((m) => m.id === options.map!.id)?.name : undefined;
-  const start = createStart(hints, () => begin(), mapName);
+  const start = createStart(hints, () => begin(), mapName, demo && (() => demo.start()));
   const pause = createPause({
     game,
     music: options.music,
+    demo,
     rows: createSettings(game, store, options),
     hints,
     pad,
@@ -68,6 +70,13 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   const credits = createCredits(hints, () => show(resting()), options);
   const benchmark = createBenchmark(hints, () => show(resting()));
   const layer = el('div', 'np-ui np-loading', osd.element, start.element, pause.element, credits.element, benchmark.element);
+  let back: HTMLElement | null = null;
+  if (demo?.back) {
+    back = button('Back to the maps', () => demo.back!(), chars(['> Maps', 'dim']));
+    back.className = 'np-watch np-back'; // The start screen, which has the same corner, is gone by then.
+    back.hidden = true;
+    layer.append(back);
+  }
   root.append(layer);
   void layoutReady.then(start.refresh);
 
@@ -119,7 +128,10 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   function onButton(button: number): boolean {
     usePad(true);
     const table = pad!.getPadBindings();
-    if (view === 'none') return false;
+    if (view === 'none') {
+      if (demo?.on && drives(table, button)) demo.stop();
+      return false;
+    }
     if (view === 'start') {
       begin();
       return !drives(table, button); // As with the keys, a driving button goes on to the car.
@@ -167,6 +179,8 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
     if (!NOT_A_START.test(e.code) || view !== 'start') usePad(false);
 
     if (view === 'start') {
+      // The one thing on this screen that a key can stand on.
+      if ((e.code === 'Enter' || e.code === 'Space') && document.activeElement?.classList.contains('np-watch')) return;
       if (e.repeat || e.altKey || e.metaKey || e.ctrlKey || NOT_A_START.test(e.code)) return;
       begin();
       // A driving key goes on to the car, which sets off with this same press.
@@ -185,6 +199,8 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
       return;
     }
     if (view === 'none') {
+      // The same press goes on to the car.
+      if (demo?.on && bound(table, e.code, ...HELD_ACTIONS)) demo.stop();
       if (!bound(table, e.code, 'toggleOverlay')) return; // Everything else belongs to the car.
       if (!e.repeat) osd.hidden = !osd.hidden;
       claim(e);
@@ -230,6 +246,7 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   const offFrame = game.onFrame(() => {
     // Until the first picture the page's own loading line stands where the camera text goes.
     layer.classList.remove('np-loading');
+    if (back) back.hidden = !demo!.on;
     osd.update();
   });
   const offEvent = game.onEvent((e) => {

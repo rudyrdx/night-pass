@@ -107,7 +107,15 @@ export function settingStop(setting: Row): Stop {
   return setting.kind === 'switch' ? switchStop(setting) : choiceStop(setting);
 }
 
-export function buttonStop(label: string, action: () => void): Stop {
-  const b = button(label, action, chars(label));
-  return { element: row(b), focus: () => b.focus() };
+/** `label` may be a function: it is asked again at every refresh. */
+export function buttonStop(label: string | (() => string), action: () => void): Stop {
+  const text = typeof label === 'string' ? () => label : label;
+  const line = new CharLine();
+  const b = button(text(), action, line.element);
+  const refresh = () => {
+    line.set(text());
+    b.setAttribute('aria-label', text());
+  };
+  refresh();
+  return { element: row(b), focus: () => b.focus(), refresh };
 }

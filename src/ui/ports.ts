@@ -44,6 +44,18 @@ export interface UiOptions {
     readonly list?: readonly { readonly id: string; readonly name: string }[];
     set(id: string): void;
   };
+  /** The car driving itself for whoever is watching. Without it no demo is offered. */
+  demo?: {
+    readonly on: boolean;
+    /** The browser keeps the sound off until there has been a tap or a key. */
+    readonly silent: boolean;
+    /** Runs inside the click. */
+    start(): void;
+    /** The player takes the wheel. */
+    stop(): void;
+    /** Back to where the demo was chosen. Only where there is such a place: then a control for it is on the picture. */
+    back?(): void;
+  };
   /** How strongly the picture looks like tape, 0 to 1. Without it there is no such setting. */
   look?: { get(): number; set(value: number): void };
   /** Where the game's own source can be read. */

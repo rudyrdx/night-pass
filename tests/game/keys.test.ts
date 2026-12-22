@@ -46,6 +46,14 @@ it('pauses when the page loses focus and goes on where it was', () => {
   expect(game.paused).toBe(false);
 });
 
+it('goes on without the page in front while nobody is driving', () => {
+  const { page, game, run } = setup();
+  game.setAutopilot(true);
+  run(100);
+  page.dispatchEvent(new Event('blur'));
+  expect(game.paused).toBe(false);
+});
+
 it('knows the names the input module gives its keys', () => {
   const { page, game, run } = setup();
   game.start();
