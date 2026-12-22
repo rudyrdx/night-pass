@@ -7,7 +7,7 @@
  *  4 rock       rock faces and loose rocks
  *  5 terrain    ground beyond the road
  *  6 retro      sign faces and reflectors (answers the headlights)
- *  7 card       scrub and tree cards
+ *  7 card       grass, scrub and tree cards; trunks and small stones (verge.ts)
  *  8 sky        overcast sky, glow, ridges
  *  9 glow       lamp lenses, far lamps, town lights
  *
@@ -55,6 +55,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { headlightIlluminanceFrom, headlights } from '../lighting/shared';
+import { CARD_HEIGHT, CARD_WIDTH } from './cards';
 import { GLOW_MODE } from './lamps';
 import { RAIL_HEIGHT } from './prepare';
 import type { PbrSet, WorldTextures } from './textures';
@@ -71,6 +72,22 @@ const SKY = { horizon: 0.05, top: 0.035, town: 0.17, mist: 0.02 };
 /** Mist before the slopes round the road: its luminance at full depth and the metres over which it builds up. */
 const HILL_MIST = { light: 0.055, from: 15, depth: 25 };
 
+/**
+ * Reflectors beside a real road glint; they do not form a row of white dots to
+ * the horizon. New sheeting gives back most when lamp and eye are nearly in
+ * line, that is from far away, which cancels the fall of the light with
+ * distance: every post then looks the same. Old, wet and dirty, it returns
+ * little, spread over a wide angle, so what is near is bright and the rest fades.
+ *   share  what is left of the return of new material
+ *   angle  half-value angle between lamp and eye, degrees
+ *   reach  metres of wet air and dirty glass that take away all but a third
+ *   limit  brightest a face can get, cd/m2 (the camera clips at about 5)
+ */
+const RETRO = {
+  patch: { share: 0.17, angle: 1.6, reach: 85, limit: 13 },
+  board: { share: 0.34, angle: 1.0, reach: 140, limit: 6.5 },
+};
+
 export interface WorldMaterials {
   concrete: MeshStandardNodeMaterial;
   tunnel: MeshStandardNodeMaterial;
@@ -83,11 +100,7 @@ export interface WorldMaterials {
   glow: MeshBasicNodeMaterial;
   /** 0 dry .. 1 soaked: how wet the open-air surfaces look. */
   wetness: { value: number };
-  /**
-   * Extra gain of all retroreflectors. The low beam's stray light above the
-   * cutoff is weaker in lighting/pattern.ts than in the visual spec, and a wet,
-   * dirty lamp glass scatters more of it upwards.
-   */
+  /** Gain of all retroreflectors: 1 = as they are after years beside a wet road (RETRO). */
   retroGain: { value: number };
   /** Seconds; drives the beacon and the twinkle of far lights. */
   time: { value: number };
@@ -127,7 +140,7 @@ export function createWorldMaterials(
   const noise = (at: V2): V4 => texture(tex.noise, at) as unknown as V4;
   const wetness = uniform(0.8);
   const time = uniform(0);
-  const retroGain = uniform(3);
+  const retroGain = uniform(1);
 
   /**
    * The slopes above the road fill the whole windscreen at some bends. No lamp reaches
@@ -365,16 +378,17 @@ export function createWorldMaterials(
     const ledge = smoothstep(0.35, 0.8, normalWorldGeometry.y);
     const soak = sat(run.mul(0.8).add(0.35).mul(wetness) as F).toVar();
 
-    let c: V3 = mix(ta, tb, pick).mul(rgb(0.19, 0.176, 0.158)) as V3;
+    // Weathered rock with a skin of lichen: much paler than the fresh stone of the texture, and matt where it is not running wet.
+    let c: V3 = mix(ta, tb, pick).mul(rgb(0.4, 0.43, 0.365)) as V3;
     c = c.mul(macro.r.mul(1.1).add(0.4)) as V3;
-    c = mix(c, rgb(0.022, 0.03, 0.011), ledge.mul(smoothstep(0.3, 0.6, mid.b)).mul(0.85)) as V3;
-    rock.colorNode = c.mul(soak.mul(0.5).oneMinus());
+    c = mix(c, rgb(0.105, 0.145, 0.052), ledge.mul(0.75).add(0.3).mul(smoothstep(0.42, 0.66, mid.b)).mul(0.85).clamp(0, 1)) as V3;
+    rock.colorNode = c.mul(soak.mul(0.38).oneMinus());
     const ra = texture(tex.rock.arm, a);
-    rock.roughnessNode = mix(ra.g.div(tex.rock.meanRough).mul(0.8), 0.27, soak.mul(0.85)).clamp(0.2, 1);
+    rock.roughnessNode = mix(ra.g.div(tex.rock.meanRough).mul(0.85), 0.34, soak.mul(0.75)).clamp(0.24, 1);
     rock.metalnessNode = float(0);
     rock.emissiveNode = hillMist();
-    const na = mapNormal(tex.rock.nor, a, 1.7);
-    const nb = mapNormal(tex.rock.nor, b, 1.4);
+    const na = mapNormal(tex.rock.nor, a, 2.3);
+    const nb = mapNormal(tex.rock.nor, b, 1.9);
     rock.normalNode = toView(mix(na, nb, pick).normalize() as V3);
   }
 
@@ -392,15 +406,17 @@ export function createWorldMaterials(
     const stones = relative(tex.ground, p.div(2.6) as V2);
     // Tussocks: pale dead tips, dark between them.
     const tuft = smoothstep(0.3, 0.75, near.b.mul(0.55).add(blades.mul(0.45))).toVar();
-    const grass = mix(rgb(0.008, 0.01, 0.004), mix(rgb(0.03, 0.036, 0.013), rgb(0.075, 0.062, 0.03), mid.r), tuft);
-    const soil = stones.mul(rgb(0.045, 0.036, 0.027));
+    const grass = mix(rgb(0.017, 0.022, 0.009), mix(rgb(0.07, 0.1, 0.036), rgb(0.145, 0.135, 0.062), mid.r), tuft);
+    const soil = stones.mul(rgb(0.085, 0.07, 0.052));
     const bare = sat(smoothstep(0.5, 0.68, macro.b.mul(0.5).add(mid.b.mul(0.5))).add(steep) as F).toVar();
     terrain.colorNode = mix(grass, soil, bare).mul(near.r.mul(0.8).add(0.55)).mul(macro.r.mul(0.7).add(0.6));
     terrain.roughnessNode = mix(float(0.95), float(0.62), bare.mul(wetness));
     const relief = mapNormal(tex.ground.nor, p.div(2.6) as V2, 1.1);
     const lumps = vec3(near.b.sub(0.5), 0, blades.sub(0.5)).mul(1.3);
+    // Grass is a field of upright blades: light that only grazes the slope still meets them face on and comes back.
+    const blade = cameraPosition.sub(positionWorld).normalize().mul(bare.oneMinus().mul(0.75).add(0.12));
     terrain.normalNode = cameraViewMatrix.transformDirection(
-      normalWorldGeometry.add(vec3(relief.x, 0, relief.y.negate()).mul(bare.mul(0.7).add(0.3))).add(lumps.mul(bare.oneMinus())).normalize(),
+      normalWorldGeometry.add(vec3(relief.x, 0, relief.y.negate()).mul(bare.mul(0.7).add(0.3))).add(lumps.mul(bare.oneMinus())).add(blade).normalize(),
     ) as unknown as V3;
     terrain.metalnessNode = float(0);
     terrain.emissiveNode = hillMist();
@@ -447,7 +463,7 @@ export function createWorldMaterials(
       // Angle between lamp and eye seen from the reflector, degrees. The chord
       // is used because acos loses all precision this close to zero.
       const alpha = toLamp.sub(toEye).length().mul(57.3);
-      const observation = float(1.17).div(alpha.div(0.45).pow(2.2).add(1));
+      const observation = float(1.17).div(alpha.div(patch.select(float(RETRO.patch.angle), float(RETRO.board.angle))).pow(2.2).add(1));
       const cosIn = normalWorldGeometry.dot(toLamp).max(0).toVar();
       // Sheeting works to about 70 degrees, moulded prisms only to about 30.
       const sheet = cosIn.pow(1.5).mul(smoothstep(0.34, 0.45, cosIn));
@@ -456,10 +472,17 @@ export function createWorldMaterials(
         .mul(observation)
         .mul(patch.select(prism, sheet)) as V3;
     };
-    const back = lamp('left').add(lamp('right')).mul(vKind.x.max(0)).mul(retroGain).mul(share);
+    const metres = positionWorld.sub(cameraPosition).length();
+    const fade = metres.div(patch.select(float(RETRO.patch.reach), float(RETRO.board.reach))).negate().exp();
+    // Small reflectors: a fifth is broken or caked with dirt, the others are soiled to different degrees.
+    const life = smoothstep(0.17, 0.24, rnd).mul(fract(rnd.mul(7.3)).mul(0.75).add(0.25)).add(0.03);
+    const worn = patch.select(life.mul(RETRO.patch.share), float(RETRO.board.share));
+    const back = lamp('left').add(lamp('right')).mul(vKind.x.max(0)).mul(retroGain).mul(worn).mul(fade).mul(share);
     // Drops on the sheeting break the return into a slightly blotchy one.
     const drops = mix(float(1), dirtN.g.mul(0.8).add(0.4), wetness);
-    const returned = back.mul(drops).min(1400);
+    // Bends towards its limit instead of running away from it: a board close by stays a board, not a white hole.
+    const limit = patch.select(float(RETRO.patch.limit), float(RETRO.board.limit)).toVar();
+    const returned = back.mul(drops).div(limit).negate().exp().oneMinus().mul(limit);
     // Lit boxes: brighter in the middle, where the tube is.
     const tube = local.sub(0.5).mul(vec2(1.1, 1.7)).length().oneMinus().mul(0.55).add(0.62);
     const inside = vKind.x.negate().mul(tube).mul(share);
@@ -476,13 +499,14 @@ export function createWorldMaterials(
   card.name = 'world card';
   {
     const cell = attribute('iCell', 'vec4') as unknown as V4;
-    const tone = attribute('iTone', 'vec3') as unknown as V3;
+    // rgb: multiplies the texture. w: 1 = a solid thing (trunk, stone) with a shape of its own, 0 = foliage.
+    const tone = varying(attribute('iTone', 'vec4')) as unknown as V4;
     const at = varying(cell.xy.add(uv().mul(cell.zw))) as unknown as V2;
     const s = texture(cardAtlas, at).toVar();
     // Mip levels eat thin foliage; give the coverage back with distance.
-    const texel = at.mul(1024);
+    const texel = at.mul(vec2(CARD_WIDTH, CARD_HEIGHT));
     const level = dFdx(texel).dot(dFdx(texel)).max(dFdy(texel).dot(dFdy(texel))).log2().mul(0.5).max(0);
-    card.colorNode = vec4(s.rgb.mul(varying(tone) as unknown as V3), s.a.mul(level.mul(0.28).add(1)));
+    card.colorNode = vec4(s.rgb.mul(tone.rgb), s.a.mul(level.mul(0.28).add(1)));
     card.alphaTest = 0.42;
     card.emissiveNode = hillMist();
     card.side = DoubleSide;
@@ -492,7 +516,7 @@ export function createWorldMaterials(
       .add(cameraPosition.sub(positionWorld).normalize().mul(0.7))
       .add(vec3(0, 0.35, 0))
       .normalize();
-    card.normalNode = cameraViewMatrix.transformDirection(soft) as unknown as V3;
+    card.normalNode = cameraViewMatrix.transformDirection(mix(soft, normalWorldGeometry, tone.w).normalize()) as unknown as V3;
   }
 
   // ----------------------------------------------------------------------- sky

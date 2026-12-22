@@ -5,8 +5,10 @@
  * sample: a drop squeezes a third of the view into a few pixels, so reading the
  * full-size image would only pick random pixels and flicker.
  *
- * Rule for everything here: water bends light and dims it a little. It never adds
- * brightness or haze over an area; only a bead that catches a lamp lights up.
+ * Rule for everything here: water bends light and dims it a little. What brightness
+ * it adds comes from a lamp or sign in view, in that light's colour, and falls off
+ * with distance from it (glare.ts): a veil on the film, and beads that light up.
+ * Glass far from any light shows nothing.
  *
  * The copy leaves the cabin out (alpha = "this is outside"), so a drop never
  * shows the dashboard, which is on the wrong side of the glass.
@@ -30,6 +32,7 @@ import {
 } from 'three/webgpu';
 import { Fn, If, context, float, hash, mix, mx_noise_vec3, passTexture, renderGroup, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { OverlayBuilder, OverlayInputs } from '../render/api';
+import { Glare } from './glare';
 import { ATLAS_HEIGHT, ATLAS_WIDTH, type Glass } from './glass';
 import type { LensWater } from './lens';
 import { NEVER, type GlassWater } from './water';
@@ -40,6 +43,14 @@ let saved: ReturnType<typeof RendererUtils.resetRendererState> | undefined;
 
 /** A bead catching a lamp is a soft disc of up to about twice what clips the camera, cd/m2. */
 const GLINT = 9;
+/**
+ * A bead lit by a lamp nearby: how many times the light the film scatters there, and the most it can reach,
+ * cd/m2. The limit is about three times what clips the camera: more would only bleach its colour.
+ */
+const BEAD_GAIN = 65;
+const BEAD_LIMIT = 15;
+/** Scattered light below this lights no bead, cd/m2. */
+const BEAD_FROM = 0.012;
 /** Spacing of the beads on soaked glass, metres. */
 const BEAD = 0.0085;
 
@@ -57,13 +68,14 @@ const ripple = (x: Node<'float'>): Node<'float'> => {
 /** Brightest value kept in the copy, cd/m2: about 40 times what clips the camera, enough to light a drop. */
 const LAMP_LIMIT = 200;
 
-/** Owns the two small passes that must run before the full-screen one. */
+/** Owns the small passes that must run before the full-screen one. */
 class GlassPassNode extends NodeBase {
   static get type(): string {
     return 'GlassPassNode';
   }
 
   readonly outside: RenderTarget;
+  readonly glare: Glare;
   private material: NodeMaterial | null = null;
   private readonly result: Node<'vec4'>;
 
@@ -81,6 +93,7 @@ class GlassPassNode extends NodeBase {
     t.generateMipmaps = true;
     t.minFilter = LinearMipmapLinearFilter;
     t.magFilter = LinearFilter;
+    this.glare = new Glare(inputs, glass, water, outsideCar);
     this.result = passTexture(this as unknown as PassNode, t) as unknown as Node<'vec4'>;
   }
 
@@ -99,6 +112,8 @@ class GlassPassNode extends NodeBase {
     quad.material = this.material!;
     quad.name = 'outside the car';
     quad.render(renderer as never);
+    // Outside the car there is no windscreen for the light to fall on.
+    if ((this.outsideCar as unknown as { value: number }).value < 0.5) this.glare.render(renderer as never, quad);
     RendererUtils.restoreRendererState(renderer, saved as never);
     return undefined;
   }
@@ -107,7 +122,9 @@ class GlassPassNode extends NodeBase {
     const m = this.material ?? new NodeMaterial();
     const { color, viewDistance } = this.inputs;
     const glass = this.glass;
-    (m as unknown as { contextNode: unknown }).contextNode = context((builder as unknown as { getSharedContext(): object }).getSharedContext());
+    const shared = context((builder as unknown as { getSharedContext(): object }).getSharedContext());
+    (m as unknown as { contextNode: unknown }).contextNode = shared;
+    this.glare.setup(shared);
     m.name = 'outside the car';
     m.fog = false;
     m.fragmentNode = Fn(() => {
@@ -127,6 +144,7 @@ class GlassPassNode extends NodeBase {
   override dispose(): void {
     super.dispose();
     this.outside.dispose();
+    this.glare.dispose();
     this.material?.dispose();
   }
 }
@@ -148,6 +166,11 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
   const soaked = uniform(0).setGroup(renderGroup);
   /** How far the wind blows the water sideways for every metre up the glass; + = to the right. */
   const slant = uniform(0).setGroup(renderGroup);
+  /** 0..1, how much water and wet dirt the film on the glass holds: strength of the veil round lamps. */
+  const film = uniform(0.7).setGroup(renderGroup);
+  /** Trims for the veil and for the light in the beads; 1 = as tuned, 0 = none. */
+  const veil = uniform(1).setGroup(renderGroup);
+  const glint = uniform(1).setGroup(renderGroup);
   const passes: GlassPassNode[] = [];
 
   const overlay: OverlayBuilder = (inputs) => {
@@ -201,7 +224,11 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         };
 
         // --- Film left behind the wiper blades -------------------------------------------------
-        const film = float(0).toVar();
+        const smearing = float(0).toVar();
+        /** What the wipers did to the film here: 0 = never reached, 1 = swept; grooves they left; the ridge at the edge of the arc. */
+        const swept = float(0).toVar();
+        const grooves = float(0).toVar();
+        const ridge = float(0).toVar();
         /** Seconds since a blade last crossed this point. */
         const sinceWiped = float(NEVER).toVar();
         const across = vec2(0).toVar();
@@ -222,16 +249,27 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
             const band = r.smoothstep(w.inner, w.inner + 0.012).mul(tip.smoothstep(0, 0.011)).mul(fromPark.smoothstep(0, 0.008)).mul(fromEnd.smoothstep(0, 0.012)).toVar();
             const age = ages.sample(vec2(f, (j + 0.5) / 2)).r;
             sinceWiped.assign(sinceWiped.min(mix(float(NEVER), age, band)));
+            If(band.greaterThan(swept), () => {
+              swept.assign(band);
+              // Coarse enough to survive the camera: arcs 4 to 16 mm wide that come and go along the sweep.
+              grooves.assign(ripple(r.mul(210).add(f.mul(2.3)).add(j * 57)).mul(0.55).add(ripple(r.mul(63).sub(f.mul(1.7)).add(j * 31)).mul(0.75)));
+            });
+            // Water the blade pushed out lies along the edge of the arc and at the end of the stroke.
+            const outer = tip.sub(0.001).div(0.0045).toVar();
+            const end = fromEnd.sub(0.001).div(0.005).toVar();
+            const onArc = fromPark.smoothstep(0.02, 0.06).mul(fromEnd.smoothstep(-0.004, 0.004));
+            const onEnd = r.smoothstep(w.inner + 0.02, w.inner + 0.08).mul(tip.smoothstep(-0.004, 0.004));
+            ridge.assign(ridge.max(outer.mul(outer).negate().exp().mul(onArc)).max(end.mul(end).negate().exp().mul(onEnd).mul(0.8)));
             // The rubber leaves water in fine arcs of uneven thickness.
             const lines = ripple(r.mul(850)).mul(0.6).add(ripple(r.mul(230).add(f.mul(1.5))).mul(0.6)).toVar();
             const fresh = age.mul(-4.5).exp().mul(0.6).add(0.03).mul(wet).mul(band).mul(lines.mul(0.9).add(0.4)).toVar();
-            If(fresh.greaterThan(film), () => {
-              film.assign(fresh);
+            If(fresh.greaterThan(smearing), () => {
+              smearing.assign(fresh);
               across.assign(p.div(r.max(0.01)));
             });
           }
         });
-        If(film.greaterThan(0.004), () => {
+        If(smearing.greaterThan(0.004), () => {
           // Light is smeared across the arcs: every lamp gets a short streak pointing at the wiper pivot.
           const dir = toImage(across).toVar();
           const smear = vec3(0).toVar();
@@ -244,7 +282,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
             // Taps spread apart towards the ends of the streak; the mip level follows their spacing.
             smear.addAssign(look(at.add(dir.mul(x * Math.abs(x) * 0.055)), float(1 + 2.2 * Math.abs(x))).mul(weight));
           }
-          base.assign(mix(base, smear.div(total).mul(0.94), film.min(0.5)));
+          base.assign(mix(base, smear.div(total).mul(0.94), smearing.min(0.5)));
         });
 
         // --- Soaked glass no blade has touched yet ----------------------------------------------------
@@ -283,6 +321,21 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           base.assign(mix(base, view.max(bloom), drowned));
         });
 
+        // --- Veil: the light of lamps and signs, scattered by the film --------------------------------
+        const glow = pass.glare.sample(at as unknown as Node<'vec2'>).toVar();
+        const shine = glow.r.max(glow.g).max(glow.b).toVar();
+        If(shine.greaterThan(0.002), () => {
+          // Where no blade reaches the film is thick and has run down the glass; the swept part is
+          // cleanest just before the next stroke, and carries a fresh film just after one.
+          const runs = ripple(h.ab.x.add(2).mul(120).add(ripple(h.ab.y.add(1).mul(24)).mul(0.9))).mul(0.6).add(ripple(h.ab.x.add(2).mul(41).add(h.ab.y.mul(3))).mul(0.6)).add(0.4);
+          const wiped = grooves.mul(grooves).mul(sinceWiped.mul(-1.4).exp().mul(1.4).add(0.6)).add(0.28);
+          const thick = mix(runs, wiped, swept).add(ridge.mul(1.5)).mul(film).toVar();
+          const added = glow.mul(thick).toVar();
+          const top = added.r.max(added.g).max(added.b);
+          // However many lamps are in view, the film never turns into a wall of light.
+          base.addAssign(added.div(top.mul(0.45).add(1)).mul(veil));
+        });
+
         // --- Drops ------------------------------------------------------------------------------
         // Out of focus: average the map over a small disc.
         const tap = (x: number, y: number) => map.sample(h.atlas.add(vec2(x * BLUR_U, y * BLUR_V))).level(float(0)) as unknown as Node<'vec4'>;
@@ -310,6 +363,14 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           // Water does not glow and does not look like dirt: a bead shows only when it catches a light.
           // From a dashcam, centimetres away, the same bead is a big soft lens and plainly bends the picture.
           base.assign(mix(base, mix(base.max(inside), inside.mul(0.92), close), cover));
+          // Every bead carries a tiny image of each lamp around it, far brighter than the film it sits on. Seen
+          // from the driver's seat that is a point; from a dashcam the same light is spread over a wide disc.
+          // The nearest light decides its colour: the mixture of all of them would be white in a street of signs.
+          const tone = glow.div(shine.max(1e-4)).toVar();
+          const most = shine.sub(BEAD_FROM).max(0).mul(BEAD_GAIN).toVar();
+          const caught = tone.mul(tone.sqrt()).mul(most);
+          const point = cover.smoothstep(0.05, 0.62);
+          base.addAssign(caught.mul(float(BEAD_LIMIT).div(most.max(BEAD_LIMIT))).mul(point).mul(mix(float(1), float(1.5), close)).mul(glint));
         });
 
         // --- Sheet of water from a puddle ---------------------------------------------------------
@@ -349,6 +410,17 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
     sheet,
     soaked,
     slant,
+    film,
+    veil,
+    glint,
+    /** Once per frame: lets the light on the glass follow what is in view. */
+    update(dt: number): void {
+      for (const p of passes) p.glare.update(dt);
+    },
+    /** A cut in the footage: forget the light of the last picture. */
+    cut(): void {
+      for (const p of passes) p.glare.cut();
+    },
     outsideCar,
     dispose(): void {
       for (const p of passes) p.dispose();

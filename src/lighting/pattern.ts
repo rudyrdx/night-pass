@@ -110,6 +110,25 @@ export function lowBeamCandela(h: number, v: number): number {
   return (0.9 * gate * (hot + band + near + spill) * ribs(hd, 4.2) * notch + stray) * lensLimit(hd, axis);
 }
 
+/**
+ * What an old lamp with a wet, dirty, fluted glass throws beside its beam: weak,
+ * wide, on both sides, more on the kerb side, reaching well above the cutoff.
+ * It is what lets trunks, rock and grass beside the road show up at all. It
+ * leaves out the five degrees either side of straight ahead, so the cutoff over
+ * the road stays sharp and nobody oncoming would be dazzled. The beams in the
+ * mist are drawn WITHOUT it (haze.ts), or they would grow a pale panel again.
+ */
+export function sideSpillCandela(h: number, v: number): number {
+  const hd = Math.atan(h) / DEG;
+  const axis = Math.atan(v) / DEG - DIP_DEG;
+  const side = Math.abs(hd);
+  const kerb = hd > 0 ? 1 : 0.86;
+  const across = smooth(4.5, 13, side) * (1 - smooth(18, 40, side));
+  // Strongest at eye level, a third left 11 degrees up, gone at about 24. Little of it goes down: the road has the beam.
+  const up = axis > 0 ? Math.exp(-axis / 11) * (1 - smooth(14, 24, axis)) : gauss(axis, 3.5);
+  return 1800 * kerb * across * up * ribs(hd * 0.8, 17.3);
+}
+
 export function highBeamCandela(h: number, v: number): number {
   const hd = Math.atan(h) / DEG;
   const vd = Math.atan(v) / DEG;
@@ -126,9 +145,9 @@ function decode(u: number, k: number): number {
   return (s * k) / (1 - Math.abs(s));
 }
 
-/** Interleaved [low, high] candela, row 0 = lowest v. */
+/** Interleaved [low, high, side spill, 0] candela, row 0 = lowest v. */
 export function buildPattern(width = PATTERN_WIDTH, height = PATTERN_HEIGHT): Float32Array {
-  const out = new Float32Array(width * height * 2);
+  const out = new Float32Array(width * height * 4);
   let o = 0;
   for (let j = 0; j < height; j++) {
     const v = decode((j + 0.5) / height, PATTERN_K_V);
@@ -136,6 +155,8 @@ export function buildPattern(width = PATTERN_WIDTH, height = PATTERN_HEIGHT): Fl
       const h = decode((i + 0.5) / width, PATTERN_K_H);
       out[o++] = lowBeamCandela(h, v);
       out[o++] = highBeamCandela(h, v);
+      out[o++] = sideSpillCandela(h, v);
+      out[o++] = 0;
     }
   }
   return out;

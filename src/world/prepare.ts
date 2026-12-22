@@ -36,9 +36,9 @@ export function slotFor(material: string): StaticSlot | null {
   }
 }
 
-/** Zinc: the measured albedo and roughness of the galvanised_steel set. Metal at a full 1 goes black wherever no lamp is mirrored. */
-const RAIL_SHEET: Surf = { ...GALVANISED, tint: [0.541, 0.551, 0.564], metal: 0.7, rough: 0.45, grime: 0.85 };
-const RAIL_POST: Surf = { ...GALVANISED, tint: [0.36, 0.365, 0.37], grime: 0.9 };
+/** Zinc: the measured albedo and roughness of the galvanised_steel set. Metal at a full 1 goes black wherever no lamp is mirrored; an old rail is half covered in dull oxide, which throws the headlights back. */
+const RAIL_SHEET: Surf = { ...GALVANISED, tint: [0.541, 0.551, 0.564], metal: 0.45, rough: 0.5, grime: 0.85 };
+const RAIL_POST: Surf = { ...GALVANISED, tint: [0.19, 0.195, 0.19], metal: 0.4, rough: 0.6, grime: 1 };
 
 export interface StaticGroup {
   slot: StaticSlot;

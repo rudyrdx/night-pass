@@ -67,7 +67,7 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
       // Read once, before any branch: a depth comparison is not allowed inside one that differs between pixels.
       const shade = shadows ? shadows.toVar() : null;
       const headlamp = (side: HeadlightSide): void => {
-        const full = headlightIlluminanceFrom(side, p);
+        const full = headlightIlluminanceFrom(side, p, true);
         const e = vec3(shade ? full.mul(shade) : full).toVar();
         If(e.y.greaterThan(1e-4), () => {
           const lamp = (side === 'left' ? headlights.leftPosition : headlights.rightPosition) as unknown as V3;

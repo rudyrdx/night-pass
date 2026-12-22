@@ -56,6 +56,9 @@ export interface Weather {
     rainGain: Air['gain'];
     /** Bending of light in drops, image heights at the rim. */
     bend: { value: number };
+    /** Glow of lamps on the film of the glass, and light caught by beads: 1 = as tuned, 0 = none. */
+    veil: { value: number };
+    glint: { value: number };
   };
   stats(): { stamps: number; runningDrops: number; wetness: number };
 }
@@ -79,6 +82,8 @@ export async function createWeather(deps: WeatherDeps): Promise<Weather> {
   const input = { dt: 0, rain: 0, speed: 0, sideways: 0, lateral: 0, wiper: 0, wetLeft: 0, wetRight: 0, closeA: NaN, closeB: NaN };
   let flow = 0;
   let wet = 0.5;
+  /** Water and wet dirt in the film on the glass: dries off within seconds under a tunnel roof. */
+  let film = 0.7;
   let aspect = 16 / 9;
 
   const module: SceneModule = {
@@ -113,6 +118,10 @@ export async function createWeather(deps: WeatherDeps): Promise<Weather> {
       const rate = rain > wet ? 1.2 : 0.12;
       wet += (rain - wet) * Math.min(1, frame.dt * rate);
       screen.wet.value = Math.sqrt(wet);
+      const soaking = 0.12 + 0.88 * Math.min(1, rain * 2.2);
+      film += (soaking - film) * Math.min(1, frame.dt * (soaking > film ? 1.5 : 0.55));
+      screen.film.value = film;
+      screen.update(frame.dt);
       if (typeof innerWidth === 'number' && innerHeight > 0) aspect = innerWidth / innerHeight;
       // The one switch between behind the windscreen (head, dash) and outside the car.
       const outside = camera.mount === 'bumper';
@@ -142,12 +151,15 @@ export async function createWeather(deps: WeatherDeps): Promise<Weather> {
       wet = 0.5;
       water.soak();
     },
-    reset: () => water.cut(),
+    reset(): void {
+      water.cut();
+      screen.cut();
+    },
     dry(): void {
       wet = 0;
       water.reset();
     },
-    tune: { rainGain: air.gain, bend: screen.bend },
+    tune: { rainGain: air.gain, bend: screen.bend, veil: screen.veil, glint: screen.glint },
     stats: () => ({ stamps: water.stamps, runningDrops: water.running, wetness: wet }),
   };
 }

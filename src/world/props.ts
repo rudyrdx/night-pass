@@ -271,9 +271,9 @@ const PHONE_LIGHT = 70;
 /** Status lamp of a fan, cd/m2, linear RGB. */
 const FAN_LAMP: Vec3 = [1700, 40, 8];
 
-/** Retroreflection at 0.2 degrees, cd/(lx m2) of the white parts. See visual-spec.md section 8. */
-const RA_CHEVRON = 250;
-const RA_BOARD = 110;
+/** Retroreflection when new, at 0.2 degrees, cd/(lx m2) of the white parts. How much is left of it: RETRO in materials.ts. */
+const RA_CHEVRON = 120;
+const RA_BOARD = 100;
 const RA_SIGN = 70;
 /** 2.0 cd/lx over a 5 x 18 cm patch. */
 const RA_POST = 222;
@@ -410,6 +410,8 @@ export function buildProps(
         break;
       }
       case 'railReflector':
+        // The track puts one every 12 m. On a real rail many are gone, so what is left is uneven.
+        if (r() < 0.55) break;
         base.compose(pos.set(x, y, z), q.setFromAxisAngle(UP, p.yaw), size.set(1, 1, 1));
         face(base, 0, 0, 0, 0.04, 0.08, p.d > 0 ? 'reflector-red' : 'reflector-white', RA_RAIL, 0.5);
         break;
@@ -418,8 +420,9 @@ export function buildProps(
         const w = h * cardAspect(c.shape);
         q.setFromAxisAngle(UP, p.yaw + r() * 6.28);
         base.compose(pos.set(x, y - 0.08 * h * r() - 0.04, z), q, size.set(w, h, w));
-        const tone = 0.24 + r() * 0.28;
-        cards.add(base, { iCell: cardCell(c.shape), iTone: [tone * (0.9 + r() * 0.35), tone, tone * (0.7 + r() * 0.3)] });
+        // Drawn dark for the slopes; what stands low and near the road is meant to answer the headlights.
+        const tone = /pine|broadleaf/.test(c.shape) ? 0.5 + r() * 0.45 : 0.95 + r() * 0.6;
+        cards.add(base, { iCell: cardCell(c.shape), iTone: [tone * (0.9 + r() * 0.35), tone, tone * (0.7 + r() * 0.3), 0] });
         break;
       }
       case 'rock':

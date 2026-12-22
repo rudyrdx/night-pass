@@ -20,6 +20,7 @@ import { buildProps, type PropReport } from './props';
 import { createSignAtlas } from './signs';
 import { loadWorldTextures } from './textures';
 import { dressTunnels } from './tunnels';
+import { buildVerge } from './verge';
 
 export { WORLD_TEXTURE_IDS } from './textures';
 
@@ -54,6 +55,9 @@ export interface WorldModule extends SceneModule {
 /** Diagonal of a joined piece in plan, metres: larger = fewer draws, coarser culling. */
 const SPAN: Record<StaticSlot, number> = { concrete: 330, tunnel: 200, metal: 330, rock: 300, terrain: 260 };
 
+/** Roadside plants are drawn this far from the camera, metres. */
+const VERGE_REACH = 180;
+
 export async function createWorld(deps: WorldDeps, options: WorldOptions = {}): Promise<WorldModule> {
   const { track, geometry } = deps;
   const textures = await loadWorldTextures();
@@ -68,7 +72,7 @@ export async function createWorld(deps: WorldDeps, options: WorldOptions = {}): 
   const root = new Group();
   root.name = 'world';
   const statics: Record<string, number> = {};
-  const add = (g: BufferGeometry, slot: StaticSlot | 'glow' | 'sky', name: string): Mesh => {
+  const add = (g: BufferGeometry, slot: StaticSlot | 'glow' | 'sky' | 'card', name: string): Mesh => {
     const mesh = new Mesh(g, materials[slot]);
     mesh.name = name;
     mesh.matrixAutoUpdate = false;
@@ -87,6 +91,14 @@ export async function createWorld(deps: WorldDeps, options: WorldOptions = {}): 
   const props = buildProps(geometry.props, track, materials, glow);
   for (const o of props.objects) root.add(o);
 
+  const verge: Mesh[] = [];
+  for (const g of buildVerge(track, geometry)) {
+    const mesh = add(g, 'card', 'verge');
+    // The lamps are nearly where the eye is, so the shadow of grass is hidden behind the grass: not worth drawing.
+    mesh.userData.headlightShadow = false;
+    verge.push(mesh);
+  }
+
   const mastFoot = geometry.props.find((p) => p.kind === 'mast')?.position ?? null;
   for (const g of buildLamps(geometry.lights, track, glow, mastFoot)) add(g, 'metal', 'lamp fittings');
 
@@ -104,6 +116,12 @@ export async function createWorld(deps: WorldDeps, options: WorldOptions = {}): 
       const p = frame.camera.position;
       dome.position.set(p[0], p[1], p[2]);
       materials.time.value = frame.env.time;
+      // Neither the beam nor a lamp shows grass this far off, and the course winds back into view all the time.
+      for (const mesh of verge) {
+        const { center: c, radius } = mesh.geometry.boundingSphere!;
+        const reach = radius + VERGE_REACH;
+        mesh.visible = (c.x - p[0]) ** 2 + (c.y - p[1]) ** 2 + (c.z - p[2]) ** 2 < reach * reach;
+      }
     },
     stats(): WorldStats {
       let triangles = 0;

@@ -41,7 +41,6 @@ import {
   NearestFilter,
   NoColorSpace,
   RGBAFormat,
-  RGFormat,
   Vector2,
   Vector3,
   Vector4,
@@ -91,19 +90,21 @@ export const headlights = {
   /** Small aiming errors per lamp, in tangents (x = right, y = up). An old car never has both lamps true. */
   leftAim: uniform(new Vector2(-0.007, 0.0004)).setGroup(renderGroup),
   rightAim: uniform(new Vector2(0.005, -0.0026)).setGroup(renderGroup),
+  /** How much of the weak light beside the beam reaches surfaces: 1 = an old lamp on an unlit road, 0 = none. See sideSpillCandela(). */
+  sideSpill: uniform(1).setGroup(renderGroup),
 };
 
 export type HeadlightSide = 'left' | 'right';
 
 let patternTexture: DataTexture | null = null;
 
-/** [low, high] beam intensity in candela; see pattern.ts for the mapping. */
+/** [low, high, side spill, unused] intensity in candela; see pattern.ts for the mapping. */
 export function getPatternTexture(): DataTexture {
   if (patternTexture) return patternTexture;
   const src = buildPattern();
   const half = new Uint16Array(src.length);
   for (let i = 0; i < src.length; i++) half[i] = DataUtils.toHalfFloat(src[i]!);
-  const t = new DataTexture(half, PATTERN_WIDTH, PATTERN_HEIGHT, RGFormat, HalfFloatType);
+  const t = new DataTexture(half, PATTERN_WIDTH, PATTERN_HEIGHT, RGBAFormat, HalfFloatType);
   t.name = 'headlight pattern';
   t.colorSpace = NoColorSpace;
   t.minFilter = LinearFilter;
@@ -116,28 +117,38 @@ export function getPatternTexture(): DataTexture {
   return t;
 }
 
-/** Intensity in candela that one lamp sends along `ray` (world, any length, pointing away from the lamp). */
-export const headlightCandela = /*@__PURE__*/ Fn(([ray, aim]: [Node<'vec3'>, Node<'vec2'>]) => {
+const candela = (ray: Node<'vec3'>, aim: Node<'vec2'>, withSpill: boolean): Node<'float'> => {
   const z = ray.dot(headlights.forward).toVar();
   const inv = z.max(1e-3).reciprocal();
   const t = vec2(ray.dot(headlights.right), ray.dot(headlights.up)).mul(inv).sub(aim).toVar();
   const uv = t.div(t.abs().add(vec2(PATTERN_K_H, PATTERN_K_V))).mul(0.5).add(0.5);
   const cd = texture(getPatternTexture(), uv, 0);
   // Nothing goes backwards; the housing hides the last few degrees to the side.
-  return mix(cd.r, cd.g, headlights.highBeam).mul(headlights.intensity).mul(z.div(ray.length().max(1e-3)).smoothstep(0.0, 0.12));
-});
+  const beam = mix(cd.r, cd.g, headlights.highBeam);
+  return (withSpill ? beam.add(cd.b.mul(headlights.sideSpill)) : beam)
+    .mul(headlights.intensity)
+    .mul(z.div(ray.length().max(1e-3)).smoothstep(0.0, 0.12)) as unknown as Node<'float'>;
+};
+
+/** Intensity in candela that one lamp sends along `ray` (world, any length, pointing away from the lamp). The beam only, without the side spill. */
+export const headlightCandela = /*@__PURE__*/ Fn(([ray, aim]: [Node<'vec3'>, Node<'vec2'>]) => candela(ray, aim, false));
+
+/** The same with the side spill: what surfaces receive. */
+const headlightCandelaOnSurface = /*@__PURE__*/ Fn(([ray, aim]: [Node<'vec3'>, Node<'vec2'>]) => candela(ray, aim, true));
 
 /**
  * Illuminance in lux, as linear RGB, that ONE lamp delivers to a surface at
- * `worldPosition` which faces it. No shadowing.
+ * `worldPosition` which faces it. No shadowing. `withSpill` adds the weak light
+ * beside the beam, which the rig light gives every lit surface; reflectors,
+ * rain and mist do without it.
  */
-export function headlightIlluminanceFrom(side: HeadlightSide, worldPosition: Node<'vec3'>): Node<'vec3'> {
+export function headlightIlluminanceFrom(side: HeadlightSide, worldPosition: Node<'vec3'>, withSpill = false): Node<'vec3'> {
   const position = side === 'left' ? headlights.leftPosition : headlights.rightPosition;
   const aim = side === 'left' ? headlights.leftAim : headlights.rightAim;
   const ray = worldPosition.sub(position);
   // The lamp face is 16 cm across: do not let the inverse square run away right in front of it.
   // And the right-hand reflector is a little more tarnished than the left.
-  const e = headlightCandela(ray, aim).mul(side === 'left' ? 1 : 0.9).div(ray.dot(ray).add(0.02));
+  const e = (withSpill ? headlightCandelaOnSurface : headlightCandela)(ray, aim).mul(side === 'left' ? 1 : 0.9).div(ray.dot(ray).add(0.02));
   return headlights.color.mul(e) as unknown as Node<'vec3'>;
 }
 

@@ -19,7 +19,7 @@ import { createHaze, type Haze } from './haze';
 import { createHeadlightShadow, SHADOW_MAPS } from './headlight-shadow';
 import { blinkLevel, buildLampField, buildLamps, SIGHT_SPACING, SIGHT_STEPS, type Lamp, type LampField } from './lamps';
 import { MAX_REFLECTED, RigLight, reflected } from './rig-light';
-import { applyHeadlights, CAR_LAMPS, carLamps, lampTables, NEAR_LAMPS, nearLamps, type UniformVec4Array } from './shared';
+import { applyHeadlights, CAR_LAMPS, carLamps, headlights, lampTables, NEAR_LAMPS, nearLamps, type UniformVec4Array } from './shared';
 
 export * from './shared';
 
@@ -30,6 +30,8 @@ export interface LightingDeps {
   info: VehicleInfo;
   /** Shadows of the headlights: low = none, medium = 1024 x 320, high (default) = 2048 x 640. Fixed at load. */
   quality?: QualityLevel;
+  /** Which map is being built. The weak light beside the beam belongs to the unlit mountain road; any other map does without it. */
+  map?: string;
 }
 
 export interface LightingOptions {
@@ -52,7 +54,8 @@ const CAR_LAMP_REACH = 170;
 const FILAMENT_TIME = 0.06;
 
 export async function createLighting(deps: LightingDeps, options: LightingOptions = {}): Promise<LightingModule> {
-  const { track, geometry, info, quality = 'high' } = deps;
+  const { track, geometry, info, quality = 'high', map = 'mountain' } = deps;
+  headlights.sideSpill.value = map === 'mountain' ? 1 : 0;
   const root = new Group();
   root.name = 'lighting';
 

@@ -36,7 +36,7 @@ export function createSoft(color: TextureNode, texel: N, limit: N): QuadMesh {
 /** Rows above and below, in texels, and their weight. Each read averages 2 x 2. */
 const ROWS: readonly [number, number][] = [[-6.5, 0.3], [-4.5, 0.6], [-2.5, 0.85], [-0.5, 1], [1.5, 0.95], [3.5, 0.7], [5.5, 0.4]];
 
-/** Half length of the streak in texels, and reads along it. The film's slopes (alpha 0.07) tilt the view by about 4 degrees. */
+/** Half length of the streak in texels, and reads along it: a few degrees up and down, for the thin film's alpha of 0.07. */
 const STREAK_REACH = 20;
 const STREAK_READS = 14;
 

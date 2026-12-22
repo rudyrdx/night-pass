@@ -37,9 +37,13 @@ import { ATLAS_HEIGHT, ATLAS_WIDTH, type GlassSpec, type PaneRect } from './glas
 
 const MAX_STAMPS = 1536;
 const FLOATS = 8;
-const MAX_RUNNERS = 220;
+const MAX_RUNNERS = 110;
 const SOAK_BEADS = 9000;
 const CELL = 0.02;
+/** Impacts that leave a bead, as a multiple of the drops big enough to count as rain: most are fine specks. */
+const BEADS = 18;
+/** Water a cell of the glass can hold as separate beads before it starts to run, in units of a 1 mm bead. */
+const FULL = 26;
 
 /**
  * The glass is half a metre from a lens focused on the road, so drops are out of
@@ -86,6 +90,31 @@ interface PaneState {
   rows: number;
   /** Water lying in each cell, in units of "a 1 mm radius bead" (radius cubed). */
   mass: Float32Array;
+  /** How well beads hold on each cell, 0..1: old wax and grease make water gather in patches. */
+  hold: Float32Array;
+}
+
+/** Smooth random patches of a few centimetres, spread over 0..1. */
+function patches(cols: number, rows: number): Float32Array {
+  const out = new Float32Array(cols * rows);
+  for (const [step, share] of [[5, 0.6], [2, 0.4]] as const) {
+    const w = Math.ceil(cols / step) + 2;
+    const knots = Float32Array.from({ length: w * (Math.ceil(rows / step) + 2) }, rnd);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = c / step;
+        const y = r / step;
+        const i = Math.floor(y) * w + Math.floor(x);
+        const u = x % 1;
+        const v = y % 1;
+        const top = knots[i]! * (1 - u) + knots[i + 1]! * u;
+        const bottom = knots[i + w]! * (1 - u) + knots[i + w + 1]! * u;
+        out[r * cols + c]! += (top * (1 - v) + bottom * v) * share;
+      }
+    }
+  }
+  for (let i = 0; i < out.length; i++) out[i] = Math.max(0, Math.min(1, (out[i]! - 0.5) * 2.2 + 0.5));
+  return out;
 }
 
 export interface WaterInput {
@@ -181,7 +210,7 @@ export class GlassWater {
     const make = (rect: PaneRect): PaneState => {
       const cols = Math.ceil((rect.a1 - rect.a0) / CELL);
       const rows = Math.ceil((rect.b1 - rect.b0) / CELL);
-      return { rect, cols, rows, mass: new Float32Array(cols * rows) };
+      return { rect, cols, rows, mass: new Float32Array(cols * rows), hold: patches(cols, rows) };
     };
     this.panes = [make(rects[0]), make(rects[1]), make(rects[2])];
 
@@ -275,10 +304,11 @@ export class GlassWater {
     this.rleft[i] = this.rleft[j]!;
   }
 
-  /** Radius of an impact bead, millimetres: many small ones, a few fat ones. */
+  /** Radius of an impact bead, millimetres: mostly specks, some beads, a few fat ones. */
   private impactRadius(): number {
     const r = rnd();
-    return 0.65 + 0.75 * rnd() + 1.9 * r * r * r * r;
+    const s = rnd();
+    return 0.44 + 0.65 * s * s * s + 1.9 * r ** 9;
   }
 
   update(input: WaterInput): void {
@@ -296,8 +326,8 @@ export class GlassWater {
     this.impacts(dt, rain, v);
     if (input.closeA === input.closeA) {
       // Too few drops hit so small a patch between two strokes to look like rain: let more of them land there.
-      const extra = poisson(rain * (26 + 1.2 * v) * dt);
-      for (let k = 0; k < extra; k++) this.bead(0, input.closeA + gaussian() * 0.055, input.closeB - 0.03 + gaussian() * 0.04, 1 + 1.7 * rnd());
+      const extra = poisson(rain * (80 + 3.6 * v) * dt);
+      for (let k = 0; k < extra; k++) this.bead(0, input.closeA + gaussian() * 0.055, input.closeB - 0.03 + gaussian() * 0.04, 0.6 + 1.7 * rnd() * rnd());
     }
     this.release(dt);
     this.upload();
@@ -419,11 +449,15 @@ export class GlassWater {
       let spill = this.pushed[j]! * 0.05;
       this.pushed[j]! -= spill;
       while (spill > 0.8 && rnd() < 0.9) {
-        const r = Math.min(2.4, 0.9 + rnd() * Math.cbrt(spill));
-        const at = w.outer + 0.002 + rnd() * rnd() * 0.012;
-        const back = (rnd() - 0.5) * Math.abs(t1 - t0);
-        this.bead(0, w.pivot[0] + Math.cos(t1 + back) * at, w.pivot[1] + Math.sin(t1 + back) * at, r);
-        spill -= r * r * r;
+        const r = Math.min(1.5, 0.5 + rnd() * rnd() * Math.cbrt(spill));
+        const away = 0.002 + 0.034 * rnd() * rnd();
+        const back = t1 + (rnd() - 0.5) * Math.abs(t1 - t0);
+        const x = w.pivot[0] + Math.cos(back) * (w.outer + away);
+        const y = w.pivot[1] + Math.sin(back) * (w.outer + away);
+        // Uneven, with gaps: a string of equal drops along the arc looks like fairy lights. The rest runs off.
+        const c = this.cell(p, x, y);
+        if (c >= 0 && p.mass[c]! < FULL * 0.5 && rnd() < p.hold[c]!) this.bead(0, x, y, r);
+        spill -= 1.5;
       }
       // The rubber never cleans perfectly: a few specks are left behind.
       if (rnd() < 0.5) {
@@ -557,7 +591,7 @@ export class GlassWater {
 
   private impacts(dt: number, rain: number, v: number): void {
     if (rain <= 0.001) return;
-    const perArea = rain * (240 + 22 * v);
+    const perArea = rain * (240 + 22 * v) * BEADS;
     for (let pi = 0; pi < 3; pi++) {
       const p = this.panes[pi]!;
       const w = p.rect.a1 - p.rect.a0;
@@ -567,18 +601,30 @@ export class GlassWater {
       for (let k = 0; k < hits; k++) {
         const a = p.rect.a0 + rnd() * w;
         const b = p.rect.b0 + rnd() * h;
-        const r = this.impactRadius();
         const c = this.cell(p, a, b);
+        // On clean patches the water spreads out flat and leaves no bead.
+        if (rnd() > 0.15 + 1.1 * p.hold[c]!) continue;
+        const r = this.impactRadius();
         // A cell that is full lets go of its water instead of filling up with overlapping circles.
-        const full = p.mass[c]! / 26;
-        if (full > 1 && rnd() < 0.15) {
+        const full = p.mass[c]! / FULL;
+        if (full > 1 && rnd() < 0.15 / BEADS) {
           this.spawnRunner(pi, a, b, Math.min(2.8, 1.5 + r * 0.6));
           p.mass[c]! *= 0.6;
-        } else if (full < 1.4) this.bead(pi, a, b, r);
+        } else if (full < 1.3) {
+          this.bead(pi, a, b, r);
+          // A big drop bursts: a loose family of specks round it, thrown up the glass by the wind.
+          if (r > 1.05) {
+            for (let n = 2 + Math.floor(rnd() * 5); n > 0; n--) {
+              const turn = rnd() * 6.2832;
+              const far = (2.5 + 9 * rnd()) * 1e-3;
+              this.bead(pi, a + Math.cos(turn) * far, b + Math.sin(turn) * far + 0.002, 0.4 + 0.35 * rnd());
+            }
+          }
+        }
       }
       // Fine spray: many specks at once, stamped as one patch.
-      const patches = poisson(perArea * w * h * share * dt * 0.22);
-      for (let k = 0; k < patches; k++) {
+      const spray = poisson((perArea / BEADS) * w * h * share * dt * 0.22);
+      for (let k = 0; k < spray; k++) {
         this.push(Kind.Mist, pi, p.rect.a0 + rnd() * w, p.rect.b0 + rnd() * h, 0, 0, 0.035, 0.02);
       }
     }
@@ -590,7 +636,7 @@ export class GlassWater {
     for (let pi = 0; pi < 3; pi++) {
       const p = this.panes[pi]!;
       const force = pi === 0 ? net : 9.81;
-      const tries = poisson(p.mass.length * dt * (pi === 0 ? 0.35 : 0.2));
+      const tries = poisson(p.mass.length * dt * (pi === 0 ? 0.14 : 0.1));
       for (let k = 0; k < tries; k++) {
         const i = Math.floor(rnd() * p.mass.length);
         const m = p.mass[i]!;
@@ -836,7 +882,8 @@ function createStampMaterial(rects: [PaneRect, PaneRect, PaneRect]): NodeMateria
         // Big beads are flat in the middle and steep at the rim; small ones are round.
         const s = rho.mul(rho.mul(rho).mul(big.mul(0.6)).add(big.mul(-0.6).add(1)));
         slope.assign(e.mul(s.min(1)));
-        amount.assign(rho.mul(rho).oneMinus().max(0).mul(0.5).add(0.5));
+        // Beads differ in how steep they stand, and so in how much of a lamp's light they send this way.
+        amount.assign(rho.mul(rho).oneMinus().max(0).mul(0.5).add(0.5).mul(seed.mul(91.7).fract().mul(0.6).add(0.4)));
       })
       .ElseIf(k.lessThan(4.5), () => {
         // Running drop: round head, tapering wavy tail.

@@ -5,7 +5,7 @@ import { neutralFrame } from '../render/neutralFrame';
 import { createTrack } from '../track';
 import { carLamps, createLampSelector, createLighting } from './index';
 import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, shapeOf } from './lamps';
-import { cutoffHeight, highBeamCandela, lowBeamCandela } from './pattern';
+import { cutoffHeight, highBeamCandela, lowBeamCandela, sideSpillCandela } from './pattern';
 import { applyHeadlights, headlights } from './shared';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -44,6 +44,23 @@ describe('edges of the pattern', () => {
     expect(across[40]! / across[peak]!).toBeGreaterThan(0.7);
     const wide = across.filter((e) => e > 0.12 * across[peak]!).length / 10;
     expect(wide).toBeGreaterThan(6);
+  });
+});
+
+describe('weak light beside the beam', () => {
+  const spill = (h: number, v: number) => sideSpillCandela(tan(h), tan(v + 0.6));
+  it('reaches trunks and rock beside the road, above the cutoff', () => {
+    for (const h of [-15, 15]) for (const v of [0, 4, 8]) expect(spill(h, v)).toBeGreaterThan(400);
+  });
+  it('leaves the road ahead, the oncoming lane and the side windows alone', () => {
+    for (let v = -20; v < 25; v++) {
+      expect(spill(0, v)).toBe(0);
+      expect(spill(-3.43, v)).toBe(0);
+      for (const h of [-36, 36]) expect(spill(h, v) + low(h, v)).toBeLessThan(420);
+      for (const h of [-46, 46]) expect(spill(h, v)).toBe(0);
+    }
+    expect(spill(12, 26)).toBe(0);
+    expect(spill(12, -10)).toBeLessThan(0.05 * spill(12, 0));
   });
 });
 
