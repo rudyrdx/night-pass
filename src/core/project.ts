@@ -6,10 +6,13 @@
 /**
  * Where the game's source can be read. The game is licensed AGPL-3.0-or-later
  * (it ships Strudel), which requires that anyone who plays a published copy is
- * offered its source: the credits screen shows this address when it is set.
- * Empty until the user publishes the repository; nobody but the user fills it in.
+ * offered its source: the credits screen shows this address. Whoever publishes a
+ * changed copy has to put the address of their own source here.
  */
-export const SOURCE_URL = '';
+export const SOURCE_URL = 'https://github.com/rudyrdx/night-pass';
+
+/** Where a player says how the game ran and felt: the forms in .github/ISSUE_TEMPLATE. */
+export const FEEDBACK_URL = `${SOURCE_URL}/issues/new/choose`;
 
 /** The map the game boots on when none is chosen and the one it falls back to. */
 export const DEFAULT_MAP = 'mountain';
