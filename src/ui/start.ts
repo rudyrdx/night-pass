@@ -17,10 +17,12 @@ export function createStart(
   const title = new CharLine(3);
   title.set('Night Pass');
   const press = new CharLine();
+  const demo = new CharLine();
   const keys = el('div', 'np-startkeys');
   const refresh = () => {
     press.set('Press ', [hints.pad ? 'any button' : 'any key', 'amber'], ' to drive');
     keys.replaceChildren(...controlLines(hints.driving()));
+    demo.set([`${(hints.pad && hints.watch()) || '>'} Watch demo`, 'dim']);
   };
   refresh();
   const element = el(
@@ -37,10 +39,10 @@ export function createStart(
   );
   element.addEventListener('pointerdown', start);
   if (watch) {
-    const demo = button('Watch demo', watch, chars(['> Watch demo', 'dim']));
-    demo.className = 'np-watch';
-    demo.addEventListener('pointerdown', (e) => e.stopPropagation()); // Everywhere else a click starts the game.
-    element.append(demo);
+    const offer = button('Watch demo', watch, demo.element);
+    offer.className = 'np-watch';
+    offer.addEventListener('pointerdown', (e) => e.stopPropagation()); // Everywhere else a click starts the game.
+    element.append(offer);
   }
   return { element, refresh };
 }

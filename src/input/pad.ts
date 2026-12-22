@@ -17,6 +17,9 @@ export interface PadSettings {
   steeringCurve: number;
   /** How far the stick has to go for full lock. */
   steeringSaturation: number;
+  /** The same two for a steering wheel, which turns the car's wheel evenly, without a curve. */
+  wheelDeadZone: number;
+  wheelRange: number;
   throttleDeadZone: number;
   brakeDeadZone: number;
   /** 0 switches vibration off. */
@@ -27,6 +30,8 @@ interface SettingText {
   label: string;
   /** One sentence for the player. */
   help: string;
+  /** Only of use with this kind of device; without it, with every kind. */
+  only?: 'pad' | 'wheel';
 }
 
 /** A slider. Its values are fractions: show them as percentages. */
@@ -53,6 +58,7 @@ export const PAD_SETTINGS: readonly PadSettingInfo[] = [
   {
     kind: 'choice',
     key: 'steeringStick',
+    only: 'pad',
     label: 'Steer with',
     help: 'The stick that turns the wheel.',
     options: [
@@ -64,6 +70,7 @@ export const PAD_SETTINGS: readonly PadSettingInfo[] = [
   {
     kind: 'level',
     key: 'steeringCurve',
+    only: 'pad',
     label: 'Fine steering',
     help: 'Higher makes small stick movements gentler. Full lock stays the same.',
     min: 0,
@@ -77,6 +84,7 @@ export const PAD_SETTINGS: readonly PadSettingInfo[] = [
   {
     kind: 'level',
     key: 'steeringDeadZone',
+    only: 'pad',
     label: 'Steering dead zone',
     help: 'Raise it if the car pulls to one side with the stick let go.',
     min: 0,
@@ -87,6 +95,7 @@ export const PAD_SETTINGS: readonly PadSettingInfo[] = [
   {
     kind: 'level',
     key: 'steeringSaturation',
+    only: 'pad',
     label: 'Stick travel for full lock',
     help: 'Lower it if the wheel does not turn all the way.',
     min: 0.5,
@@ -94,6 +103,30 @@ export const PAD_SETTINGS: readonly PadSettingInfo[] = [
     step: 0.05,
     // Worn sticks, and sticks held a little up or down, do not reach 100% sideways.
     default: 0.95,
+  },
+  {
+    kind: 'level',
+    key: 'wheelDeadZone',
+    only: 'wheel',
+    label: 'Centre dead zone',
+    help: 'Raise it if the car wanders with the wheel straight.',
+    min: 0,
+    max: 0.2,
+    step: 0.01,
+    default: 0.01,
+  },
+  {
+    kind: 'level',
+    key: 'wheelRange',
+    only: 'wheel',
+    label: 'Wheel turn for full lock',
+    help: 'Lower it if you have to turn too far.',
+    min: 0.25,
+    max: 1,
+    step: 0.05,
+    // No browser tells how far the wheel turns. With the usual 900 degrees this
+    // is 270 to each side, with a small 270-degree wheel it is 80.
+    default: 0.6,
   },
   {
     kind: 'level',
@@ -279,15 +312,17 @@ export function padRows(
   bindings: PadBindings = DEFAULT_PAD_BINDINGS,
   stick: PadSettings['steeringStick'] = 'left',
   style: PadStyle = 'xbox',
+  /** For a device whose buttons are called something else. An empty name leaves the button out. */
+  name: (button: number) => string = (button) => padButtonLabel(button, style),
+  steer = stick === 'left' ? 'Left stick' : 'Right stick',
 ): ControlRow[] {
   const rows = PAD_ACTIONS.map((action): ControlRow => ({
     action,
     label: ACTION_LABELS[action],
-    keys: bindings[action].map((button) => padButtonLabel(button, style)),
+    keys: bindings[action].map(name).filter((text) => text !== ''),
     group: rowGroup(action),
   }));
-  const keys = [stick === 'left' ? 'Left stick' : 'Right stick'];
-  rows.splice(PAD_ACTIONS.indexOf('brake') + 1, 0, { action: 'steer', label: 'Steer', keys, group: 'driving' });
+  rows.splice(PAD_ACTIONS.indexOf('brake') + 1, 0, { action: 'steer', label: 'Steer', keys: [steer], group: 'driving' });
   return rows;
 }
 

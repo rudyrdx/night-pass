@@ -7,6 +7,7 @@ import {
   DEFAULT_PAD_BINDINGS,
   PAD_BUTTON,
   PAD_SETTINGS,
+  SETUP_STEPS,
   createInput,
   keyLabel,
   padButtonLabel,
@@ -104,6 +105,23 @@ describe('controller', () => {
     expect(hints.all('pad')).toEqual(padControls(padRows(), 'all'));
     expect(hints.back()).toBe('Esc');
   });
+  it('names what an unknown device has, and only that', () => {
+    const win = new FakeWindow();
+    win.connectPad('', (p) => {
+      p.id = 'USB Gamepad (Vendor: 0079 Product: 0006)';
+      p.axes = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1.2857];
+      p.buttons.length = 12;
+    });
+    const hints = createHints(() => DEFAULT_BINDINGS, createInput(win.asWindow()), () => true);
+    expect(hints.driving().map((c) => c.keys)).toEqual(['Button 8', 'Button 7', 'Left stick', 'Button 3', 'Button 10']);
+    expect(hints.all().every((c) => c.keys && printable(c.keys) === c.keys.toUpperCase())).toBe(true);
+    expect(hints.back()).toBe('Button 2');
+  });
+  it('can print every prompt of the set-up', () => {
+    for (const { prompt, label } of SETUP_STEPS) {
+      for (const text of [prompt, label, `Already used: ${label}`]) expect(printable(text)).toBe(text.toUpperCase());
+    }
+  });
   it('leaves out what has no button', () => {
     const rows = padRows({ ...DEFAULT_PAD_BINDINGS, horn: [] });
     expect(padControls(rows, 'all').some((c) => c.action === ACTION_LABELS.horn)).toBe(false);
@@ -140,11 +158,16 @@ describe('controller', () => {
     expect(stickDirection({ stickX: 0.7, stickY: 0.7 })).toBeNull();
   });
   it('sees which side of the d-pad is held', () => {
-    const { win, gamepad } = setUp();
-    const pads = () => dpadDirection(win.pads as unknown as Gamepad[]);
-    expect(pads()).toBeNull();
+    const { gamepad, input } = setUp();
+    const held = () => {
+      input.drainEvents([]);
+      return dpadDirection(input);
+    };
+    expect(held()).toBeNull();
     setButton(gamepad, PAD_BUTTON.left, 1);
-    expect(pads()).toBe('left');
+    expect(held()).toBe('left');
+    setButton(gamepad, PAD_BUTTON.left, 0);
+    expect(held()).toBeNull();
   });
   it('repeats while held, but not what was held from the start', () => {
     const repeat = createRepeat();

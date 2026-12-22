@@ -4,14 +4,12 @@ import {
   BOUND_ACTIONS,
   HELD_ACTIONS,
   keyLabel,
-  padButtonLabel,
-  padRows,
   type Bindings,
   type BoundAction,
   type ControlRow,
 } from '../input';
 import { chars } from './dom';
-import { menuButtons, type UiPad } from './pad';
+import { WATCH_BUTTON, menuButtons, type UiPad } from './pad';
 
 /** What to press, and what it does. */
 export interface Control {
@@ -71,18 +69,19 @@ export interface Hints {
   all(device?: 'pad' | 'keys'): Control[];
   /** The key or button that leaves a panel. */
   back(): string;
+  /** The controller's button that shows the demo instead of starting. Empty when it has none. */
+  watch(): string;
 }
 
 export function createHints(bindings: () => Bindings, pad: UiPad | null, inUse: () => boolean): Hints {
-  const buttons = (only: 'all' | 'driving') =>
-    padControls(padRows(pad!.getPadBindings(), pad!.getPadSettings().steeringStick, pad!.getPad()?.style), only);
+  const buttons = (only: 'all' | 'driving') => padControls(pad!.padRows(), only);
   return {
     get pad() { return inUse(); },
     driving: () => (inUse() ? buttons('driving') : drivingControls(bindings())),
     all: (device = inUse() ? 'pad' : 'keys') => (device === 'pad' && pad ? buttons('all') : allControls(bindings())),
     back() {
-      const style = pad?.getPad()?.style;
-      return inUse() ? padButtonLabel(menuButtons(style).back, style) : 'Esc';
+      return (inUse() && pad?.padButtonName(menuButtons(pad.getPad()?.style).back)) || 'Esc';
     },
+    watch: () => pad?.padButtonName(WATCH_BUTTON) ?? '',
   };
 }

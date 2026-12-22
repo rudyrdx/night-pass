@@ -48,6 +48,8 @@ export interface PauseOptions {
   rows: Row[];
   hints: Hints;
   pad: UiPad | null;
+  /** Start the guided set-up of the controller. */
+  setUpPad(): void;
   resume(): void;
   credits(): void;
   feedbackUrl?: string;
@@ -61,7 +63,7 @@ export function createPause(opts: PauseOptions): PausePanel {
   const settings = opts.rows.map(settingStop);
   // The picture has to be seen while this one is changed; the style sheet clears the panel for it.
   settings[opts.rows.findIndex((r) => r.id === 'tapeLook')]?.element.classList.add('np-look');
-  const controller = opts.pad && createController(opts.pad);
+  const controller = opts.pad && createController(opts.pad, opts.setUpPad);
   const credits = buttonStop('Credits', opts.credits);
   const { feedbackUrl } = opts;
   // In a tab of its own, so that the game waits here. From a controller the browser may refuse a new tab;

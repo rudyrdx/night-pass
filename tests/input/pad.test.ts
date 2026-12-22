@@ -466,8 +466,6 @@ describe('live values for the settings screen', () => {
     expect(input.readPadLevels(levels)).toBe(true);
     win.disconnectPad();
     expect(input.readPadLevels(levels)).toBe(false);
-    win.connectPad('');
-    expect(input.readPadLevels(levels)).toBe(false);
     expect(levels).toEqual(blank());
   });
 });
@@ -534,7 +532,7 @@ describe('names on the start screen', () => {
 
 describe('status', () => {
   it('names the controller', () => {
-    expect(input.getPad()).toEqual({ name: 'Xbox 360 Controller', style: 'xbox', usable: true, active: true, vibration: false });
+    expect(input.getPad()).toEqual({ name: 'Xbox 360 Controller', style: 'xbox', kind: 'pad', layout: 'standard', offerSetup: false, active: true, vibration: false });
     for (const [id, name, style] of [
       ['Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)', 'Wireless Controller', 'playstation'],
       ['Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)', 'Pro Controller', 'nintendo'],
@@ -853,25 +851,5 @@ describe('a pad that reports odd values', () => {
     pad.axes = [1];
     input.setPadSettings({ steeringStick: 'right' });
     expect(sample().steer).toBe(0);
-  });
-
-  it('a layout the browser does not know is reported but never drives', () => {
-    win.disconnectPad();
-    pad = win.connectPad('', (p) => {
-      p.axes = [1, NaN, 1];
-      p.buttons = p.buttons.map(() => ({ pressed: true, value: 1 }));
-    });
-    expect(input.getPad()).toMatchObject({ usable: false, active: false });
-    for (let i = 0; i < 3; i++) expect(sample()).toMatchObject({ steer: 0, throttle: 0, analog: false });
-    expect(drain()).toEqual([]);
-    expect(input.controlRows()).toEqual(keyRows());
-    win.down('KeyW');
-    expect(sample().throttle).toBe(1);
-  });
-
-  it('one that can drive is preferred to one that cannot', () => {
-    win.pads[0] = { ...pad, index: 0, id: 'Odd', mapping: '' };
-    expect(steerAt(1)).toBe(1);
-    expect(input.getPad()).toMatchObject({ usable: true });
   });
 });

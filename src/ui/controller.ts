@@ -2,7 +2,7 @@
  * The "Controller" part of the pause screen. Which settings there are, what
  * they are called and how far they go comes from the input module's list.
  */
-import { PAD_SETTINGS, type PadLevels, type PadSettingInfo } from '../input';
+import { PAD_SETTINGS, type PadKind, type PadLevels, type PadSettingInfo, type PadStatus } from '../input';
 import { CharLine } from './chargen';
 import { chars, el } from './dom';
 import type { UiPad } from './pad';
@@ -58,16 +58,54 @@ function bar(centred: boolean) {
 
 export interface ControllerSection {
   readonly element: HTMLElement;
-  /** The rows the cursor can stand on: none while no controller is connected. */
+  /** The rows the cursor can stand on. */
   readonly stops: readonly Stop[];
-  /** Longest label, in characters: the label column makes room for it. 0 without rows. */
+  /** Longest label, in characters: the label column makes room for it. 0 without a controller. */
   readonly labelLength: number;
   /** After a controller came or went. */
   rebuild(): void;
   show(levels: PadLevels): void;
 }
 
-export function createController(pad: UiPad): ControllerSection {
+const LAYOUT_TEXT: Readonly<Record<PadStatus['layout'], string>> = {
+  standard: 'Standard layout',
+  guessed: 'Unknown layout: this is a guess',
+  player: 'Set up by you',
+};
+
+/** What a player can copy into a report: the devices exactly as the browser describes them. */
+function createReadout(pad: UiPad) {
+  const text = el('pre', 'np-seen');
+  let label = 'Copy for feedback';
+  const refresh = () => {
+    const now = pad.describePads();
+    const selection = getSelection();
+    // The axes never hold still: leave the text alone while somebody is marking it.
+    if (now !== text.textContent && !(selection?.type === 'Range' && selection.containsNode(text, true))) text.textContent = now;
+  };
+  const show = (said: string) => {
+    label = said;
+    copy.refresh!();
+    window.setTimeout(() => {
+      label = 'Copy for feedback';
+      copy.refresh!();
+    }, 2500);
+  };
+  const copy = buttonStop(() => label, () => {
+    // Refused from a controller, or without https: the text is there to be marked by hand.
+    void (navigator.clipboard?.writeText(pad.describePads()) ?? Promise.reject()).then(
+      () => show('Copied'),
+      () => show('Not allowed: mark it below'),
+    );
+  });
+  refresh();
+  const stop: Stop = { ...copy, refresh() { copy.refresh!(); refresh(); } };
+  const box = el('div', 'np-readout', chars(['What the browser sees', 'dim']), text);
+  box.tabIndex = -1; // Marking the text must not take it off the screen.
+  return { stop, box };
+}
+
+export function createController(pad: UiPad, setUp: () => void): ControllerSection {
   const element = el('div', 'np-controller');
   const help = new CharLine();
   const steer = bar(true);
@@ -89,6 +127,22 @@ export function createController(pad: UiPad): ControllerSection {
   });
   const all = PAD_SETTINGS.map((info) => ({ info, stop: settingStop(padRow(info, pad)) }));
   for (const { info, stop } of all) stop.element.addEventListener('focusin', () => help.set([info.help, 'dim']));
+  const setUpStop = buttonStop('Set up controls', setUp);
+  const forget = buttonStop('Forget the set-up', () => pad.forgetPadSetup());
+  const kind = settingStop({
+    kind: 'choice',
+    id: 'padKind',
+    label: 'This is a',
+    options: [{ value: 'pad', label: 'Controller' }, { value: 'wheel', label: 'Steering wheel' }],
+    get: () => pad.getPad()?.kind ?? 'pad',
+    set: (value) => pad.setPadKind(value as PadKind),
+  });
+  const readout = createReadout(pad);
+  for (const [stop, text] of [
+    [setUpStop, 'Asks for one movement at a time and learns it.'],
+    [forget, 'Goes back to how it was before the set-up.'],
+    [kind, 'A wheel steers evenly, a stick finely around the middle.'],
+  ] as const) stop.element.addEventListener('focusin', () => help.set([text, 'dim']));
   reset.element.addEventListener('focusin', () => help.set(['Puts these settings back as they were.', 'dim']));
   element.addEventListener('focusout', () => help.set(''));
   help.set('');
@@ -101,22 +155,42 @@ export function createController(pad: UiPad): ControllerSection {
     stops = [];
     labelLength = 0;
     if (!status) {
-      element.replaceChildren(chars(['No controller connected. Keys work too.', 'dim']));
-      return;
-    }
-    if (!status.usable) {
+      stops = [readout.stop];
+      readout.stop.refresh!();
       element.replaceChildren(
-        chars(status.name),
-        chars(['The browser does not know its buttons.', 'dim']),
-        chars(['Keys work.', 'dim']),
+        chars('Press any button on your controller'),
+        chars(['Browsers hide it until then. Keys work too.', 'dim']),
+        chars(['Still nothing? Check that your system lists it.', 'dim']),
+        readout.stop.element,
+        readout.box,
       );
+      element.classList.add('np-unseen');
       return;
     }
-    const shown = all.filter(({ info }) => info.key !== 'vibration' || status.vibration);
+    element.classList.remove('np-unseen');
+    const { layout } = status;
+    const shown = all.filter(({ info }) =>
+      (!info.only || info.only === status.kind) &&
+      (info.key !== 'vibration' || status.vibration) &&
+      (info.key !== 'steeringStick' || layout !== 'player'));
     labelLength = Math.max(...shown.map(({ info }) => info.label.length));
-    stops = [...shown.map(({ stop }) => stop), reset];
+    stops = [
+      setUpStop,
+      ...(layout === 'player' ? [forget] : []),
+      ...(layout !== 'standard' || status.kind === 'wheel' ? [kind] : []),
+      ...shown.map(({ stop }) => stop),
+      reset,
+      readout.stop,
+    ];
     for (const s of stops) s.refresh?.();
-    element.replaceChildren(chars(status.name), live, ...stops.map((s) => s.element), help.element);
+    element.replaceChildren(
+      chars(status.name),
+      chars([LAYOUT_TEXT[layout], 'dim']),
+      live,
+      ...stops.map((s) => s.element),
+      readout.box,
+      help.element,
+    );
   }
   rebuild();
 

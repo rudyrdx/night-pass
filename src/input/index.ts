@@ -25,6 +25,26 @@ import {
   type BoundAction,
 } from './bindings';
 import {
+  AxisWatch,
+  guessKind,
+  guessLayout,
+  hatStep,
+  isPressed as isSourcePressed,
+  loadDevice,
+  readSource,
+  readSteer,
+  sameSource,
+  saveDevice,
+  sourceLabel,
+  standardLayout,
+  withAnswers,
+  type PadKind,
+  type PadLayout,
+  type SavedDevice,
+  type Source,
+} from './device';
+import {
+  DEFAULT_PAD_BINDINGS,
   DEFAULT_PAD_SETTINGS,
   PAD_ACTIONS,
   PAD_BUTTON_COUNT,
@@ -43,6 +63,7 @@ import {
   type PadStyle,
 } from './pad';
 import { canRumble, createRumble, type PadActuator, type RumbleRequest } from './rumble';
+import { createPadSetup, type PadSetup, type PadSetupStatus, type SetupAction } from './setup';
 
 export * from './bindings';
 export {
@@ -50,6 +71,7 @@ export {
   DEFAULT_PAD_SETTINGS,
   PAD_ACTIONS,
   PAD_BUTTON,
+  PAD_BUTTON_COUNT,
   PAD_SETTINGS,
   padButtonLabel,
   padRows,
@@ -61,7 +83,9 @@ export {
   type PadSettings,
   type PadStyle,
 } from './pad';
+export type { PadKind } from './device';
 export type { RumbleRequest } from './rumble';
+export { SETUP_STEPS, type PadSetupStatus } from './setup';
 
 export interface InputEvent {
   readonly type: EventAction;
@@ -72,8 +96,14 @@ export interface PadStatus {
   readonly name: string;
   /** Whose symbols its buttons carry, for `padButtonLabel`. */
   readonly style: PadStyle;
-  /** False when the browser does not know its layout. Such a controller cannot drive. */
-  readonly usable: boolean;
+  readonly kind: PadKind;
+  /**
+   * Where the meaning of its buttons and axes comes from: the browser knows the
+   * device, we have guessed, or the player has shown us in the set-up.
+   */
+  readonly layout: 'standard' | 'guessed' | 'player';
+  /** The layout is a guess and the player has not been asked to set it up yet. */
+  readonly offerSetup: boolean;
   /** Whether the player is using it, rather than the keyboard. */
   readonly active: boolean;
   /** Whether it can vibrate in this browser. */
@@ -91,13 +121,15 @@ export interface PadLevels {
 }
 
 /**
- * 'connected' and 'disconnected': a controller came or went. 'active' and
- * 'inactive': the player switched to it, or back to the keyboard. `pad` is the
+ * 'connected' and 'disconnected': a controller came or went. With several, only
+ * the one the player uses counts: 'connected' also says that another one has
+ * taken its place. 'active' and 'inactive': the player switched to it, or back
+ * to the keyboard. 'layout': its buttons mean something else now. `pad` is the
  * controller as it is now; for 'disconnected', as it was just before, so
  * `pad.active` tells whether the player has just lost the controls.
  */
 export interface PadEvent {
-  readonly type: 'connected' | 'disconnected' | 'active' | 'inactive';
+  readonly type: 'connected' | 'disconnected' | 'active' | 'inactive' | 'layout';
   readonly pad: PadStatus;
 }
 
@@ -142,10 +174,32 @@ export interface Input extends InputSource {
   controlRows(layout?: Parameters<typeof keyRows>[1]): ControlRow[];
   /** The controller, or null when there is none. Browsers hide it until one of its buttons is pressed. */
   getPad(): PadStatus | null;
+  /** The controls of the controller, whatever is in use. Actions it has no button for have no keys. */
+  padRows(): ControlRow[];
+  /** What to call one of its buttons. Empty when it has none in that place. */
+  padButtonName(button: number): string;
+  /** As of the last look, see `readPadLevels`. */
+  isPadButtonDown(button: number): boolean;
+  /** Every device as the browser reports it, for a report from a player. One line and one of axis values each. */
+  describePads(): string;
+
+  /** Learn the controller step by step. It drives nothing meanwhile. False when there is none. */
+  startPadSetup(): boolean;
+  /** How far that is; null when it is not running. Ask every frame. It ends by itself after the last step. */
+  getPadSetup(): PadSetupStatus | null;
+  /** Leave the control of this step as it was. */
+  skipPadSetupStep(): void;
+  /** Everything stays as it was before. Without a running set-up: do not offer it for this device again. */
+  cancelPadSetup(): void;
+  /** Go back to the browser's layout, or to our guess. */
+  forgetPadSetup(): void;
+  /** Whether it steers like a stick or like a wheel. */
+  setPadKind(kind: PadKind): void;
+
   onPadChange(listener: (event: PadEvent) => void): () => void;
   /**
-   * Hears every press of any button, bound or not, by its number: for "press any
-   * button", menus and rebinding. If a listener returns true the press is used up
+   * Hears every press of any button, bound or not, by its number (`PAD_BUTTON_COUNT`
+   * for one without a place on a standard pad): for "press any button", menus and rebinding. If a listener returns true the press is used up
    * and the button does nothing else until it is pressed again.
    */
   onPadButton(listener: (button: number) => boolean | void): () => void;
@@ -192,6 +246,30 @@ interface PadAxis {
   value: number;
   /** Where the axis was left when the keyboard took over; it must be pushed past this to count as use. */
   rest: number;
+  /** How much it trembles by itself. */
+  noise: number;
+  /** To which side it has been pushed past that, and since when. */
+  side: number;
+  since: number;
+}
+
+/** One device the browser reports. */
+interface PadDevice {
+  readonly id: string;
+  /** The browser knows its layout. */
+  readonly standard: boolean;
+  readonly watch: AxisWatch;
+  readonly saved: SavedDevice;
+  layout: PadLayout;
+  /** Its buttons that have no place in the layout. */
+  loose: readonly number[];
+  actuator: PadActuator | null;
+  /** Its own buttons at the last look, and when one last went down. */
+  down: boolean[];
+  pressedAt: number;
+  /** While another one is in use: how far each axis was from its rest, and since when one has been further. */
+  parked: number[];
+  movedAt: number;
 }
 
 /** Our events under the names `onAction` gives them. */
@@ -213,7 +291,23 @@ const PAUSE_MS = 1000;
 
 /** How far past its resting place an axis must go to take over from the keyboard. */
 const PAD_TAKEOVER = 0.15;
+/**
+ * How long it must stay there when a stray value is likely (the browser does not
+ * know the device) or would hurt (somebody is driving with the keys).
+ */
+const DELIBERATE_MS = 100;
+/** How far an axis of another controller must move for that one to be taken up, on its scale from -1 to 1. */
+const PICKED_UP = 0.3;
+/**
+ * Helpers like Steam may show one controller as two, which then do everything
+ * at the same time. So one that was used this recently is not given up.
+ */
+const SAME_HAND_MS = 250;
+/** Browsers announce a controller, but asking now and then costs nothing. */
+const ASK_AGAIN_MS = 1000;
 const ALL_BUTTONS = ~0;
+/** Stands for every button without a place in the layout. */
+const LOOSE_BUTTON = PAD_BUTTON_COUNT;
 
 export function createInput(target: Window): Input {
   const doc = target.document;
@@ -253,19 +347,26 @@ export function createInput(target: Window): Input {
    * it only once it is touched.
    */
   let device: 'keyboard' | 'pad' = 'keyboard';
-  /** Asking for the gamepads allocates, so it is only done once one has shown up. */
+  /** Asking for the gamepads allocates, so it is only done now and then until one has shown up. */
   let padPresent = false;
-  let known: { id: string; index: number; usable: boolean; actuator: PadActuator | null } | null = null;
+  let askAt = Number(doc.timeline.currentTime) + ASK_AGAIN_MS;
+  /** Everything that is connected, in the browser's order. */
+  const devices: (PadDevice | null)[] = [];
+  /** The one that counts: the last one that was used. */
+  let known: PadDevice | null = null;
+  let setup: PadSetup | null = null;
+  /** When a control of `known` last moved. */
+  let busyAt = -Infinity;
   /** Bit per button that was down at the last look. */
   let padButtons = 0;
   /** Bit per button whose press has been used up: it does nothing until it is let go. */
   let spentButtons = 0;
   let padHorn = false;
   const pad: Record<'steer' | 'throttle' | 'brake' | 'handbrake', PadAxis> = {
-    steer: { raw: 0, value: 0, rest: 0 },
-    throttle: { raw: 0, value: 0, rest: 0 },
-    brake: { raw: 0, value: 0, rest: 0 },
-    handbrake: { raw: 0, value: 0, rest: 0 },
+    steer: { raw: 0, value: 0, rest: 0, noise: 0, side: 0, since: 0 },
+    throttle: { raw: 0, value: 0, rest: 0, noise: 0, side: 0, since: 0 },
+    brake: { raw: 0, value: 0, rest: 0, noise: 0, side: 0, since: 0 },
+    handbrake: { raw: 0, value: 0, rest: 0, noise: 0, side: 0, since: 0 },
   };
   let leftStickX = 0;
   let leftStickY = 0;
@@ -376,7 +477,10 @@ export function createInput(target: Window): Input {
       else if (key.action === 'steerRight') lastSteer = 1;
       if (usingPad) {
         usingPad = false;
-        for (const axis of padAxes) axis.rest = Math.abs(axis.value);
+        for (const axis of padAxes) {
+          axis.rest = Math.abs(axis.value);
+          axis.side = 0;
+        }
       }
       useDevice('keyboard');
     }
@@ -385,33 +489,57 @@ export function createInput(target: Window): Input {
 
   // --- Gamepad --------------------------------------------------------------
 
-  /** The first controller whose layout is known, or failing that the first one. */
-  function findPad(): Gamepad | null {
-    let pads: (Gamepad | null)[];
+  /** Null: this page may not use controllers. */
+  function listPads(): readonly (Gamepad | null)[] | null {
     try {
-      pads = target.navigator.getGamepads();
+      return target.navigator.getGamepads();
     } catch {
       return null; // Missing, or forbidden by a page that embeds the game.
     }
-    let other: Gamepad | null = null;
-    for (let i = 0; i < pads.length; i++) {
-      const candidate = pads[i];
-      if (!candidate?.connected) continue;
-      if (candidate.mapping === 'standard') return candidate;
-      other ??= candidate;
-    }
-    return other;
   }
 
   function padStatus(): PadStatus | null {
     if (!known) return null;
+    const { id, standard, saved } = known;
+    const layout = saved.answers ? 'player' : standard ? 'standard' : 'guessed';
     return {
-      name: padName(known.id),
-      style: padStyle(known.id),
-      usable: known.usable,
+      name: padName(id),
+      style: padStyle(id),
+      kind: known.layout.kind,
+      layout,
+      offerSetup: layout === 'guessed' && !saved.asked,
       active: device === 'pad',
       vibration: known.actuator !== null,
     };
+  }
+
+  function nameOfButton(button: number): string {
+    const source = known?.layout.buttons[button];
+    return source ? sourceLabel(source, known!.standard ? padStyle(known!.id) : undefined) : '';
+  }
+
+  function rowsOfPad(): ControlRow[] {
+    const { steeringStick } = padSettings;
+    if (!known) return padRows(padBindings, steeringStick);
+    const { layout, id } = known;
+    const steer = layout.kind === 'wheel' ? 'Wheel' : layout.steer ? `Axis ${layout.steer.axis + 1}` : undefined;
+    return padRows(padBindings, steeringStick, padStyle(id), nameOfButton, steer);
+  }
+
+  function describePads(): string {
+    const pads = listPads();
+    if (!pads) return 'This page may not use controllers in this browser.';
+    const lines = Array.from(pads).flatMap((gamepad, i) => {
+      if (!gamepad?.connected) return [];
+      const { id, mapping, axes, buttons } = gamepad;
+      const unit = devices[i];
+      const layout = !unit ? '' : ` | ${unit.saved.answers ? 'set up by player' : unit.standard ? 'standard' : 'guessed'}, ${unit.layout.kind}`;
+      return [
+        `${i + 1}. ${id || 'no name'} | mapping: ${mapping || 'none'} | ${axes.length} axes, ${buttons.length} buttons${layout}`,
+        `   axes now: ${Array.from(axes, (v) => Number(Number(v).toFixed(2))).join(' ')}`,
+      ];
+    });
+    return lines.join('\n') || 'No controller seen yet.';
   }
 
   function tellPadListeners(type: PadEvent['type'], status: PadStatus): void {
@@ -426,33 +554,198 @@ export function createInput(target: Window): Input {
     if (status) tellPadListeners(next === 'pad' ? 'active' : 'inactive', status);
   }
 
-  /** The controller as it is now, or null if there is none that can drive. Announces one that came or went. */
-  function lookForPad(): Gamepad | null {
-    const found = findPad();
-    const usable = found?.mapping === 'standard';
-    if (found?.id !== known?.id || found?.index !== known?.index || usable !== (known?.usable ?? false)) {
-      const lost = padStatus();
-      if (lost) {
-        rumble.stop(known!.actuator);
-        known = null;
-        usingPad = false;
-        padHorn = false;
-        device = 'keyboard';
-        for (const axis of padAxes) axis.raw = axis.value = axis.rest = 0;
-        tellPadListeners('disconnected', lost);
-      }
-      if (found) {
-        known = { id: found.id, index: found.index, usable, actuator: actuatorOf(found) };
-        // The press that made the browser show it only says hello.
-        padButtons = buttonsDown(found);
-        spentButtons = 0;
-        if (usable && !HELD_ACTIONS.some((action) => held[action].some(isDown))) device = 'pad';
-        tellPadListeners('connected', padStatus()!);
-      }
-      padPresent = known !== null;
-    }
-    return usable ? found : null;
+  function drivingKeyDown(): boolean {
+    for (let i = 0; i < HELD_ACTIONS.length; i++) if (held[HELD_ACTIONS[i]!].some(isDown)) return true;
+    return false;
   }
+
+  // --- Which controller
+
+  /** Work out the layout of a device from all that is known about it. */
+  function arrange(unit: PadDevice, gamepad: Gamepad): void {
+    const kind = unit.saved.kind ?? guessKind(unit.id);
+    const start = unit.standard ? standardLayout(kind) : guessLayout(unit.id, kind, gamepad, unit.watch);
+    unit.layout = unit.saved.answers ? withAnswers(start, unit.saved.answers) : start;
+    unit.loose = Array.from(gamepad.buttons, (_, i) => i).filter(
+      (i) => !unit.layout.buttons.some((source) => source && 'button' in source && source.button === i),
+    );
+  }
+
+  function meet(gamepad: Gamepad, now: number): PadDevice {
+    const unit: PadDevice = {
+      id: gamepad.id,
+      standard: gamepad.mapping === 'standard',
+      watch: new AxisWatch(),
+      saved: loadDevice(target, gamepad.id),
+      layout: standardLayout('pad'),
+      loose: [],
+      actuator: actuatorOf(gamepad),
+      down: [],
+      pressedAt: -Infinity,
+      parked: [],
+      movedAt: -1,
+    };
+    unit.watch.look(gamepad.axes, now);
+    arrange(unit, gamepad);
+    park(unit, gamepad);
+    return unit;
+  }
+
+  /** From now on this one has to be picked up again to count. */
+  function park(unit: PadDevice, gamepad: Gamepad): void {
+    unit.down = Array.from(gamepad.buttons, isButtonPressed);
+    unit.parked = Array.from(gamepad.axes, (value, i) => awayFromRest(unit, i, value));
+    unit.movedAt = -1;
+  }
+
+  /** Whether the player has just reached for a controller that was lying about. */
+  function isPickedUp(unit: PadDevice, gamepad: Gamepad, now: number): boolean {
+    let moved = false;
+    for (let i = 0; i < gamepad.axes.length; i++) {
+      const away = awayFromRest(unit, i, gamepad.axes[i]!);
+      if (away > unit.parked[i]! + PICKED_UP + unit.watch.noise(i, now)) moved = true;
+      else if (away < unit.parked[i]!) unit.parked[i] = away;
+    }
+    if (!moved) unit.movedAt = -1;
+    else if (unit.movedAt < 0) unit.movedAt = now;
+    if (now - Math.max(known!.pressedAt, busyAt) < SAME_HAND_MS) return false;
+    // While one is steering, only a button gives way to another: an axis may be a pedal somebody rests a foot on.
+    const free = !usingPad || padIsIdle();
+    return unit.pressedAt === now || (moved && free && now - unit.movedAt >= DELIBERATE_MS);
+  }
+
+  function noteButtons(unit: PadDevice, gamepad: Gamepad, now: number): void {
+    for (let i = 0; i < gamepad.buttons.length; i++) {
+      const down = isButtonPressed(gamepad.buttons[i]);
+      if (down && !unit.down[i]) unit.pressedAt = now;
+      unit.down[i] = down;
+    }
+  }
+
+  /** Forget what the pad was doing. */
+  function letGoOfPad(): void {
+    usingPad = false;
+    padHorn = false;
+    leftStickX = leftStickY = 0;
+    for (const axis of padAxes) axis.raw = axis.value = axis.rest = axis.noise = axis.side = 0;
+  }
+
+  /** Make this the controller that counts. */
+  function adopt(unit: PadDevice, gamepad: Gamepad, inHand: boolean): void {
+    if (known) rumble.stop(known.actuator);
+    known = unit;
+    letGoOfPad();
+    // The press that made the browser show it, or that brought it here, only says hello.
+    padButtons = buttonsDown(unit, gamepad);
+    spentButtons = 0;
+    busyAt = -Infinity;
+    if (unit.movedAt < 0) startFromHere(gamepad); // Otherwise the movement that brought it here counts.
+    if ((inHand || unit.standard) && !drivingKeyDown()) device = 'pad';
+    tellPadListeners('connected', padStatus()!);
+  }
+
+  /** Whatever an unknown device reports now is where it rests, not something the player does. */
+  function startFromHere(gamepad: Gamepad): void {
+    if (known!.standard) return;
+    readControls(gamepad, known!);
+    for (const axis of padAxes) axis.rest = Math.abs(axis.value);
+  }
+
+  /** The controller that counts as it is now, or null if there is none. Announces those that came or went. */
+  function lookForPad(): Gamepad | null {
+    const pads = listPads() ?? [];
+    const now = Number(doc.timeline.currentTime);
+    let next: Gamepad | null = null;
+    let nextUnit: PadDevice | null = null;
+    let best = -1;
+    let current: Gamepad | null = null;
+
+    for (let i = 0; i < Math.max(pads.length, devices.length); i++) {
+      const gamepad = pads[i]?.connected ? pads[i]! : null;
+      let unit = devices[i] ?? null;
+      if (unit && (gamepad?.id !== unit.id || (gamepad.mapping === 'standard') !== unit.standard)) {
+        devices[i] = null;
+        if (unit === known) lose();
+        unit = null;
+      }
+      if (!gamepad) continue;
+      let used = false;
+      if (!unit) {
+        unit = devices[i] = meet(gamepad, now);
+        used = unit.down.includes(true);
+      } else {
+        if (unit.watch.look(gamepad.axes, now)) {
+          arrange(unit, gamepad);
+          park(unit, gamepad);
+          if (unit === known && !usingPad) startFromHere(gamepad);
+        }
+        noteButtons(unit, gamepad, now);
+        if (unit !== known && known && !setup) {
+          // It may come later in the list: a press on both counts for the one in use.
+          const inUse = pads[devices.indexOf(known)];
+          if (inUse) noteButtons(known, inUse, now);
+          used = isPickedUp(unit, gamepad, now);
+        }
+      }
+      if (unit === known) current = gamepad;
+      // Without one so far: the one being touched, and rather one the browser knows.
+      const rank = (used ? 2 : 0) + (unit.standard ? 1 : 0);
+      if (unit !== known && rank > best) {
+        best = rank;
+        next = gamepad;
+        nextUnit = unit;
+      }
+    }
+    padPresent = devices.some((unit) => unit !== null);
+    if (!next || !nextUnit || setup || (known && best < 2)) return current;
+    if (known && current) park(known, current);
+    adopt(nextUnit, next, best >= 2);
+    return next;
+  }
+
+  function lose(): void {
+    const lost = padStatus()!;
+    rumble.stop(known!.actuator);
+    known = null;
+    setup = null;
+    device = 'keyboard';
+    letGoOfPad();
+    tellPadListeners('disconnected', lost);
+  }
+
+  /** The saved choices of the controller have changed. */
+  function changeLayout(): void {
+    if (!known) return;
+    saveDevice(target, known.id, known.saved);
+    const gamepad = listPads()?.[devices.indexOf(known)];
+    if (!gamepad) return;
+    arrange(known, gamepad);
+    letGoOfPad();
+    padButtons = ALL_BUTTONS; // What is down now was not pressed for its new purpose.
+    startFromHere(gamepad);
+    tellPadListeners('layout', padStatus()!);
+  }
+
+  function finishSetup(): void {
+    const { steer, actions } = setup!.result!;
+    setup = null;
+    const { saved } = known!;
+    const shown = Object.entries(actions) as [SetupAction, Source][];
+    const buttons: Record<number, Source> = {};
+    // Earlier answers stay, except where the same button now has another use.
+    for (const [place, source] of Object.entries(saved.answers?.buttons ?? {})) {
+      if (!shown.some(([, other]) => sameSource(other, source))) buttons[Number(place)] = source;
+    }
+    for (const [action, source] of shown) {
+      buttons[padBindings[action][0] ?? DEFAULT_PAD_BINDINGS[action][0]!] = source;
+    }
+    const steering = steer ?? saved.answers?.steer;
+    saved.asked = true;
+    if (steering || Object.keys(buttons).length > 0) saved.answers = { ...(steering && { steer: steering }), buttons };
+    changeLayout();
+  }
+
+  // --- Reading it
 
   function pressButton(button: number): void {
     for (const listener of buttonListeners) if (listener(button) === true) spentButtons |= 1 << button;
@@ -461,11 +754,14 @@ export function createInput(target: Window): Input {
   }
 
   /** How far the pedal is pressed: its strongest button counts. */
-  function readPedal(axis: PadAxis, gamepad: Gamepad, buttons: readonly number[], deadZone: number): void {
+  function readPedal(axis: PadAxis, gamepad: Gamepad, unit: PadDevice, buttons: readonly number[], deadZone: number): void {
     let most = 0;
+    axis.noise = 0;
     for (let i = 0; i < buttons.length; i++) {
       if (spentButtons & (1 << buttons[i]!)) continue;
-      most = Math.max(most, cleanValue(gamepad.buttons[buttons[i]!]?.value, 0));
+      const source = unit.layout.buttons[buttons[i]!];
+      most = Math.max(most, readSource(source, gamepad, unit.watch));
+      if (source && 'axis' in source) axis.noise = Math.max(axis.noise, unit.watch.noise(source.axis, Number(doc.timeline.currentTime)));
     }
     axis.raw = most;
     axis.value = travelPast(deadZone, most);
@@ -478,41 +774,86 @@ export function createInput(target: Window): Input {
     return false;
   }
 
-  function readPad(): void {
-    if (!padPresent || !focused) return;
-    const gamepad = lookForPad();
-    if (!gamepad) return;
+  function readControls(gamepad: Gamepad, unit: PadDevice): void {
+    const { layout, watch } = unit;
+    const { steeringStick, steeringDeadZone, steeringSaturation, wheelDeadZone, wheelRange } = padSettings;
+    const wheel = layout.kind === 'wheel';
+    const before = pad.steer.raw + 4 * pad.throttle.raw + 16 * pad.brake.raw;
+    const stick = steeringStick === 'left' ? layout.leftX : layout.rightX;
+    // Turning a wheel must not move the cursor of a menu.
+    leftStickX = wheel ? 0 : cleanValue(gamepad.axes[layout.leftX], -1);
+    leftStickY = layout.leftY === null ? 0 : cleanValue(gamepad.axes[layout.leftY], -1);
+    pad.steer.raw = layout.steer ? readSteer(layout.steer, gamepad) : cleanValue(gamepad.axes[stick], -1);
+    pad.steer.value = wheel
+      ? travelPast(wheelDeadZone, pad.steer.raw, wheelRange)
+      : travelPast(steeringDeadZone, pad.steer.raw, steeringSaturation);
+    pad.steer.noise = watch.noise(layout.steer?.axis ?? stick, Number(doc.timeline.currentTime));
+    readPedal(pad.throttle, gamepad, unit, padBindings.throttle, padSettings.throttleDeadZone);
+    readPedal(pad.brake, gamepad, unit, padBindings.brake, padSettings.brakeDeadZone);
+    if (Math.abs(pad.steer.raw + 4 * pad.throttle.raw + 16 * pad.brake.raw - before) > 0.02) busyAt = Number(doc.timeline.currentTime);
+    pad.handbrake.value = isPressed(padBindings.handbrake) ? 1 : 0;
+    padHorn = isPressed(padBindings.horn);
+  }
 
-    known!.actuator = actuatorOf(gamepad); // Not promised to be there from the first moment.
-    const down = buttonsDown(gamepad);
+  /** A wheel turns the car's wheel evenly; a stick is too short for that. */
+  function steerOut(): number {
+    return known?.layout.kind === 'wheel' ? pad.steer.value : applyCurve(padSettings.steeringCurve, pad.steer.value);
+  }
+
+  /** Whether the player, who has been using the keys, is now driving with the pad. A stray value is not enough. */
+  function isTakenUp(now: number): boolean {
+    const wait = !known!.standard || drivingKeyDown() ? DELIBERATE_MS : 0;
+    let taken = false;
+    for (let i = 0; i < padAxes.length; i++) {
+      const axis = padAxes[i]!;
+      const size = Math.abs(axis.value);
+      if (size > axis.rest + PAD_TAKEOVER + axis.noise) {
+        const side = Math.sign(axis.value);
+        if (axis.side !== side) {
+          axis.side = side;
+          axis.since = now;
+        }
+        if (now - axis.since >= wait) taken = true;
+      } else {
+        axis.side = 0;
+        if (size < axis.rest) axis.rest = size;
+      }
+    }
+    return taken;
+  }
+
+  function readPad(): void {
+    if (!focused) return;
+    const now = Number(doc.timeline.currentTime);
+    if (!padPresent) {
+      if (now < askAt) return;
+      askAt = now + ASK_AGAIN_MS;
+    }
+    const gamepad = lookForPad();
+    if (!gamepad || !known) return;
+
+    known.actuator = actuatorOf(gamepad); // Not promised to be there from the first moment.
+    if (setup) {
+      setup.look(gamepad, known.watch, now);
+      if (setup.result) finishSetup();
+      return;
+    }
+    const down = buttonsDown(known, gamepad);
     const fresh = down & ~padButtons;
     padButtons = down;
     spentButtons &= down;
-    for (let button = 0; button < PAD_BUTTON_COUNT; button++) {
+    // An unknown device is offered a set-up as soon as it is touched, which takes no more than a button.
+    if (fresh && padStatus()!.offerSetup && !drivingKeyDown()) useDevice('pad');
+    for (let button = 0; button <= LOOSE_BUTTON; button++) {
       if (fresh & (1 << button)) pressButton(button);
     }
+    if (setup || !known) return; // A listener has started the set-up.
 
-    const { steeringStick, steeringDeadZone, steeringSaturation, throttleDeadZone, brakeDeadZone } = padSettings;
-    leftStickX = cleanValue(gamepad.axes[0], -1);
-    leftStickY = cleanValue(gamepad.axes[1], -1);
-    pad.steer.raw = steeringStick === 'left' ? leftStickX : cleanValue(gamepad.axes[2], -1);
-    pad.steer.value = travelPast(steeringDeadZone, pad.steer.raw, steeringSaturation);
-    readPedal(pad.throttle, gamepad, padBindings.throttle, throttleDeadZone);
-    readPedal(pad.brake, gamepad, padBindings.brake, brakeDeadZone);
-    pad.handbrake.value = isPressed(padBindings.handbrake) ? 1 : 0;
-    padHorn = isPressed(padBindings.horn);
-
-    if (!usingPad) {
-      for (let i = 0; i < padAxes.length; i++) {
-        const axis = padAxes[i]!;
-        const size = Math.abs(axis.value);
-        if (size > axis.rest + PAD_TAKEOVER) usingPad = true;
-        else if (size < axis.rest) axis.rest = size;
-      }
-      if (usingPad) {
-        for (let i = 0; i < padAxes.length; i++) padAxes[i]!.rest = 0;
-        useDevice('pad');
-      }
+    readControls(gamepad, known);
+    if (!usingPad && isTakenUp(now)) {
+      usingPad = true;
+      for (let i = 0; i < padAxes.length; i++) padAxes[i]!.rest = 0;
+      useDevice('pad');
     }
     deliverRumble();
   }
@@ -582,7 +923,7 @@ export function createInput(target: Window): Input {
 
       controls.analog = usingPad;
       controls.steer = usingPad
-        ? applyCurve(padSettings.steeringCurve, pad.steer.value)
+        ? steerOut()
         : left && right ? lastSteer : right - left;
       controls.throttle = usingPad ? pad.throttle.value : throttle;
       controls.brake = usingPad ? pad.brake.value : brake;
@@ -625,9 +966,46 @@ export function createInput(target: Window): Input {
     },
     controlRows(layout) {
       if (device === 'keyboard') return keyRows(bindings, layout);
-      return padRows(padBindings, padSettings.steeringStick, padStyle(known?.id ?? ''));
+      return rowsOfPad();
     },
     getPad: padStatus,
+    padRows: rowsOfPad,
+    padButtonName: nameOfButton,
+    isPadButtonDown: (button) => padButtons !== ALL_BUTTONS && (padButtons & (1 << button)) !== 0,
+    describePads,
+
+    startPadSetup() {
+      if (!known) return false;
+      letGoOfPad();
+      padButtons = ALL_BUTTONS;
+      rumble.stop(known.actuator);
+      setup = createPadSetup(known.layout.kind);
+      return true;
+    },
+    getPadSetup: () => setup?.status ?? null,
+    skipPadSetupStep() {
+      setup?.skip();
+      if (setup?.result) finishSetup();
+    },
+    cancelPadSetup() {
+      setup = null;
+      padButtons = ALL_BUTTONS;
+      if (known && !known.saved.asked) {
+        known.saved.asked = true;
+        saveDevice(target, known.id, known.saved);
+      }
+    },
+    forgetPadSetup() {
+      if (!known) return;
+      delete known.saved.answers;
+      changeLayout();
+    },
+    setPadKind(kind) {
+      if (!known || known.layout.kind === kind) return;
+      if (kind === guessKind(known.id)) delete known.saved.kind;
+      else known.saved.kind = kind;
+      changeLayout();
+    },
     onPadChange(listener) {
       padListeners.add(listener);
       return () => padListeners.delete(listener);
@@ -638,9 +1016,9 @@ export function createInput(target: Window): Input {
     },
 
     readPadLevels(out) {
-      if (!known?.usable || !focused) return false;
+      if (!known || setup || !focused) return false;
       out.steer.raw = pad.steer.raw;
-      out.steer.out = applyCurve(padSettings.steeringCurve, pad.steer.value);
+      out.steer.out = steerOut();
       out.throttle.raw = pad.throttle.raw;
       out.throttle.out = pad.throttle.value;
       out.brake.raw = pad.brake.raw;
@@ -682,7 +1060,9 @@ export function createInput(target: Window): Input {
       padListeners.clear();
       buttonListeners.clear();
       padPresent = false;
-      known = null;
+      askAt = Infinity;
+      devices.length = 0;
+      known = setup = null;
     },
   };
 }
@@ -725,11 +1105,20 @@ function actuatorOf(gamepad: Gamepad): PadActuator | null {
   return canRumble(actuator) ? actuator : null;
 }
 
-/** Bit per button that is down. */
-function buttonsDown(gamepad: Gamepad): number {
+const isButtonPressed = (button: GamepadButton | undefined): boolean => button?.pressed === true;
+
+/** Bit per place in the layout whose button is down, and one more for all buttons without a place. */
+function buttonsDown({ layout, loose, watch }: PadDevice, gamepad: Gamepad): number {
   let bits = 0;
-  for (let i = 0; i < PAD_BUTTON_COUNT; i++) if (gamepad.buttons[i]?.pressed === true) bits |= 1 << i;
+  for (let i = 0; i < PAD_BUTTON_COUNT; i++) if (isSourcePressed(layout.buttons[i], gamepad, watch)) bits |= 1 << i;
+  for (let i = 0; i < loose.length; i++) if (isButtonPressed(gamepad.buttons[loose[i]!])) bits |= 1 << LOOSE_BUTTON;
   return bits;
+}
+
+/** How far an axis is from where it lies untouched, on its scale from -1 to 1. A d-pad is there or not. */
+function awayFromRest({ watch }: PadDevice, axis: number, value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return watch.hat[axis] ? (hatStep(value) >= 0 ? 1 : 0) : Math.abs(value - watch.rest[axis]!);
 }
 
 /**

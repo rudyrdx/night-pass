@@ -29,9 +29,7 @@ function drawDevice(): void {
   const pad = input.getPad();
   status.textContent = !pad
     ? 'No controller. Connect one and press any button on it.'
-    : !pad.usable
-      ? `${pad.name}: this browser does not know its layout, so it cannot drive.`
-      : `${pad.name}, ${pad.active ? 'in use' : 'not in use'}, ${pad.vibration ? 'can vibrate' : 'cannot vibrate'}.`;
+    : `${pad.name}, ${pad.kind}, layout ${pad.layout}, ${pad.active ? 'in use' : 'not in use'}, ${pad.vibration ? 'can vibrate' : 'cannot vibrate'}.`;
 }
 
 function drawSettings(): void {

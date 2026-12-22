@@ -152,6 +152,26 @@
 .np-centred::after { content: ''; position: absolute; left: calc(50% - 1px); top: 0; width: 2px; height: 100%; background: var(--ink); }
 .np-centred > i { left: 50%; width: 50%; }
 
+/* What the browser reports, as text that can be marked and copied. With a controller only while it is wanted. */
+.np-controller:not(.np-unseen) > :not(:focus-within) + .np-readout:not(:focus-within) { display: none; }
+.np-readout:focus { outline: 0; }
+.np-seen {
+  margin: calc(var(--char) * 0.2) 0 0;
+  font: clamp(11px, 1.3vh, 26px) / 1.4 Consolas, 'Cascadia Mono', Menlo, monospace;
+  color: #a9a9a4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Setting up a controller: one thing to do at a time, large enough to read from a driving seat. */
+.np-setup { background: rgb(0 0 0 / 0.86); }
+.np-setup > * + * { margin-top: calc(var(--char) * 0.4); }
+.np-prompt { margin: calc(var(--char) * 1.2) 0; }
+.np-prompt > .np-chars { --char: clamp(24px, min(5vh, 3.1vw), 110px); }
+.np-setup > .np-bar { width: min(40vw, 100%); margin-bottom: calc(var(--char) * 0.8); }
+.np-learned { margin-top: calc(var(--char) * 1.2); }
+
 /* ---- Credits and benchmark ---- */
 
 .np-credits, .np-bench { background: rgb(0 0 0 / 0.86); }

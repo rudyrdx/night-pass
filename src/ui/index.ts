@@ -21,11 +21,13 @@ import {
   newLevels,
   padOf,
   stickDirection,
+  WATCH_BUTTON,
   type Direction,
 } from './pad';
 import { createPause } from './pause';
 import type { BenchmarkResult, UiGame, UiOptions } from './ports';
 import { createSettings } from './settings';
+import { createSetup } from './setup';
 import { createStart } from './start';
 import { createStore } from './store';
 
@@ -39,7 +41,7 @@ export interface Ui {
   dispose(): void;
 }
 
-type View = 'start' | 'none' | 'pause' | 'credits' | 'benchmark';
+type View = 'start' | 'none' | 'pause' | 'credits' | 'benchmark' | 'setup';
 
 /** Keys that do not count as "any key": modifiers, function keys, and those the browser keeps. */
 const NOT_A_START = /^(F\d+|Escape|Tab|CapsLock|NumLock|ScrollLock|(Shift|Control|Alt|Meta)(Left|Right)|ContextMenu|PrintScreen|Pause)$/;
@@ -63,13 +65,16 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
     rows: createSettings(game, store, options),
     hints,
     pad,
+    setUpPad: () => openSetup(false),
     resume: () => game.resume(),
     credits: () => show('credits'),
     feedbackUrl: webAddress(options.feedbackUrl),
   });
   const credits = createCredits(hints, () => show(resting()), options);
   const benchmark = createBenchmark(hints, () => show(resting()));
+  const setup = pad && createSetup(pad, () => show(resting()));
   const layer = el('div', 'np-ui np-loading', osd.element, start.element, pause.element, credits.element, benchmark.element);
+  if (setup) layer.append(setup.element);
   let back: HTMLElement | null = null;
   if (demo?.back) {
     back = button('Back to the maps', () => demo.back!(), chars(['> Maps', 'dim']));
@@ -92,7 +97,9 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
     if (view === 'pause') pause.close();
     if (view === 'credits') credits.close();
     if (view === 'benchmark') benchmark.close();
+    const last = view;
     view = next;
+    if (last === 'setup') setup!.close();
     start.element.hidden = next !== 'start';
     if (next === 'pause') pause.open();
     if (next === 'credits') credits.open();
@@ -124,15 +131,44 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
     benchmark.refresh();
   }
 
+  function openSetup(ask: boolean): void {
+    if (view === 'none') game.pause();
+    show('setup');
+    setup!.open(ask);
+  }
+
+  /** Once for every controller the browser does not know, as soon as the player touches it. */
+  function offerSetup(): void {
+    const status = pad!.getPad();
+    if (status?.offerSetup && status.active && (view === 'start' || view === 'none' || view === 'pause')) openSetup(true);
+  }
+
+  /**
+   * A game started from the controller may be silent: whether a button counts as the touch that
+   * browsers want before they play sound is up to them. Try again as soon as one does.
+   */
+  function wakeSound(): void {
+    if (demo?.silent && game.phase !== 'title' && navigator.userActivation?.hasBeenActive) game.start(); // Under way already: only resumes the sound.
+  }
+
   /** Any press of any button. True keeps the button from doing what it does while driving. */
   function onButton(button: number): boolean {
     usePad(true);
+    wakeSound();
+    if (view === 'setup') {
+      setup!.press();
+      return true;
+    }
     const table = pad!.getPadBindings();
     if (view === 'none') {
       if (demo?.on && drives(table, button)) demo.stop();
       return false;
     }
     if (view === 'start') {
+      if (demo && button === WATCH_BUTTON) {
+        demo.start();
+        return true;
+      }
       begin();
       return !drives(table, button); // As with the keys, a driving button goes on to the car.
     }
@@ -149,7 +185,7 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   const levels = newLevels();
   let repeat = createRepeat();
   let watching = 0;
-  const watched = () => view === 'pause' || view === 'credits';
+  const watched = () => view === 'pause' || view === 'credits' || view === 'setup';
 
   /** Every frame while a panel with rows or a list is open. The game's own frames stop during a pause. */
   function watch(): void {
@@ -159,12 +195,13 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
       return;
     }
     watching = requestAnimationFrame(watch);
-    if (!pad!.getPad()?.usable || !document.hasFocus() || !pad!.readPadLevels(levels)) return;
+    if (view === 'setup') return setup!.update();
+    if (!document.hasFocus() || !pad!.readPadLevels(levels)) return;
     if (view === 'pause') pause.show(levels);
     // Sideways the stick moves the readout, so that the steering can be tried without changing its settings.
     let stick = stickDirection(levels);
     if ((stick === 'left' || stick === 'right') && pause.onController) stick = null;
-    const step = repeat(dpadDirection() ?? stick, performance.now());
+    const step = repeat(dpadDirection(pad!) ?? stick, performance.now());
     if (!step) return;
     usePad(true);
     if (view === 'pause') pause.go(step);
@@ -176,6 +213,7 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   /** Runs before the input module sees the key; `preventDefault` keeps the key from the car. */
   function onKey(e: KeyboardEvent): void {
     const table = bindings();
+    wakeSound();
     if (!NOT_A_START.test(e.code) || view !== 'start') usePad(false);
 
     if (view === 'start') {
@@ -218,6 +256,14 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   /** Returns true when the open panel used the key. Enter and Space reach the focused control by themselves. */
   function panelKey(e: KeyboardEvent): boolean {
     const arrow = /^Arrow(Up|Down|Left|Right)$/.exec(e.code)?.[1]?.toLowerCase() as Direction | undefined;
+    if (view === 'setup') {
+      if (e.code === 'Space') {
+        if (!e.repeat) setup!.skip();
+      } else if (arrow === 'up' || arrow === 'down') setup!.go(arrow);
+      else if (e.code === 'Tab') setup!.go(e.shiftKey ? 'up' : 'down');
+      else return false;
+      return true;
+    }
     if (view === 'pause') {
       if (arrow) pause.go(arrow);
       else if (e.code === 'Tab') pause.go(e.shiftKey ? 'up' : 'down');
@@ -236,16 +282,28 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
 
   window.addEventListener('keydown', onKey, { capture: true });
   const offPad = pad?.onPadChange(({ type, pad: status }) => {
-    if (type === 'connected' || type === 'disconnected') pause.rebuild();
+    if (type === 'connected' || type === 'disconnected' || type === 'layout') pause.rebuild();
     // Nobody is holding the car any more: stop, and let the pause screen say so.
     if (type === 'disconnected' && status.active && view === 'none') game.pause();
     usePad(type !== 'disconnected' && status.active);
     start.refresh();
+    // A working controller and a broken one must not look the same.
+    if (type === 'connected') osd.notice(status.name);
+    if (type === 'disconnected') osd.notice('Disconnected');
+    if (type !== 'disconnected') offerSetup();
   });
   const offButton = pad?.onPadButton(onButton);
   const offFrame = game.onFrame(() => {
     // Until the first picture the page's own loading line stands where the camera text goes.
-    layer.classList.remove('np-loading');
+    if (layer.classList.contains('np-loading')) {
+      layer.classList.remove('np-loading');
+      // A controller may have been touched while everything was loading.
+      const status = pad?.getPad();
+      if (status) {
+        osd.notice(status.name);
+        offerSetup();
+      }
+    }
     if (back) back.hidden = !demo!.on;
     osd.update();
   });
@@ -254,7 +312,7 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
     if (e.type === 'lapEnd') pause.lap(e.result);
     if (e.type === 'action' && e.action === 'toggleOverlay' && view === 'none') osd.hidden = !osd.hidden;
     // A controller's button can resume from under an open panel.
-    if (e.type === 'resume' || (view !== 'credits' && view !== 'benchmark')) show(resting());
+    if (e.type === 'resume' || (view !== 'credits' && view !== 'benchmark' && view !== 'setup')) show(resting());
     osd.update();
   });
 

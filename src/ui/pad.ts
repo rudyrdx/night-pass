@@ -16,6 +16,16 @@ export type UiPad = Pick<
   | 'getPadBindings'
   | 'readPadLevels'
   | 'rumble'
+  | 'padRows'
+  | 'padButtonName'
+  | 'isPadButtonDown'
+  | 'describePads'
+  | 'startPadSetup'
+  | 'getPadSetup'
+  | 'skipPadSetupStep'
+  | 'cancelPadSetup'
+  | 'forgetPadSetup'
+  | 'setPadKind'
 >;
 
 /** The same object, if it knows about controllers at all. */
@@ -31,6 +41,9 @@ export function menuButtons(style: PadStatus['style'] | undefined): { accept: nu
     ? { accept: PAD_BUTTON.b, back: PAD_BUTTON.a }
     : { accept: PAD_BUTTON.a, back: PAD_BUTTON.b };
 }
+
+/** On standby every button starts the game but this one, which nobody hits by accident: it shows the demo. */
+export const WATCH_BUTTON = PAD_BUTTON.back;
 
 /** Whether the button drives the car for as long as it is held. */
 export const drives = (bindings: PadBindings, button: number): boolean =>
@@ -66,10 +79,9 @@ const DPAD = [
   [PAD_BUTTON.left, 'left'],
   [PAD_BUTTON.right, 'right'],
 ] as const;
-/** The side of the d-pad that is held. Asked of the browser, because the input module tells presses but not releases. */
-export function dpadDirection(gamepads: readonly (Gamepad | null)[] = navigator.getGamepads()): Direction | null {
-  const gamepad = gamepads.find((g) => g?.connected && g.mapping === 'standard');
-  return DPAD.find(([button]) => gamepad?.buttons[button]?.pressed)?.[1] ?? null;
+/** The side of the d-pad that is held. */
+export function dpadDirection(pad: Pick<UiPad, 'isPadButtonDown'>): Direction | null {
+  return DPAD.find(([button]) => pad.isPadButtonDown(button))?.[1] ?? null;
 }
 
 /** Milliseconds before a held direction repeats, and between repeats. */

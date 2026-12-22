@@ -444,6 +444,9 @@ describe('gamepad', () => {
     const pad = win.connectPad();
     win.down('KeyW');
     pad.axes[0] = 0.5;
+    // Somebody is driving with the keys: a stray value must not take the car away from them.
+    expect(sample()).toMatchObject({ analog: false, throttle: 1 });
+    win.document.timeline.currentTime += 110;
     expect(sample()).toMatchObject({ analog: true, throttle: 0 });
     pad.axes[0] = 0;
     expect(sample()).toEqual({ ...IDLE, throttle: 1 });
@@ -471,14 +474,24 @@ describe('gamepad', () => {
     expect(sample()).toEqual({ ...IDLE, steer: -1, analog: true });
   });
 
-  it('is found when it was there first, and ignored without the standard mapping', () => {
+  it('is found when it was there first', () => {
     input.dispose();
     win.connectPad().axes[0] = 1;
     input = createInput(win.asWindow());
     expect(sample().analog).toBe(true);
+  });
 
-    win.connectPad('').axes[0] = 1;
-    expect(sample()).toEqual(IDLE);
+  it('is found without the announcement of the browser, within a second', () => {
+    input.dispose();
+    win = new FakeWindow();
+    input = createInput(win.asWindow());
+    const other = new FakeWindow();
+    win.pads[2] = other.connectPad();
+    sample();
+    expect(input.getPad()).toBeNull();
+    win.document.timeline.currentTime += 1000;
+    sample();
+    expect(input.getPad()).not.toBeNull();
   });
 
   it('does nothing while the window is not focused', () => {
