@@ -524,7 +524,7 @@ export class Vehicle implements VehicleSim {
     const speed = Math.abs(forward);
 
     // --- reverse: stopped with the brake held. In reverse the pedals swap.
-    const reversing = drv.gear < 0;
+    const reversing = drv.pedalsSwapped;
     const ground = Math.sqrt(v0x * v0x + v0z * v0z);
     const askBack = c.brake > 0.5 && c.throttle < 0.1 && c.handbrake < 0.2;
     if (!reversing) {
@@ -613,6 +613,7 @@ export class Vehicle implements VehicleSim {
       Math.abs(d.angle) > 0.3 * d.limit,
       ground,
       Math.abs(beta) > 0.14,
+      a.drive !== 'arcade' ? null : ground > 3 ? Math.atan2(side, forward) : 0,
     );
     if (drv.shiftStarted) this.event(EV_SHIFT, drv.shiftEventFrom, drv.shiftEventTo);
 

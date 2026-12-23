@@ -348,22 +348,6 @@ describe('gearbox', () => {
     expect(sim.state.speed).toBeGreaterThan(3);
   });
 
-  it('obeys the driver until the next reset once a shift key is used', () => {
-    const sim = createVehicleSim(straight());
-    sim.reset({ s: 0, d: 0, speed: 22 });
-    const c = keys();
-    c.throttle = 1;
-    const g = sim.state.gear;
-    c.shiftDown = true;
-    sim.step(c);
-    c.shiftDown = false;
-    run(sim, 6, c);
-    expect(sim.state.gear).toBe(g - 1);
-    sim.reset({ s: 0, d: 0, speed: 22 });
-    run(sim, 6, c);
-    expect(sim.state.gear).toBeGreaterThan(g - 1);
-  });
-
   it('refuses a downshift that would over-rev', () => {
     const sim = createVehicleSim(straight());
     sim.reset({ s: 0, d: 0, speed: 45 });

@@ -4,6 +4,28 @@ const RPM = 60 / (2 * Math.PI);
 /** Torque table spacing, rpm. */
 const TABLE_STEP = 100;
 
+/** Automatic: after a shift key the gear is the driver's for this long, seconds. */
+const KEY_HOLD = 3;
+/** Manual: full throttle for this long without moving, and the car is put into first. */
+const STUCK = 1.5;
+
+/** The automatic of the Arcade car. Engine speeds in rpm. */
+const ARCADE = {
+  /** A slide: the nose this far off the path, radians. */
+  slide: 0.16,
+  /** It counts for this long after that, so that swinging from one side to the other is one slide. */
+  after: 0.5,
+  /** Up from here with the throttle barely open; at full throttle from `autoUpRpm`. */
+  upLight: 5600,
+  /** Down when the engine turns slower than `weak`, has less than `pull` newtons for the wheels and would turn no faster than `room` in the lower gear. */
+  weak: 4000,
+  pull: 3000,
+  room: 5000,
+  /** Down in any case. First gear is short, so second goes lower before. */
+  labour: 2600,
+  labourSecond: 1700,
+};
+
 export function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -45,8 +67,13 @@ export class Drivetrain {
   private engage = 1;
   private lock = 0;
   private sinceShift = 10;
-  /** The first shift key press puts the driver in charge until reset. */
-  private manual = false;
+  /** Automatic: seconds for which a gear picked with a shift key is still left alone. */
+  private hold = 0;
+  /** Manual: reverse was picked with the shift key, so it drives like any other gear. */
+  private picked = false;
+  /** Seconds at full throttle without moving, and since the last slide. */
+  private stuck = 0;
+  private sinceSlide = 9;
   private wasMoving = false;
   /** Throttle as the automatic sees it: follows a lift only slowly. */
   private eased = 1;
@@ -106,6 +133,11 @@ export class Drivetrain {
     return ((force * p.wheelRadius) / (g * p.driveEfficiency) + fric) / (this.wotTorque(rpm) + fric);
   }
 
+  /** Reverse reached with the brake pedal: brake drives backwards, throttle slows down and goes back to first. */
+  get pedalsSwapped(): boolean {
+    return this.gear < 0 && !this.picked;
+  }
+
   reset(speed: number): void {
     const p = this.p;
     const w = speed / p.wheelRadius;
@@ -123,9 +155,10 @@ export class Drivetrain {
     this.lock = w * this.ratio(gear) * RPM > p.idleRpm + 300 ? 1 : 0;
     this.clutch = this.lock;
     this.sinceShift = 10;
-    this.manual = this.wasMoving = false;
+    this.picked = this.wasMoving = false;
     this.eased = 1;
-    this.pendingDown = 0;
+    this.pendingDown = this.hold = this.stuck = 0;
+    this.sinceSlide = 9;
   }
 
   private begin(to: number): void {
@@ -148,7 +181,8 @@ export class Drivetrain {
 
   /**
    * Decide shifts and clutch for this step.
-   * `speed` is the signed forward speed of the car.
+   * `speed` is the signed forward speed of the car. `slide`: Arcade only, the
+   * angle between nose and path in radians; null for the Realistic car.
    */
   control(
     dt: number,
@@ -161,6 +195,7 @@ export class Drivetrain {
     steering: boolean,
     ground: number,
     sliding: boolean,
+    slide: number | null = null,
   ): void {
     const p = this.p;
     const top = p.gearRatios.length;
@@ -172,22 +207,24 @@ export class Drivetrain {
     const moving = Math.max(Math.abs(speed), ground);
     const wheelRpm = (moving / p.wheelRadius) * RPM;
 
+    if (slide !== null) this.sinceSlide = Math.abs(slide) > ARCADE.slide ? 0 : this.sinceSlide + dt;
+    const inSlide = slide !== null && this.sinceSlide < ARCADE.after;
+    if (auto) this.picked = false;
+    // In a slide the automatic waits until it is over before it takes back a gear picked by hand.
+    if (this.hold > 0 && !inSlide) this.hold -= dt;
+
     // Shift keys always win. A downshift that would over-rev waits a moment
     // for the revs to fall and is refused if they do not.
     if (up) {
-      this.manual = true;
       this.pendingDown = 0;
       if (this.gear <= 0) {
-        if (moving < 1.5) this.begin(1);
+        if (moving < 1.5 || !auto) this.begin(1);
       } else if (this.target < top) {
         this.finishShift();
         this.begin(this.target + 1);
       }
     }
-    if (down) {
-      this.manual = true;
-      this.pendingDown = 0.4;
-    }
+    if (down) this.pendingDown = 0.4;
     if (this.pendingDown > 0 && (!this.shifting || this.shiftT > this.shiftLen * 0.5)) {
       if (this.target > 1) {
         if (wheelRpm * this.ratio(this.target - 1) < p.limiterRpm - 100) {
@@ -198,18 +235,24 @@ export class Drivetrain {
       } else if (this.target === 1) {
         if (moving < 1.2) {
           this.begin(-1);
+          this.picked = !auto;
           this.pendingDown = 0;
         }
       } else {
         this.pendingDown = 0;
       }
     }
+    // Only a change that was made counts, not a key that was refused.
+    if (this.shiftStarted) this.hold = KEY_HOLD;
 
     // Lifting off must not change up: the engine braking is what turns the car.
     this.eased = Math.max(throttle, this.eased - dt * 0.6);
     // The automatic knows revs and throttle. It only holds back the kickdown
     // while the wheel is turned: a surprise first or second gear spins the car.
-    if (auto && !this.manual && !this.shifting && this.gear >= 1 && speed > 0.5 && handbrake < 0.1) {
+    const free = auto && this.hold <= 0 && !this.shifting && this.gear >= 1 && speed > 0.5;
+    if (free && slide !== null) {
+      this.arcadeShift(speed, throttle, handbrake, inSlide);
+    } else if (free && handbrake < 0.1) {
       const now = wheelRpm * this.ratio(this.gear);
       if (this.sinceShift > 0.5 && this.gear < top && throttle > 0.05) {
         const upAt = 3000 + (p.autoUpRpm - 3000) * this.eased;
@@ -223,12 +266,19 @@ export class Drivetrain {
         if (now < low || (!steering && throttle > 0.85 && now < 3700 && lower < 0.85 * p.limiterRpm && this.gear > 2)) this.begin(this.gear - 1);
       }
     }
-    // Coming to rest always ends in first, so nobody is left in fourth at a standstill.
+    // The automatic comes to rest in first, so nobody is left in fourth at a standstill.
     if (moving > 3) this.wasMoving = true;
     if (this.wasMoving && moving < 1 && !this.shifting && handbrake < 0.1) {
       this.wasMoving = false;
-      if (this.gear > 1) this.begin(1);
+      if (auto && this.gear > 1) {
+        this.hold = 0;
+        this.begin(1);
+      }
     }
+    // By hand the gear stays. Only a car that cannot pull away in it, a weak engine
+    // in fifth on a hill, gets first gear, or it would stand there for good.
+    this.stuck = !auto && this.gear > 1 && throttle > 0.5 && speed < 0.3 && handbrake < 0.1 ? this.stuck + dt : 0;
+    if (this.stuck > STUCK) this.begin(1);
 
     // Shift timeline: open, swap, match revs, close.
     if (this.shifting) {
@@ -243,6 +293,35 @@ export class Drivetrain {
     }
     // Handbrake: the clutch goes in so the engine survives locked rear wheels.
     if (handbrake > 0.3) this.engage = Math.max(0, this.engage - dt * 24);
+  }
+
+  /**
+   * The Arcade car's automatic keeps the engine where it pulls, so that a slide
+   * finds the wheels already driven. In a slide it never changes up. Down it
+   * goes there too, past several gears at once if need be, also behind the
+   * handbrake, when the clutch is open anyway.
+   */
+  private arcadeShift(speed: number, throttle: number, handbrake: number, inSlide: boolean): void {
+    const p = this.p;
+    /** How fast the wheels turn as the car rolls, and as the engine drives them. */
+    const roll = speed / p.wheelRadius;
+    const wheels = Math.max(roll, 0.5 * (this.omegaL + this.omegaR));
+    const now = (gear: number) => wheels * this.ratio(gear) * RPM;
+    const tooHigh = (gear: number): boolean => {
+      const pull = (this.wotTorque(now(gear)) * this.ratio(gear) * p.driveEfficiency) / p.wheelRadius;
+      const better = gear > 2 && now(gear) < ARCADE.weak && pull < ARCADE.pull && roll * this.ratio(gear - 1) * RPM < ARCADE.room;
+      return better || now(gear) < (gear > 2 ? ARCADE.labour : ARCADE.labourSecond);
+    };
+    let to = this.gear;
+    if (this.sinceShift > 0.4) while (to > 1 && tooHigh(to)) to--;
+    if (to < this.gear) {
+      this.begin(to);
+      return;
+    }
+    if (inSlide || handbrake > 0.1 || throttle < 0.05 || to === p.gearRatios.length || this.sinceShift < 0.5) return;
+    // Mostly the speed of the car: wheels spinning in place are no reason to change up.
+    const upAt = ARCADE.upLight + (p.autoUpRpm - ARCADE.upLight) * this.eased;
+    if (Math.min(roll * this.ratio(to) * RPM * 1.2, this.rpm) > upAt) this.begin(to + 1);
   }
 
   private finishShift(): void {
