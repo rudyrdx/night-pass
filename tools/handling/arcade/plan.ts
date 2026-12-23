@@ -4,30 +4,31 @@ import type { Job } from './jobs.ts';
 import type { MapName, Mode } from './load.ts';
 import type { Skill } from './players.ts';
 
-/** Real bends: [map, where it starts, its name in the course]. `medium` are those of target 6. */
+/** Real bends. `medium` are those of target 6; `long` ones turn too far (95 degrees or more) to be finished on momentum alone. */
 export interface Place {
   map: MapName;
   at: number;
   lane?: string;
   name: string;
   medium?: boolean;
+  long?: boolean;
 }
 export const PLACES: readonly Place[] = [
   { map: 'mountain', at: 713, name: 'mountain R50 72 deg' },
-  { map: 'mountain', at: 876, name: 'mountain R50 99 deg', medium: true },
-  { map: 'mountain', at: 1218, name: 'mountain R16 152 deg' },
-  { map: 'mountain', at: 1560, name: 'mountain R15 157 deg' },
-  { map: 'mountain', at: 2519, name: 'mountain R45 109 deg', medium: true },
-  { map: 'mountain', at: 2896, name: 'mountain R17 158 deg' },
+  { map: 'mountain', at: 876, name: 'mountain R50 99 deg', medium: true, long: true },
+  { map: 'mountain', at: 1218, name: 'mountain R16 152 deg', long: true },
+  { map: 'mountain', at: 1560, name: 'mountain R15 157 deg', long: true },
+  { map: 'mountain', at: 2519, name: 'mountain R45 109 deg', medium: true, long: true },
+  { map: 'mountain', at: 2896, name: 'mountain R17 158 deg', long: true },
   { map: 'mountain', at: 3052, name: 'mountain R60 73 deg', medium: true },
-  { map: 'mountain', at: 3219, name: 'mountain R40 107 deg', medium: true },
+  { map: 'mountain', at: 3219, name: 'mountain R40 107 deg', medium: true, long: true },
   { map: 'city', at: 1200, name: 'city R42 78 deg', medium: true },
   { map: 'city', at: 1457, name: 'city R14 90 deg' },
   { map: 'city', at: 2309, name: 'city R16 60 deg' },
-  { map: 'city', at: 2588, name: 'city R14 180 deg' },
+  { map: 'city', at: 2588, name: 'city R14 180 deg', long: true },
   { map: 'city', at: 2718, name: 'city R17 90 deg' },
-  { map: 'yard', at: 0, lane: 'hairpin', name: 'yard hairpin R16' },
-  { map: 'yard', at: 0, lane: 'sweeper', name: 'yard sweeper R45' },
+  { map: 'yard', at: 0, lane: 'hairpin', name: 'yard hairpin R16', long: true },
+  { map: 'yard', at: 0, lane: 'sweeper', name: 'yard sweeper R45', long: true },
   { map: 'yard', at: 0, lane: 'corner', name: 'yard corner R14' },
 ];
 const named = (...names: string[]): Place[] => names.map((n) => PLACES.find((p) => p.name.startsWith(n))!);
@@ -88,10 +89,10 @@ export function plan(quick: boolean, mode: Mode, same: number): Job[] {
 
   // Real bends
   const learner: Work = quick ? { first: 40, rounds: 4, kids: 14, reps: 2, people: 1, exam: 20 } : { first: 60, rounds: 7, kids: 18, reps: 2, people: 2, exam: 30 };
-  const bend = (p: Place, aim: Aim, hands: Skill, stick: boolean, own?: Mode): void => {
+  const bend = (p: Place, aim: Aim, hands: Skill, stick: boolean, own?: Mode, hp?: number): void => {
     // Perfect hands do the same every time: one run says it all, and there is time for more ways.
     const w = hands === 'perfect' ? { ...learner, reps: 1, rounds: quick ? 7 : 14 } : !quick && aim === 'clean' ? { ...learner, people: 3 } : learner;
-    add(id('bend', p.name, aim, hands, dev(stick), ...(own ? [own] : [])), 'bend', (quick ? 5 : 12) * w.people * (p.name.includes('R1') ? 0.7 : 1), { map: p.map, at: p.at, lane: p.lane, aim, who: who(hands, stick), work: w, mode: own });
+    add(id('bend', p.name, aim, hands, dev(stick), ...(own ? [own] : []), ...(hp ? [`${hp}hp`] : [])), 'bend', (quick ? 5 : 12) * w.people * (p.name.includes('R1') ? 0.7 : 1), { map: p.map, at: p.at, lane: p.lane, aim, who: who(hands, stick), work: w, mode: own, hp });
   };
   // 6 speed and walls
   for (const p of quick ? named('mountain R45') : PLACES.filter((q) => q.medium)) {
@@ -100,6 +101,8 @@ export function plan(quick: boolean, mode: Mode, same: number): Job[] {
     for (const aim of ['tidy', 'slide'] as const) bend(p, aim, 'practised', false);
     if (mode === 'arcade') bend(p, 'tidy', 'perfect', false, 'full');
   }
+  // The bend and the engine with which a slide along the wall once beat tidy driving.
+  if (!quick) for (const aim of ['tidy', 'tidyWall', 'slideWall'] as const) bend(named('mountain R60')[0]!, aim, 'perfect', false, undefined, 250);
   // 8 something left for good hands
   for (const p of quick ? named('mountain R45', 'city R42') : named('mountain R50 99', 'mountain R45', 'mountain R40', 'mountain R16', 'city R42', 'city R14 90')) {
     for (const hands of quick ? (['ordinary', 'practised'] as const) : (['ordinary', 'practised', 'perfect'] as const)) bend(p, 'score', hands, false);

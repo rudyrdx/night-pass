@@ -6,6 +6,7 @@
  *   --quick        about a minute on a free machine: fewer speeds, bends and tries. For tuning, not for judging.
  *   --mode m       arcade (default), or the car of before: full, drift, off (its three old aids positions)
  *   --power hp     130 by default
+ *   --commit c     the sources of this commit of the copy instead of its working tree
  *   --only a,b     only figures whose name starts like this (in, hold, ask, edge, end, change, hp, calm, rails, bend, same ...)
  *   --out file     where the JSON goes (default: the temporary folder of the system)
  *   --workers n    processes (default 6)
@@ -35,7 +36,8 @@ if (!(mode in MODES)) throw new Error(`--mode is one of ${Object.keys(MODES).joi
 const power = Number(option('power', '130'));
 const quick = args.includes('--quick');
 const only = option('only').split(',').filter(Boolean);
-const label = `${basename(copy)}-${mode}-${power}${quick ? '-quick' : ''}`;
+const commit = option('commit');
+const label = `${basename(copy)}${commit ? `-${commit}` : ''}-${mode}-${power}${quick ? '-quick' : ''}`;
 const out = resolve(option('out', join(tmpdir(), 'arcade-yardstick', `${label}.json`)));
 
 const git = (...a: string[]): string => {
@@ -59,9 +61,10 @@ process.on('SIGINT', () => {
 
 async function main(): Promise<void> {
   const setting: Setting = { root: join(home, 'now'), before: join(home, 'before'), mode, power };
-  snapshot(copy, setting.root);
+  if (commit) snapshotOf(copy, commit, setting.root);
+  else snapshot(copy, setting.root);
   const car = fingerprint(setting.root);
-  const version = `${git('rev-parse', '--short', 'HEAD')}${git('status', '--porcelain', '--', 'src/sim') ? ' and uncommitted changes' : ''}`;
+  const version = commit ? git('rev-parse', '--short', commit) : `${git('rev-parse', '--short', 'HEAD')}${git('status', '--porcelain', '--', 'src/sim') ? ' and uncommitted changes' : ''}`;
   let jobs = plan(quick, mode, mode === 'arcade' ? DRIVE_COUNT : 0).filter((j) => !only.length || only.some((o) => j.id.startsWith(o)));
   if (jobs.some((j) => j.kind === 'same')) snapshotOf(copy, BEFORE, setting.before);
   jobs = jobs.sort((a, b) => b.weight - a.weight);

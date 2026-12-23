@@ -56,7 +56,7 @@ export async function work(s: Setting, job: Job): Promise<unknown> {
     case 'bend': {
       const from = a.mode ? await openLab(s.root, a.mode, s.power) : lab;
       const x = a.lane ? await yardStretch(lab, a.lane) : await findStretch(lab, a.map, a.at);
-      return bendCell(from.car(x.road.track), x, a.aim, a.who, a.work, a.map);
+      return bendCell(from.car(x.road.track, a.hp), x, a.aim, a.who, a.work, a.map);
     }
     case 'same':
       return unchanged(s.before, s.root, a.index);

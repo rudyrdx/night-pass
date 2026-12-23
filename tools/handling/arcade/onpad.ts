@@ -58,7 +58,7 @@ export async function gettingIn(lab: Lab, who: Who, how: How, kmh: number, effor
     const time = at < 0 ? Infinity : (at - from) * DT;
     const lasts = stays(run, at, 1, 10, 90);
     // Sideways before the throttle went down: that slide was started by something else.
-    const own = how !== 'power' || (from < run.steps && run.angle[from]! < 10);
+    const own = how !== 'power' || (from < run.steps && run.angle[from]! < SLIDE);
     return { ok: time <= (how === 'power' ? 2.5 : 2) && lasts && own && run.round < 0, worth: 1 - Math.min(1, time / 3), round: run.round >= 0, more: { time, most: Math.max(...run.angle.subarray(0, run.steps)) } };
   }, effort);
 }
@@ -154,6 +154,8 @@ export interface Settled {
   range: number;
   /** Speed after 6 s against the one at turning in, and the radius of the circle, metres. */
   kept: number;
+  /** The same for driving straight on instead. */
+  straight: number;
   radius: number;
   round: boolean;
   /** Change of the angle by 0.8 s of the bend-side key, of the other key, and of the lifted throttle, against doing nothing; and of the path's turning, share. */
@@ -175,6 +177,7 @@ export async function settling(lab: Lab, stick: boolean): Promise<Settled[]> {
       const at = [1, 2, 3, 4, 5, 6].map((s) => (t0 + steps(s) < run.steps ? run.angle[t0 + steps(s)]! : NaN));
       const from = t0 + steps(3);
       const to = Math.min(run.steps, t0 + steps(6));
+      const on = drive(car, o, [along(20)]);
       const span = to > from ? run.angle.subarray(from, to) : new Float32Array([NaN]);
       const turning = to > from ? ((run.course[to - 1]! - run.course[from]!) / 57.2958 / ((to - from) * DT)) : NaN;
       const other = (part: MakePart): Run => drive(car, o, [...start, letGo(2, true), part, letGo(9, true)]);
@@ -185,7 +188,7 @@ export async function settling(lab: Lab, stick: boolean): Promise<Settled[]> {
       const by = (r: Run): number => (r.steps > e && run.steps > e ? r.angle[e]! - run.angle[e]! : r.round >= 0 ? Infinity : NaN);
       out.push({
         kmh, pull, at, angle: meanOf(span as Float32Array, 0, span.length), range: Math.max(...span) - Math.min(...span),
-        kept: to > from ? run.speed[to - 1]! / run.speed[run.marks[0]!]! : NaN, radius: to > from ? meanOf(run.speed, from, to) / Math.abs(turning) : NaN, round: run.round >= 0,
+        kept: to > from ? run.speed[to - 1]! / run.speed[run.marks[0]!]! : NaN, straight: to > from ? on.speed[to - 1]! / run.speed[run.marks[0]!]! : NaN, radius: to > from ? meanOf(run.speed, from, to) / Math.abs(turning) : NaN, round: run.round >= 0,
         bendKey: by(a), otherKey: by(b), lift: by(c), tighter: turn(c) / turn(run) - 1,
       });
     }

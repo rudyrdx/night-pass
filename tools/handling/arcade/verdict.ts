@@ -15,8 +15,9 @@ export interface Row {
   want: string;
   /** null: for information, nothing is asked. */
   pass: boolean | null;
-  /** The figure behind the verdict, for comparisons. */
+  /** The figure behind the verdict, and the same in a few characters, for comparisons. */
   value: number;
+  short: string;
 }
 export type Results = Record<string, unknown>;
 
@@ -29,7 +30,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
   const rows: Row[] = [];
   const get = <T>(key: string): T | undefined => r[key] as T | undefined;
   const all = <T>(start: string): [string, T][] => Object.entries(r).filter(([k]) => k.startsWith(start)).map(([k, v]) => [k.slice(start.length), v as T]);
-  const row = (target: string, what: string, got: string, want: string, pass: boolean | null, value = NaN): void => void rows.push({ target, what, got, want, pass, value });
+  const row = (target: string, what: string, got: string, want: string, pass: boolean | null, value = NaN, short = pc(value)): void => void rows.push({ target, what, got, want, pass, value, short });
   const rates = (cells: [string, Cell][]): string => cells.map(([k, c]) => `${k}: ${pc(c.rate)} (${c.each.map((e) => Math.round(100 * e)).join('/')}, any way ${pc(c.any)})`).join('  ');
   const runs = (cells: [string, Cell][]): number => cells.reduce((s, [, c]) => s + c.runs, 0);
   const least = (cells: [string, Cell][]): number => low(cells.map(([, c]) => c.rate));
@@ -52,7 +53,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
   if (hold.length) {
     row('2', 'held 4 s, ordinary, keys, by km/h', `${rates(hold)}  n ${runs(hold)}`, '80% at every speed', least(hold) >= 0.8, least(hold));
     row('2', '  angle, wobble, speed left after 4 s, presses a second', hold.map(([k, c]) => `${k}: ${f(c.more.angle?.mid ?? NaN, 0)} deg +-${f(c.more.wobble?.mid ?? NaN, 0)}, ${pc(c.more['speed kept']?.mid ?? NaN)}, ${f(c.more['presses/s']?.mid ?? NaN)}`).join('  '), '', null, avg(hold.map(([, c]) => c.more['speed kept']?.mid ?? NaN)));
-    row('2', '  changes up by the automatic during the slide, median and worst tenth', hold.map(([k, c]) => `${k}: ${f(c.more.upshifts?.mid ?? NaN, 0)}/${f(c.more.upshifts?.high ?? NaN, 0)}`).join('  '), 'none', hold.every(([, c]) => !((c.more.upshifts?.high ?? 0) > 0)), NaN);
+    row('2', '  changes up by the automatic during the slide, median and worst tenth', hold.map(([k, c]) => `${k}: ${f(c.more.upshifts?.mid ?? NaN, 0)}/${f(c.more.upshifts?.high ?? NaN, 0)}`).join('  '), 'none', hold.every(([, c]) => !((c.more.upshifts?.high ?? 0) > 0)), Math.max(...hold.map(([, c]) => c.more.upshifts?.high ?? NaN)), f(Math.max(...hold.map(([, c]) => c.more.upshifts?.high ?? NaN)), 0));
   }
   for (const h of ['practised', 'perfect']) {
     const other = all<Cell>(id('hold', h, 'keys', ''));
@@ -62,11 +63,13 @@ export function verdict(r: Results, mode: Mode): Row[] {
     const s = get<Settled[]>(id('settle', device));
     if (!s) continue;
     const good = s.filter((q) => !q.round && q.angle >= 25 && q.angle <= 45 && q.range <= 10);
-    row('2', `hands off the steering, throttle down (${device}): angle from 3 to 6 s`, s.map((q) => `${q.kmh}: ${q.round ? 'goes round' : `${f(q.angle, 0)} deg (moves ${f(q.range, 0)})`}`).join('  '), '30 to 40 give or take 5, moving 10 at most, 5 of 6 cases', good.length >= 5, avg(s.map((q) => q.angle)));
+    row('2', `hands off the steering, throttle down (${device}): angle from 3 to 6 s`, s.map((q) => `${q.kmh}: ${q.round ? 'goes round' : `${f(q.angle, 0)} deg (moves ${f(q.range, 0)})`}`).join('  '), '30 to 40 give or take 5, moving 10 at most, 5 of 6 cases', good.length >= 5, avg(s.map((q) => q.angle)), s.some((q) => q.round) ? 'goes round' : `${f(Math.min(...s.map((q) => q.angle)), 0)} to ${f(Math.max(...s.map((q) => q.angle)), 0)} deg`);
     row('2', `  speed kept over those 6 s, radius (${device})`, s.map((q) => `${q.kmh}: ${pc(q.kept)}, ${f(q.radius, 0)} m`).join('  '), '', null, avg(s.map((q) => q.kept)));
+    const gain = Math.max(...s.map((q) => q.kept / q.straight));
+    if (Number.isFinite(gain)) row('6', `speed after 6 s of sliding on open ground against 6 s straight on (${device})`, s.map((q) => `${q.kmh}: ${pc(q.kept)} against ${pc(q.straight)}`).join('  '), 'less', gain < 1, gain);
     const n = (g: (q: Settled) => boolean): number => s.filter(g).length;
     const [a, b, c] = [n((q) => q.bendKey >= 3), n((q) => q.otherKey <= -3), n((q) => q.lift <= -3 && q.tighter > 0)];
-    row('2', `0.8 s of the bend-side key / the other key / the throttle up (${device})`, s.map((q) => `${q.kmh}: ${f(q.bendKey, 0)} / ${f(q.otherKey, 0)} / ${f(q.lift, 0)} deg, path ${q.tighter > 0 ? '+' : ''}${pc(q.tighter)}`).join('  '), 'opens 3 or more / closes 3 or more / closes and turns tighter, 5 of 6 each', a >= 5 && b >= 5 && c >= 5, (a + b + c) / 18);
+    row('2', `0.8 s of the bend-side key / the other key / the throttle up (${device})`, s.map((q) => `${q.kmh}: ${f(q.bendKey, 0)} / ${f(q.otherKey, 0)} / ${f(q.lift, 0)} deg, path ${q.tighter > 0 ? '+' : ''}${pc(q.tighter)}`).join('  '), 'opens 3 or more / closes 3 or more / closes and turns tighter, 5 of 6 each', a >= 5 && b >= 5 && c >= 5, (a + b + c) / 18, `${a}, ${b}, ${c} of 6`);
   }
   // 3
   const ask = all<Cell>('ask/').map(([k, c]) => ({ goal: Number(k.split('/')[0]), kmh: k.split('/')[1]!, c }));
@@ -74,7 +77,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
     const goals = [...new Set(ask.map((q) => q.goal))].sort((a, b) => a - b);
     let most = 0;
     for (const g of goals) if (ask.filter((q) => q.goal === g).every((q) => q.c.rate >= 0.8)) most = g;
-    row('3', 'largest angle asked for and held 3 s (+-8), ordinary, keys', `${most || 'none'} deg   ${goals.map((g) => `${g}: ${ask.filter((q) => q.goal === g).map((q) => pc(q.c.rate)).join('/')}`).join('  ')}`, '55 or more, at 80%', most >= 55, most);
+    row('3', 'largest angle asked for and held 3 s (+-8), ordinary, keys', `${most || 'none'} deg   ${goals.map((g) => `${g}: ${ask.filter((q) => q.goal === g).map((q) => pc(q.c.rate)).join('/')}`).join('  ')}`, '55 or more, at 80%', most >= 55, most, most ? `${most} deg` : 'none');
   }
   const flat = get<{ kmh: number; most: number; round: boolean }[]>('flat/keys');
   for (const h of ['perfect', 'ordinary']) {
@@ -87,9 +90,9 @@ export function verdict(r: Results, mode: Mode): Row[] {
       back = q.angle;
     }
     const beyond = there.some((q) => q.saved < 0.8 * q.reached);
-    row('3', `pushed on purpose, then caught (${h}): the largest angle it comes back from`, `${beyond ? `${back || 'under 45'} deg` : `any it can be pushed to (${there.length ? there[there.length - 1]!.angle : 'under 45'})`}   ${e.map((q) => `${q.angle}: ${q.saved}/${q.reached}`).join(' ')}`, h === 'perfect' ? '70 or more, or never lost' : '', h === 'perfect' ? !beyond || back >= 70 : null, beyond ? back : 90);
+    row('3', `pushed on purpose, then caught (${h}): the largest angle it comes back from`, `${beyond ? `${back || 'under 45'} deg` : `any it can be pushed to (${there.length ? there[there.length - 1]!.angle : 'under 45'})`}   ${e.map((q) => `${q.angle}: ${q.saved}/${q.reached}`).join(' ')}`, h === 'perfect' ? '70 or more, or never lost' : '', h === 'perfect' ? !beyond || back >= 70 : null, beyond ? back : 90, beyond ? `${back || '< 45'} deg` : 'never lost');
   }
-  if (flat) row('3', '  bend-side key and throttle held for 4 s: largest angle', flat.map((q) => `${q.kmh}: ${q.round ? 'goes round' : f(q.most, 0)}`).join('  '), '', null, Math.max(...flat.map((q) => q.most)));
+  if (flat) row('3', '  bend-side key and throttle held for 4 s: largest angle', flat.map((q) => `${q.kmh}: ${q.round ? 'goes round' : f(q.most, 0)}`).join('  '), '', null, Math.max(...flat.map((q) => q.most)), flat.some((q) => q.round) ? 'goes round' : `${f(Math.max(...flat.map((q) => q.most)), 0)} deg`);
   const slides: [string, { runs: number; round: number }][] = [
     ...all<Cell>('in/ordinary/keys/'), ...hold, ...all<Cell>('change/ordinary/keys/'), ...ask.filter((q) => q.goal <= 55).map((q): [string, Cell] => [String(q.goal), q.c]),
     ...PLACES.flatMap((p): [string, { runs: number; round: number }][] => {
@@ -99,7 +102,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
   ];
   const n = slides.reduce((s, [, c]) => s + c.runs, 0);
   const gone = slides.reduce((s, [, c]) => s + c.runs * c.round, 0) / n;
-  row('3', 'slides that end in a spin, ordinary, keys, pad and bends', `${(100 * gone).toFixed(1)}%  n ${n}`, '5% at most', gone <= 0.05, gone);
+  row('3', 'slides that end in a spin, ordinary, keys, pad and bends', `${(100 * gone).toFixed(1)}%  n ${n}`, '5% at most', gone <= 0.05, gone, `${(100 * gone).toFixed(1)}%`);
   // 4
   for (const device of ['keys', 'stick']) {
     const e = get<Ended[]>(id('end', device));
@@ -107,17 +110,17 @@ export function verdict(r: Results, mode: Mode): Row[] {
     const time = e.map((q) => (Number.isFinite(q.time) ? q.time : q.time === Infinity ? 9 : 9));
     const mid = quantile(time, 0.5);
     const lost = e.filter((q) => !Number.isFinite(q.time)).length;
-    row('4', `everything released: seconds until straight (${device})`, `${f(mid, 2)} (${f(Math.min(...time), 2)} to ${lost ? 'never' : f(Math.max(...time), 2)}, no slide or a spin in ${lost} of ${e.length})`, 'about 1: 0.5 to 1.6 in the middle, 2.2 at worst', mid >= 0.5 && mid <= 1.6 && Math.max(...time) <= 2.2, mid);
+    row('4', `everything released: seconds until straight (${device})`, `${f(mid, 2)} (${f(Math.min(...time), 2)} to ${lost ? 'never' : f(Math.max(...time), 2)}, no slide or a spin in ${lost} of ${e.length})`, 'about 1: 0.5 to 1.6 in the middle, 2.2 at worst', mid >= 0.5 && mid <= 1.6 && Math.max(...time) <= 2.2, mid, lost ? `${f(mid, 2)} s, ${lost} lost` : `${f(mid, 2)} s`);
     const fine = e.filter((q) => Number.isFinite(q.other));
     const snap = fine.length ? Math.max(...fine.map((q) => q.other)) : NaN;
-    row('4', `  largest angle the other way; how far the path still turns in the next second (${device})`, `${f(snap)} deg; ${f(quantile(e.map((q) => q.bends).filter(Number.isFinite), 0.5))} deg`, '6 and 8 at most', lost === 0 && snap <= 6 && quantile(e.map((q) => q.bends), 0.5) <= 8, snap);
+    row('4', `  largest angle the other way; how far the path still turns in the next second (${device})`, `${f(snap)} deg; ${f(quantile(e.map((q) => q.bends).filter(Number.isFinite), 0.5))} deg`, '6 and 8 at most', lost === 0 && snap <= 6 && quantile(e.map((q) => q.bends), 0.5) <= 8, snap, `${f(snap)} deg`);
   }
   // 5
   const change = all<Cell>('change/ordinary/keys/');
   if (change.length) {
     row('5', 'to a slide the other way, ordinary, keys, by km/h', `${rates(change)}  n ${runs(change)}`, '80% at every speed', least(change) >= 0.8, least(change));
     const t = change.map(([, c]) => c.more.time?.mid ?? NaN);
-    row('5', '  seconds from the key to 15 degrees on the other side', change.map(([k, c]) => `${k}: ${f(c.more.time?.mid ?? NaN, 2)} (${f(c.more.time?.low ?? NaN, 2)} to ${f(c.more.time?.high ?? NaN, 2)}), from 15 to 15 ${f(c.more.swing?.mid ?? NaN, 2)}`).join('  '), '0.6 to 1.0, give or take 0.15', t.every((q) => q >= 0.45 && q <= 1.15), avg(t));
+    row('5', '  seconds from the key to 15 degrees on the other side', change.map(([k, c]) => `${k}: ${f(c.more.time?.mid ?? NaN, 2)} (${f(c.more.time?.low ?? NaN, 2)} to ${f(c.more.time?.high ?? NaN, 2)}), from 15 to 15 ${f(c.more.swing?.mid ?? NaN, 2)}`).join('  '), '0.6 to 1.0, give or take 0.15', t.every((q) => q >= 0.45 && q <= 1.15), avg(t), `${f(avg(t), 2)} s`);
     for (const h of ['practised', 'perfect']) {
       const other = all<Cell>(id('change', h, 'keys', ''));
       if (other.length) row('5', `  the same, ${h}`, rates(other), '', null, least(other));
@@ -133,7 +136,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
     if (!costs.length) continue;
     const mid = avg(costs.map((q) => q.cost));
     const fastest = Math.min(...costs.map((q) => q.cost));
-    row('6', `a held slide against the tidy line, ${hands}, medium bends`, `${mid >= 0 ? '+' : ''}${(100 * mid).toFixed(1)}%   ${costs.map((q) => `${q.p.name}: ${f(q.tidy, 2)} > ${f(q.slide, 2)} s (${q.cost >= 0 ? '+' : ''}${(100 * q.cost).toFixed(1)}%, ${f(q.angle, 0)} deg, held in ${pc(q.share)})`).join('  ')}`, '0 to +8% in the middle, in no bend faster than -2%', costs.every((q) => Number.isFinite(q.cost)) && mid >= -0.01 && mid <= 0.08 && fastest >= -0.02, mid);
+    row('6', `a held slide against the tidy line, ${hands}, medium bends`, `${mid >= 0 ? '+' : ''}${(100 * mid).toFixed(1)}%   ${costs.map((q) => `${q.p.name}: ${f(q.tidy, 2)} > ${f(q.slide, 2)} s (${q.cost >= 0 ? '+' : ''}${(100 * q.cost).toFixed(1)}%, ${f(q.angle, 0)} deg, held in ${pc(q.share)})`).join('  ')}`, '0 to +8% in the middle, in no bend faster than -2%', costs.every((q) => Number.isFinite(q.cost)) && mid >= -0.01 && mid <= 0.08 && fastest >= -0.02, mid, `${mid >= 0 ? '+' : ''}${(100 * mid).toFixed(1)}%`);
   }
   const wall = PLACES.flatMap((p) => {
     const [a, b, c, d] = [bend(p.name, 'tidy', 'perfect'), bend(p.name, 'slide', 'perfect'), bend(p.name, 'tidyWall', 'perfect'), bend(p.name, 'slideWall', 'perfect')];
@@ -142,17 +145,27 @@ export function verdict(r: Results, mode: Mode): Row[] {
     const used = Math.min(...[c, d].filter((q) => q.touched > 0).map((q) => q.best));
     return [{ p, gain: clean - used, clean, used }];
   });
-  if (wall.length) row('6', 'best way that uses a wall against the best that does not, perfect hands', wall.map((q) => `${q.p.name}: ${f(q.used, 2)} against ${f(q.clean, 2)} s`).join('  '), 'a wall never gains more than 0.1 s', wall.every((q) => q.gain <= 0.1), Math.max(...wall.map((q) => q.gain)));
+  if (wall.length) row('6', 'best way that uses a wall against the best that does not, perfect hands', wall.map((q) => `${q.p.name}: ${f(q.used, 2)} against ${f(q.clean, 2)} s`).join('  '), 'a wall never gains more than 0.1 s', wall.every((q) => q.gain <= 0.1), Math.max(...wall.map((q) => q.gain)), `${f(-Math.max(...wall.map((q) => q.gain)), 2)} s lost`);
+  for (const hp of [250]) {
+    const l = PLACES.flatMap((p) => {
+      const at = (aim: string): BendCell | undefined => get<BendCell>(id('bend', p.name, aim, 'perfect', 'keys', `${hp}hp`));
+      const [a, c, d] = [at('tidy'), at('tidyWall'), at('slideWall')];
+      if (!a || !c || !d) return [];
+      const used = Math.min(...[c, d].filter((q) => q.touched > 0).map((q) => q.best));
+      return [{ p, gain: a.clean - used, clean: a.clean, used }];
+    });
+    if (l.length) row('6', `  the same with ${hp} hp, against the tidy line`, l.map((q) => `${q.p.name}: ${f(q.used, 2)} against ${f(q.clean, 2)} s`).join('  '), 'a wall never gains more than 0.1 s', l.every((q) => q.gain <= 0.1), Math.max(...l.map((q) => q.gain)), `${f(-Math.max(...l.map((q) => q.gain)), 2)} s lost`);
+  }
   const real = PLACES.flatMap((p) => {
     const [a, b] = [bend(p.name, 'tidy', 'perfect'), get<BendCell>(id('bend', p.name, 'tidy', 'perfect', 'keys', 'full'))];
     return a && b ? [{ p, cost: a.clean / b.clean - 1 }] : [];
   });
-  if (real.length) row('6', '  the tidy line in this car against the tidy line in Realistic', `${(100 * avg(real.map((q) => q.cost))).toFixed(1)}%   ${real.map((q) => `${q.p.name}: ${(100 * q.cost).toFixed(1)}%`).join('  ')}`, '', null, avg(real.map((q) => q.cost)));
+  if (real.length) row('6', '  the tidy line in this car against the tidy line in Realistic', `${(100 * avg(real.map((q) => q.cost))).toFixed(1)}%   ${real.map((q) => `${q.p.name}: ${(100 * q.cost).toFixed(1)}%`).join('  ')}`, '', null, avg(real.map((q) => q.cost)), `${(100 * avg(real.map((q) => q.cost))).toFixed(1)}%`);
   // 7
   const rails = all<OnRails>('rails/');
   if (rails.length) {
     const none = rails.reduce((s, [, q]) => s + q.nothing + q.throttle, 0);
-    row('7', 'round a bend with no key, and with the throttle only', rails.map(([k, q]) => `${k}: ${q.nothing} and ${q.throttle} of ${q.runs}${q.where.length ? ` (${q.where.slice(0, 3).join(', ')})` : ''}`).join('  '), 'none', none === 0, none);
+    row('7', 'round a bend with no key, and with the throttle only', rails.map(([k, q]) => `${k}: ${q.nothing} and ${q.throttle} of ${q.runs}${q.where.length ? ` (${q.where.slice(0, 3).join(', ')})` : ''}`).join('  '), 'none', none === 0, none, String(none));
     row('7', '  with throttle and bend-side key held all the way', rails.map(([k, q]) => `${k}: ${q.both} of ${q.runs}`).join('  '), '', null, rails.reduce((s, [, q]) => s + q.both, 0) / rails.reduce((s, [, q]) => s + q.runs, 0));
   }
   const clean = PLACES.flatMap((p) => {
@@ -160,18 +173,21 @@ export function verdict(r: Results, mode: Mode): Row[] {
     return c ? [{ p, c }] : [];
   });
   if (clean.length) {
-    const add = (g: (c: BendCell) => [number, number]): [number, number] => clean.reduce(([a, b], { c }) => [a + g(c)[0], b + g(c)[1]], [0, 0]);
+    // In a short right angle the car's own turning carries it round whatever anybody does: only long bends count.
+    const add = (g: (c: BendCell) => [number, number]): [number, number] => clean.filter(({ p }) => p.long).reduce(([a, b], { c }) => [a + g(c)[0], b + g(c)[1]], [0, 0]);
     const [a, b] = [add((c) => c.aloneNothing), add((c) => c.aloneThrottle)];
-    row('7', 'slide started, then everything let go with two thirds of the bend ahead: still gets round', `${a[0]} of ${a[1]}`, '10% at most', a[1] ? a[0] / a[1] <= 0.1 : null, a[0] / a[1]);
-    row('7', '  slide started, then only the throttle held: still gets round', `${b[0]} of ${b[1]}`, '(over a third: the car does the work)', null, b[0] / b[1]);
+    row('7', 'slide started in a bend of 95 degrees or more, then everything let go: still gets round', `${a[0]} of ${a[1]}`, '10% at most', a[1] ? a[0] / a[1] <= 0.1 : null, a[0] / a[1]);
+    row('7', '  slide started in such a bend, then only the throttle held: still gets round', `${b[0]} of ${b[1]}`, '(over a third: the car does the work)', null, b[0] / b[1]);
   }
   // 8
   const score = (hands: string): { p: string; c: BendCell }[] => PLACES.flatMap((p) => { const c = bend(p.name, 'score', hands); return c ? [{ p: p.name, c }] : []; });
   const [ord, pra, per] = [score('ordinary'), score('practised'), score('perfect')];
   if (ord.length && pra.length) {
-    const sum = (l: { c: BendCell }[]): number => l.reduce((s, q) => s + q.c.score, 0);
+    // The mean of the persons who learned the bend, not the luckiest one.
+    const of = (c: BendCell): number => avg(c.scoreEach);
+    const sum = (l: { c: BendCell }[]): number => l.reduce((s, q) => s + of(q.c), 0);
     const ratio = sum(pra) / sum(ord);
-    row('8', 'stand-in score, practised against ordinary hands', `${f(ratio, 2)} times${per.length ? `, perfect ${f(sum(per) / sum(ord), 2)} times` : ''}   ${ord.map((q, i) => `${q.p}: ${f(q.c.score)} > ${f(pra[i]!.c.score)}${per[i] ? ` > ${f(per[i]!.c.score)}` : ''}`).join('  ')}`, '1.2 or more', ratio >= 1.2, ratio);
+    row('8', 'stand-in score, practised against ordinary hands', `${f(ratio, 2)} times${per.length ? `, perfect ${f(sum(per) / sum(ord), 2)} times` : ''}   ${ord.map((q, i) => `${q.p}: ${f(of(q.c))} > ${f(of(pra[i]!.c))}${per[i] ? ` > ${f(of(per[i]!.c))}` : ''}`).join('  ')}`, '1.2 or more', ratio >= 1.2, ratio, `${f(ratio, 2)}x`);
   }
   // 9
   const pairs: { what: string; keys: number; stick: number }[] = [];
@@ -191,7 +207,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
   if (inBends.length) pairs.push({ what: 'bends', keys: avg(inBends.map((q) => q.k)), stick: avg(inBends.map((q) => q.s)) });
   if (pairs.length) {
     const worst = Math.min(...pairs.map((q) => q.stick - q.keys));
-    row('9', 'stick against keys, ordinary', pairs.map((q) => `${q.what}: ${pc(q.stick)} against ${pc(q.keys)}`).join('  '), 'nowhere more than 8 points behind', worst >= -0.08, worst);
+    row('9', 'stick against keys, ordinary', pairs.map((q) => `${q.what}: ${pc(q.stick)} against ${pc(q.keys)}`).join('  '), 'nowhere more than 8 points behind', worst >= -0.08, worst, `${worst >= 0 ? '+' : ''}${Math.round(100 * worst)} pts`);
   }
   // 10
   for (const device of ['keys', 'stick']) {
@@ -200,11 +216,11 @@ export function verdict(r: Results, mode: Mode): Row[] {
     const pick = (start: string): Calm[] => c.filter((q) => q.what.startsWith(start));
     const top = (l: Calm[], g: (q: Calm) => number): number => Math.max(...l.map(g));
     const [on, tap, stop, brakeTap] = [pick('straight'), pick('steering tap'), pick('stop from 160'), pick('stop from 100')];
-    row('10', `160 km/h straight on for 4 s (${device})`, `heading ${f(top(on, (q) => q.heading))} deg, ${f(top(on, (q) => q.aside))} m aside`, device === 'keys' ? '1.5 deg, 1.5 m' : '1.5 deg, 3 m', top(on, (q) => q.heading) <= 1.5 && top(on, (q) => q.aside) <= (device === 'keys' ? 1.5 : 3), top(on, (q) => q.aside));
-    row('10', `steering tap of 0.1 and 0.2 s at 160 (${device})`, `slides ${f(top(tap, (q) => q.slide))} deg, still turning ${f(top(tap, (q) => q.turning))} deg/s after 1.6 s`, '5 deg, 2 deg/s', top(tap, (q) => q.slide) <= 5 && top(tap, (q) => q.turning) <= 2, top(tap, (q) => q.slide));
+    row('10', `160 km/h straight on for 4 s (${device})`, `heading ${f(top(on, (q) => q.heading))} deg, ${f(top(on, (q) => q.aside))} m aside`, device === 'keys' ? '1.5 deg, 1.5 m' : '1.5 deg, 3 m', top(on, (q) => q.heading) <= 1.5 && top(on, (q) => q.aside) <= (device === 'keys' ? 1.5 : 3), top(on, (q) => q.aside), `${f(top(on, (q) => q.heading))} deg`);
+    row('10', `steering tap of 0.1 and 0.2 s at 160 (${device})`, `slides ${f(top(tap, (q) => q.slide))} deg, still turning ${f(top(tap, (q) => q.turning))} deg/s after 1.6 s`, '5 deg, 2 deg/s', top(tap, (q) => q.slide) <= 5 && top(tap, (q) => q.turning) <= 2, top(tap, (q) => q.slide), `${f(top(tap, (q) => q.slide))} deg`);
     // Nobody corrects a stick on a road with puddles: there it only has to do no worse than Realistic does.
     const [h, m, h2] = device === 'keys' ? [3, 1.5, 8] : [14, 4, 12];
-    row('10', `full stop from 160; from 100 with a tap (${device})`, `${f(top(stop, (q) => q.distance), 0)} m, heading ${f(top(stop, (q) => q.heading))} deg, ${f(top(stop, (q) => q.aside))} m aside; heading ${f(top(brakeTap, (q) => q.heading))} deg, slides ${f(top(brakeTap, (q) => q.slide))}`, `heading ${h} deg, ${m} m aside; ${h2} deg, slides 6`, top(stop, (q) => q.heading) <= h && top(stop, (q) => q.aside) <= m && top(brakeTap, (q) => q.heading) <= h2 && top(brakeTap, (q) => q.slide) <= 6, top(stop, (q) => q.distance));
+    row('10', `full stop from 160; from 100 with a tap (${device})`, `${f(top(stop, (q) => q.distance), 0)} m, heading ${f(top(stop, (q) => q.heading))} deg, ${f(top(stop, (q) => q.aside))} m aside; heading ${f(top(brakeTap, (q) => q.heading))} deg, slides ${f(top(brakeTap, (q) => q.slide))}`, `heading ${h} deg, ${m} m aside; ${h2} deg, slides 6`, top(stop, (q) => q.heading) <= h && top(stop, (q) => q.aside) <= m && top(brakeTap, (q) => q.heading) <= h2 && top(brakeTap, (q) => q.slide) <= 6, top(stop, (q) => q.distance), `${f(top(stop, (q) => q.heading))} deg, ${f(top(stop, (q) => q.distance), 0)} m`);
   }
   // 11
   for (const map of ['mountain', 'city', 'yard']) {
@@ -223,15 +239,15 @@ export function verdict(r: Results, mode: Mode): Row[] {
   if (same.length) {
     const say = (l: Compared[]): string => l.map((c) => (c.differs ? `${c.what}: differs at ${f(c.differs.at, 2)} s in ${c.differs.field}` : '')).filter(Boolean).join('  ') || `${l.length} drives, ${l.reduce((s, c) => s + c.seconds, 0)} s, every value of every step the same`;
     const [auto, byHand] = [same.filter((c) => !c.what.includes('shift keys')), same.filter((c) => c.what.includes('shift keys'))];
-    if (auto.length) row('12', 'Realistic against commit cc7d0e3, bit for bit', say(auto), 'the same', auto.every((c) => !c.differs), auto.filter((c) => c.differs).length);
-    if (byHand.length) row('12', '  the same with the shift keys used', say(byHand), 'the same, unless the gearbox was changed on purpose', byHand.every((c) => !c.differs), byHand.filter((c) => c.differs).length);
+    if (auto.length) row('12', 'Realistic against commit cc7d0e3, bit for bit', say(auto), 'the same', auto.every((c) => !c.differs), auto.filter((c) => c.differs).length, auto.some((c) => c.differs) ? 'differs' : 'same');
+    if (byHand.length) row('12', '  the same with the shift keys used', say(byHand), 'the same, unless the gearbox was changed on purpose', byHand.every((c) => !c.differs), byHand.filter((c) => c.differs).length, byHand.some((c) => c.differs) ? 'differs' : 'same');
   }
   const k = get<Contract>('contract');
   if (k) {
     const ok = k.resetForgets < 0 && k.oldAidsIgnored < 0 && k.finite >= k.driven - 0.1;
-    row('12', 'contract: a reset forgets everything, Arcade ignores the old aids, numbers stay numbers', `${k.resetForgets < 0 ? 'yes' : `no, differs after ${f(k.resetForgets, 2)} s`}, ${mode !== 'arcade' ? '-' : k.oldAidsIgnored < 0 ? 'yes' : `no, differs after ${f(k.oldAidsIgnored, 2)} s`}, ${k.finite >= k.driven - 0.1 ? 'yes' : 'no'}; ${f(k.step)} microseconds a step`, 'yes, yes, yes', ok, k.step);
+    row('12', 'contract: a reset forgets everything, Arcade ignores the old aids, numbers stay numbers', `${k.resetForgets < 0 ? 'yes' : `no, differs after ${f(k.resetForgets, 2)} s`}, ${mode !== 'arcade' ? '-' : k.oldAidsIgnored < 0 ? 'yes' : `no, differs after ${f(k.oldAidsIgnored, 2)} s`}, ${k.finite >= k.driven - 0.1 ? 'yes' : 'no'}; ${f(k.step)} microseconds a step`, 'yes, yes, yes', ok, k.step, ok ? 'kept' : 'broken');
   }
-  return rows;
+  return rows.map((q, i) => ({ q, i })).sort((a, b) => Number(a.q.target) - Number(b.q.target) || a.i - b.i).map(({ q }) => q);
 }
 
 export function table(rows: Row[], wide = 150): string {
