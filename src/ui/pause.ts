@@ -5,14 +5,14 @@
  * A controller moves the same cursor.
  */
 import type { LapResult } from '../game/api';
-import { POWER } from '../game/car';
+import { driveOf, POWER } from '../game/car';
 import type { PadLevels } from '../input';
 import { CharLine, EMPTY, FULL, type Run } from './chargen';
 import { createController } from './controller';
 import { controlLines, type Hints } from './controls';
 import { chars, el } from './dom';
 import { clock, horsepower, points } from './format';
-import { DRIVE_NAMES, driveOf } from './modes';
+import { DRIVE_NAMES } from './modes';
 import type { Direction, UiPad } from './pad';
 import type { UiGame, UiOptions } from './ports';
 import type { Row } from './settings';
@@ -82,12 +82,18 @@ export function createPause(opts: PauseOptions): PausePanel {
     settingRows.splice(at + 1, 0, el('div', 'np-track', track.element));
   }
 
-  // A line under a setting is always there, so that nothing moves when it speaks.
+  // A line under a setting keeps its place while it has nothing to say, so that nothing moves when it speaks. (Not
+  // beside a controller's settings: there every row is needed.)
   const notes = opts.rows.flatMap(({ note }, i) => {
     if (!note) return [];
     const line = new CharLine();
-    settingRows.splice(settingRows.indexOf(settings[i]!.element) + 1, 0, el('div', 'np-track', line.element));
-    return () => line.set([note() || ' ', 'dim']);
+    const box = el('div', 'np-track np-note', line.element);
+    settingRows.splice(settingRows.indexOf(settings[i]!.element) + 1, 0, box);
+    return () => {
+      const text = note();
+      line.set([text || ' ', 'dim']);
+      box.classList.toggle('np-silent', !text);
+    };
   });
   const writeNotes = () => notes.forEach((write) => write());
 
@@ -110,12 +116,26 @@ export function createPause(opts: PauseOptions): PausePanel {
   element.setAttribute('aria-label', 'Paused');
   element.hidden = true;
 
+  /** The last laps. Where one has drift points there are two columns, the second under the other values. */
+  function lapList(): Run[][] {
+    const own = (l: LapResult) => (l.power === POWER.standard ? '' : `  ${horsepower(l.power)}`);
+    if (!laps.some((l) => l.drift)) return laps.map((l) => [[`Lap ${l.number}`.padEnd(16), 'dim'], clock(l.time, 2), own(l)]);
+    return [
+      [['       Time     Drift', 'dim']],
+      ...laps.map((l): Run[] => [
+        [`Lap ${l.number}`.padEnd(7), 'dim'],
+        `${clock(l.time, 2)}  `,
+        (l.drift ? points(l.drift.points) : '-').padEnd(6),
+        own(l),
+      ]),
+    ];
+  }
   /** Of the car on the road: each drive mode has best times of its own, and so has each engine. */
   let written = '';
   function writeTimes(): void {
     const { best, drift } = game;
     const { power } = game.lap;
-    const line = (name: string, value: string, mark = ''): Run[] => [[name.padEnd(14), 'dim'], value, mark && `  ${mark}`];
+    const line = (name: string, value: string, mark = ''): Run[] => [[name.padEnd(16), 'dim'], value, mark && `  ${mark}`];
     const sum = best.sectors.every((s) => s !== null)
       ? best.sectors.reduce<number>((a, s) => a + (s ?? 0), 0)
       : null;
@@ -123,7 +143,7 @@ export function createPause(opts: PauseOptions): PausePanel {
     const drive = driveOf(game.lap);
     const car: Run[] = [[DRIVE_NAMES[drive] + (power === POWER.standard ? '' : `  Modified: ${horsepower(power)}`), 'dim']];
     const arcade = drive === 'arcade';
-    const driftNow = arcade ? [line('Drift so far', points(drift.lap))] : [];
+    const driftNow = arcade ? [line(game.practice ? 'Drift this run' : 'Drift this lap', points(drift.lap))] : [];
     const blocks: Run[][][] = game.practice ? [
       // No laps here: only what the marked bends have been driven in.
       [car, ['Best through the bends'], ...game.practice.bends.map((b) => line(b.name, b.best === null ? '-.--' : b.best.toFixed(2)))],
@@ -132,20 +152,13 @@ export function createPause(opts: PauseOptions): PausePanel {
       [
         car,
         line('Best lap', time(best.lap)), line('Best sectors', time(best.sectors.length ? sum : null)),
-        ...(arcade ? [line('Best drift', drift.best === null ? '-' : points(drift.best))] : []),
+        ...(arcade ? [line('Best drift lap', drift.best === null ? '-' : points(drift.best))] : []),
         ...driftNow,
       ],
       targetRows(game.standardBest.lap, game.targets).map(({ target, beaten }) =>
         line(target?.name ?? '------', time(target?.time ?? null), beaten ? FULL : EMPTY),
       ),
-      [
-        ...(laps.some((l) => l.drift) ? [line('', 'Time', '  Drift')] : []),
-        ...laps.map((l) => line(
-          `Lap ${l.number}`,
-          clock(l.time, 2),
-          (l.drift ? points(l.drift.points).padStart(7) : '') + (l.power === POWER.standard ? '' : `  ${horsepower(l.power)}`),
-        )),
-      ],
+      lapList(),
     ];
     const text = JSON.stringify(blocks);
     if (text === written) return;

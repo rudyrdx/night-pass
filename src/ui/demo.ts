@@ -3,6 +3,7 @@
  *   ?view=start | drive | split | lap | sectors | practice | drift | linked | kept | lost | pause | gold | credits | bench
  *   ?car=realistic  ?gears=manual  as if chosen on the last visit; the lap targets are there only with the first
  *   ?scene=night | tunnel | lamp
+ *   ?hold      the clock stands still, for pictures
  *   ?maps      two maps to choose from (choosing only notes it)
  *   ?look      the tape look slider (blurs the painted backdrop a little)
  *   ?source=https://...  an address for the credits
@@ -102,7 +103,7 @@ requestAnimationFrame(function tick(now) {
     if (e.type === 'pause') (game.paused ? game.resume : game.pause)();
     if (e.type === 'toggleOverlay') game.action(e.type);
   }
-  game.advance(Math.max(0, Math.min(0.1, (now - last) / 1000)));
+  game.advance(query.has('hold') ? 0 : Math.max(0, Math.min(0.1, (now - last) / 1000)));
   last = now;
   requestAnimationFrame(tick);
 });

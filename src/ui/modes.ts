@@ -1,11 +1,11 @@
 /** Drive mode and gear mode in words: what is on, and what the gear readout says about it. */
 import type { Assists, DriveMode, GearMode } from '../core/types';
+import { driveOf } from '../game/car';
 import type { Run } from './chargen';
 
 export const DRIVE_NAMES: Readonly<Record<DriveMode, string>> = { arcade: 'Arcade', realistic: 'Realistic' };
 export const GEAR_NAMES: Readonly<Record<GearMode, string>> = { automatic: 'Automatic', manual: 'Manual' };
 
-export const driveOf = (a: Pick<Assists, 'drive'>): DriveMode => a.drive ?? 'realistic';
 export const gearModeOf = (a: Pick<Assists, 'autoShift'>): GearMode => (a.autoShift ? 'automatic' : 'manual');
 
 /** For the start screen: "Arcade, automatic gears". */

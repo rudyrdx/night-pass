@@ -4,10 +4,10 @@
  * assembler's: it has to know it before there is an interface.
  */
 import { DRIVE_MODES, GEAR_MODES, type DriveMode, type GearMode } from '../core/types';
-import { POWER, powerOf } from '../game/car';
+import { driveOf, POWER, powerOf } from '../game/car';
 import type { Hints } from './controls';
 import { horsepower } from './format';
-import { DRIVE_NAMES, driveOf, GEAR_NAMES, gearModeOf } from './modes';
+import { DRIVE_NAMES, GEAR_NAMES, gearModeOf } from './modes';
 import type { UiGame, UiOptions } from './ports';
 import type { Store } from './store';
 

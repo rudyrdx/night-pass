@@ -4,9 +4,9 @@
  * place, so that a glance finds it.
  */
 import type { GameEvent } from '../game/api';
+import { driveOf } from '../game/car';
 import type { Run } from './chargen';
 import { points } from './format';
-import { driveOf } from './modes';
 import type { UiGame } from './ports';
 
 /** How long a word stands, seconds, and how long at least when the next slide has already begun. */

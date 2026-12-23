@@ -1,7 +1,7 @@
 /** A scripted stand-in for the game: laps' worth of numbers, no car. Demo and checks only. */
 import type { Assists } from '../core/types';
 import type { BestTimes, DriftStatus, GameEvent, LapStatus, Target } from '../game/api';
-import { driveOf } from './modes';
+import { driveOf } from '../game/car';
 import type { UiGame } from './ports';
 
 /** Lap times and their two split times, seconds. The clock runs through them in order. */
