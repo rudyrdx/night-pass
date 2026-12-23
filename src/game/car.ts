@@ -1,14 +1,21 @@
-/** The two choices a player has about the car: how much the driving aids do, and the power of the engine. */
-import type { Assists } from '../core/types';
+/** What a player chooses about the car: the drive mode, the gear mode and the power of the engine. */
+import type { Assists, DriveMode } from '../core/types';
+
+/** What helps the driver of the Realistic car. The Arcade car takes no notice of these: its handling is its own. */
+export type Aids = Pick<Assists, 'abs' | 'tractionControl' | 'steeringHelp' | 'driftAssist'>;
+export const STANDARD_AIDS: Readonly<Aids> = { abs: true, tractionControl: true, steeringHelp: 0.6, driftAssist: false };
+
+/** Assists from before there were drive modes say nothing about it: that is the Realistic car. */
+export const driveOf = (assists: Pick<Assists, 'drive'>): DriveMode => assists.drive ?? 'realistic';
 
 export type DrivingAids = 'full' | 'drift' | 'off';
 
 /**
- * What each position of the setting switches. "Drift" lets the car slide as it does without aids, and catches it
- * before it goes round. The gearbox is not a driving aid: pressing a shift key takes over from the automatic.
+ * The Realistic car with less help. No setting leads here any more; tools and tests measure with it, and recorded laps
+ * may hold it. "Drift" lets the car slide as it does without aids, and catches it before it goes round.
  */
-export const AIDS: Readonly<Record<DrivingAids, Pick<Assists, 'abs' | 'tractionControl' | 'steeringHelp' | 'driftAssist'>>> = {
-  full: { abs: true, tractionControl: true, steeringHelp: 0.6, driftAssist: false },
+export const AIDS: Readonly<Record<DrivingAids, Aids>> = {
+  full: STANDARD_AIDS,
   drift: { abs: true, tractionControl: false, steeringHelp: 0, driftAssist: true },
   off: { abs: false, tractionControl: false, steeringHelp: 0, driftAssist: false },
 };

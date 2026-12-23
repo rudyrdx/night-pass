@@ -68,7 +68,8 @@ export function memoryStore(): KeyValueStore & { data: Map<string, string> } {
   };
 }
 
-export function makeGame(script: Script = () => {}, deps: Partial<GameDeps> = {}): Game {
+/** In the Realistic car, unless `settings` say otherwise: a player would begin in Arcade. */
+export function makeGame(script: Script = () => {}, { settings, ...deps }: Partial<GameDeps> = {}): Game {
   const track = deps.track ?? makeTrack();
   const sim = deps.sim ?? makeSim(track);
   const controls = released();
@@ -87,6 +88,7 @@ export function makeGame(script: Script = () => {}, deps: Partial<GameDeps> = {}
     camera: (realCamera ?? createStubCameraRig)(sim.info, track),
     storage: null,
     window: null,
+    settings: { assists: { ...sim.getAssists(), drive: 'realistic' }, ...settings },
     ...deps,
   });
 }

@@ -275,6 +275,9 @@ export interface PathRecording {
 // Events
 // ---------------------------------------------------------------------------
 
+/** Why a lap does not count: 'moved' by a jump, 'drive' when it was driven partly in each drive mode. */
+export type LapSpoiler = 'respawn' | 'shortcut' | 'moved' | 'drive';
+
 /** What onEvent() reports: richer than core's GameEvent, which on() reports. */
 export type GameEvent =
   /** The opening moved on: the starter turns, or the engine has caught. */
@@ -304,7 +307,7 @@ export type GameEvent =
     }
   /** Once per finished lap. The next lap is already running. */
   | { type: 'lapEnd'; result: LapResult }
-  | { type: 'lapInvalid'; reason: 'respawn' | 'shortcut' | 'moved' }
+  | { type: 'lapInvalid'; reason: LapSpoiler }
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'driver'; driver: Driver }
@@ -341,6 +344,7 @@ export interface GameStats extends CoreGameStats {
   maxScrape: number;
   lap: LapStatus;
   best: BestTimes;
+  drift: DriftStatus;
   lastLap: LapResult | null;
   /** Whether the last replay ended in exactly the recorded state; null before one has ended. */
   replayExact: boolean | null;
@@ -353,12 +357,15 @@ export interface Game extends CoreGame {
   readonly info: VehicleInfo;
   readonly settings: Readonly<GameSettings>;
   readonly lap: LapStatus;
-  /** With the engine power now on the road. */
+  /** With the drive mode and the engine power now on the road. */
   readonly best: BestTimes;
-  /** Of the standard car, whatever is being driven: the targets are held against this one. */
+  /** Of the standard car in 'realistic', whatever is being driven: the targets are held against this one. */
   readonly standardBest: BestTimes;
   readonly lastLap: LapResult | null;
-  /** Slowest first. The last one is to be kept secret until the one before it is beaten. */
+  /**
+   * Slowest first. The last one is to be kept secret until the one before it is beaten. Empty while the Arcade car is
+   * on the road, for which nobody has set times, and on a map without any.
+   */
   readonly targets: readonly Target[];
   /**
    * On a practice map: what its readout shows. Null on a map with laps. There restart() goes back to the mark, or
@@ -407,8 +414,13 @@ export interface Game extends CoreGame {
   /** Any time, also on the title or paused. The choice is remembered. Throws on an unknown name. */
   setCamera(mount: CameraMount): void;
   setSettings(change: Partial<GameSettings>): void;
+  /**
+   * `drive` puts the standard aids back too. A change of drive mode is made at once while the car stands still or on
+   * the title, else at the next restart: `lap.drive` is what is on the road. Everything else takes effect at once.
+   * While the demo, the autopilot or a replay drives, the player's choices wait until the car is handed back.
+   */
   setAssists(change: Partial<Assists>): void;
-  /** Forget the saved best lap and sectors, with this engine power. */
+  /** Forget the saved best lap, sectors and drift total of the car on the road. */
   clearBest(): void;
   /**
    * Pause, restart, respawn or camera, by the name in `src/input` or core's

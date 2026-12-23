@@ -1,27 +1,44 @@
-import { SIM_DT, type Assists, type Controls, type Track, type VehicleSim } from '../core/types';
+import { SIM_DT, type Assists, type Controls, type DriveMode, type Track, type VehicleSim } from '../core/types';
 import type { BestTimes, ControlRecording, KeyValueStore, PathRecording } from './api';
 import { newSurfaceSample } from './autopilot';
 import { POWER } from './car';
+import { SCORE_RULES } from './drift';
 import { hashNumbers, hashState, newTrackFrame } from './maths';
 
 /**
- * Fingerprint of the course and of how the car drives, so that times and ghosts
+ * Fingerprint of the course and of how the car drives in 'realistic', so that times and ghosts
  * from an older version are dropped. Moves the car: reset it afterwards.
  */
 export function versionKey(track: Track, sim: VehicleSim): string {
-  return `${shapeOf(track)}-${physicsOf(track, sim)}`;
+  return `${shapeOf(track)}-${physicsOf(track, sim, 'realistic')}`;
+}
+
+/**
+ * The same for both drive modes. The one of 'arcade' changes with either: a run recorded in it may begin in the other.
+ * That of 'realistic' takes no notice of 'arcade', so whoever works on that handling costs nobody a lap.
+ */
+export function versionKeys(track: Track, sim: VehicleSim): Record<DriveMode, string> {
+  const realistic = versionKey(track, sim);
+  return { realistic, arcade: `${realistic}-${physicsOf(track, sim, 'arcade')}` };
 }
 
 /** The state after a short scripted drive depends on every constant of the simulation that matters. */
-function physicsOf(track: Track, sim: VehicleSim): string {
+function physicsOf(track: Track, sim: VehicleSim, drive: DriveMode): string {
   const own = sim.getAssists();
-  sim.setAssists(PROBE_ASSISTS);
+  sim.setAssists({ ...PROBE_ASSISTS, drive });
   sim.reset({ s: track.gridS, d: 0, speed: 20 });
   for (let i = 0; i < 1.5 / SIM_DT; i++) sim.step(PROBE[Math.floor(i / 45) % PROBE.length]!);
   // A stick goes through steering code of its own.
   for (let i = 0; i < 0.75 / SIM_DT; i++) sim.step(STICK_PROBE[Math.floor(i / 30) % STICK_PROBE.length]!);
-  sim.setAssists(own);
-  return hashState(sim.state);
+  // What Arcade has of its own shows in a slide.
+  if (drive === 'arcade') {
+    sim.reset({ s: track.gridS, d: 0, speed: 20 });
+    for (let i = 0; i < 2.5 / SIM_DT; i++) sim.step(SLIDE_PROBE[Math.floor(i / 60) % SLIDE_PROBE.length]!);
+  }
+  const hash = hashState(sim.state);
+  sim.setAssists({ drive: 'realistic', ...own });
+  sim.drainEvents([]);
+  return hash;
 }
 
 const probe = (steer: number, throttle: number, brake: number): Controls => ({
@@ -38,6 +55,7 @@ const STICK_PROBE = [
   { ...probe(0.6, 0.8, 0), analog: true },
   { ...probe(-0.4, 0, 0.3), analog: true },
 ];
+const SLIDE_PROBE = [{ ...probe(1, 0, 0), handbrake: 1 }, probe(0, 1, 0), probe(-1, 1, 0), probe(1, 0.5, 0), probe(0, 0, 0)];
 const PROBE_ASSISTS: Assists = {
   abs: true,
   tractionControl: true,
@@ -76,6 +94,8 @@ interface Saved {
   version: 1;
   key: string;
   sectors: (number | null)[];
+  /** Best drift total of a lap, and the rules it was counted by. Only in Arcade. */
+  drift?: { points: number; rules: string };
   lap: {
     time: number;
     sectors: number[];
@@ -86,10 +106,18 @@ interface Saved {
   } | null;
 }
 
-/** The player's best lap and sectors, and their copy in localStorage. */
+/** Every car has records of its own: `power` is that of the engine, horsepower. */
+export interface RecordsOf {
+  readonly drive: DriveMode;
+  readonly power: number;
+}
+
+/** The player's best lap, sectors and drift total with one car, and their copy in localStorage. */
 export class Records {
   readonly best: BestTimes;
   lap: BestLap | null = null;
+  /** Most drift points in one lap; null in 'realistic', and before there are any. */
+  drift: number | null = null;
   private readonly name: string;
 
   constructor(
@@ -97,10 +125,11 @@ export class Records {
     track: Track,
     private readonly key: string,
     sectorCount: number,
-    /** Engine power, horsepower: every one has records of its own. */
-    power: number = POWER.standard,
+    { drive, power }: RecordsOf = { drive: 'realistic', power: POWER.standard },
   ) {
-    this.name = `night-pass.best.${track.id}` + (power === POWER.standard ? '' : `.${power}hp`);
+    // The Realistic car keeps the names from before there were drive modes, and with them what was saved then.
+    this.name =
+      `night-pass.best.${track.id}` + (drive === 'arcade' ? '.arcade' : '') + (power === POWER.standard ? '' : `.${power}hp`);
     this.best = {
       lap: null,
       sectors: new Array(sectorCount).fill(null),
@@ -136,6 +165,7 @@ export class Records {
 
   clear(): void {
     this.lap = null;
+    this.drift = null;
     this.best.lap = null;
     this.best.lapSectors = null;
     this.best.clip = null;
@@ -154,6 +184,7 @@ export class Records {
       version: 1,
       key: this.key,
       sectors: this.best.sectors,
+      ...(this.drift === null ? {} : { drift: { points: this.drift, rules: SCORE_RULES } }),
       lap: lap && {
         time: lap.time,
         sectors: lap.sectors,
@@ -185,6 +216,7 @@ export class Records {
       if (saved.sectors.length === this.best.sectors.length) {
         this.best.sectors.splice(0, saved.sectors.length, ...saved.sectors);
       }
+      if (saved.drift?.rules === SCORE_RULES) this.drift = saved.drift.points;
       if (!saved.lap) return;
       const { time, sectors, clip, trace, path, replay } = saved.lap;
       this.setLap({
