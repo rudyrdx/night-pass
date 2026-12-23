@@ -120,7 +120,7 @@ export function plan(quick: boolean, mode: Mode, same: number): Job[] {
     if (mode === 'arcade') bend(p, 'tidy', 'perfect', true, 'full');
   }
   // The bend and the engine with which a slide along the wall once beat tidy driving.
-  if (!quick) for (const aim of ['tidy', 'tidyWall', 'slideWall'] as const) bend(named('mountain R60')[0]!, aim, 'perfect', true, undefined, 250);
+  if (!quick) for (const aim of ['tidy', 'slide', 'tidyWall', 'slideWall'] as const) bend(named('mountain R60')[0]!, aim, 'perfect', true, undefined, 250);
   // 8 something left for good hands
   for (const p of quick ? named('mountain R45', 'city R42') : named('mountain R50 99', 'mountain R45', 'mountain R40', 'mountain R16', 'city R42', 'city R14 90')) {
     for (const hands of quick ? (['ordinary', 'practised'] as const) : (['ordinary', 'practised', 'perfect'] as const)) bend(p, 'score', hands, true);
