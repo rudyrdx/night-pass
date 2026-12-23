@@ -61,10 +61,28 @@ export interface Controls {
   analog: boolean;
 }
 
+/**
+ * Which car is driven. 'realistic' is the simulated car with its standard aids. 'arcade' is the same car
+ * with handling made for drifting: easy to get sideways, easy to hold there, hard to do perfectly.
+ */
+export type DriveMode = 'realistic' | 'arcade';
+export const DRIVE_MODES: readonly DriveMode[] = ['arcade', 'realistic'];
+
+/** Who changes gear. In 'automatic' the gearbox does (`Assists.autoShift` true); in 'manual' only the shift keys do. */
+export type GearMode = 'automatic' | 'manual';
+export const GEAR_MODES: readonly GearMode[] = ['automatic', 'manual'];
+
 export interface Assists {
+  /**
+   * Which car is simulated. Missing means 'realistic'. In 'arcade' the sim uses its own handling and takes no
+   * notice of `abs`, `tractionControl`, `stability`, `steeringHelp` and `driftAssist`; `autoShift` and
+   * `autoClutch` count in both.
+   */
+  drive?: DriveMode;
   abs: boolean;
   tractionControl: boolean;
   stability: boolean;
+  /** The gear mode: true is 'automatic', false is 'manual'. */
   autoShift: boolean;
   autoClutch: boolean;
   /** 0..1: how much counter-steer / spin-prevention help keyboard steering gets. */
