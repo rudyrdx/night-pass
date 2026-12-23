@@ -1,4 +1,5 @@
-// Does the demo work on a phone, as far as an emulated one can tell? And does a computer still get the game?
+// Does the live demo (what a visitor gets when the recorded film cannot be loaded) work on a phone, as far as an
+// emulated one can tell? And does a computer still get the game?
 //   node tools/demo/phone.mjs <url of a built copy> [--out <folder for screenshots>] [--only phone,iphone,...]
 // For example, after building with NP_BASE=night-pass into <root>/night-pass:
 //   node tools/qa/serve.mjs <root> 5218     and     node tools/demo/phone.mjs http://127.0.0.1:5218/night-pass/
@@ -54,6 +55,9 @@ const soundNeeds = (rule) => {
 async function run(name, device, query, steps, before, expected = /^$/, sound = 'ever') {
   if (only && !only.includes(name)) return;
   const context = await chrome.browser.newContext(device);
+  // The demo is a recorded film now, and the game drives itself only when the film cannot be had. These cases are
+  // about that second way, so the films are kept away here. The film itself is checked by tools/demo-video/play-check.mjs.
+  await context.route((url) => /\/releases\/download\/|\/demo-video\//.test(url.href), (route) => route.abort('aborted'));
   await context.addInitScript(soundNeeds, sound);
   if (before) await context.addInitScript(before);
   const page = await context.newPage();
