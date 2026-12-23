@@ -13,7 +13,7 @@ This is an early play-test build. Please [say how it went](#feedback).
 ## What it needs
 
 - **A desktop browser with WebGPU.** It has only been run in Chrome on Windows. A current Edge should work too; nothing else has been tried. A browser without a working WebGPU graphics card gets a message saying the game cannot run there.
-- **Phones and tablets get a demo, not the game.** Opening the link on a phone offers the two maps and then shows the game driving itself, drifting round a full lap, at the lowest quality. It has only been tried with phone emulation in desktop Chrome, never on a real phone, and it downloads about 40 MB once a map is chosen. On a computer, "Watch demo" on the standby screen, or `?demo=1` in the address, shows the same lap.
+- **Phones and tablets get a demo, not the game.** Opening the link on a phone offers the two maps and then plays a recorded film of the game drifting round a full lap (a lighter 60 frames-a-second file on phones; `?video=hq` asks for the 120 frames-a-second one, which is about 450 MB). If the film cannot be loaded, the game drives itself live instead, at the lowest quality; `?demo=live` asks for that directly. It has only been tried with phone emulation in desktop Chrome, never on a real phone, and it downloads about 40 MB once a map is chosen. On a computer, "Watch demo" on the standby screen, or `?demo=1` in the address, shows the same lap.
 - **A graphics card around an NVIDIA GTX 1060 6 GB.** It is designed for that card at 1920x1080 and 72 frames a second. Whether it reaches that has not been measured properly yet.
 
 If it runs slowly, try https://rudyrdx.github.io/night-pass/?quality=low, which leaves out some shadows and reflections.

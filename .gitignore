@@ -15,3 +15,6 @@ tools/lead/recover_notes.py
 tools/lead/recover_notes_detail.py
 tools/lead/restore_notes.py
 tools/realism/grab.mjs
+
+# Rendered demo videos: hundreds of megabytes, published as release files instead.
+/demo-video/

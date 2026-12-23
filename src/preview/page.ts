@@ -41,7 +41,7 @@ export function showChoices(pick: (map: string) => void): void {
     }, chars(['> ', 'dim'], name));
   });
   const page = show(
-    el('p', '', 'A wet road at night. Pick one and the car drives itself, live in this browser. To drive it yourself, open this page on a computer.'),
+    el('p', '', 'A wet road at night. Pick one and watch the car go round, sideways. To drive it yourself, open this page on a computer.'),
     el('nav', '', ...choices),
     el(
       'footer',

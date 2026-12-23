@@ -1,0 +1,49 @@
+/* The demo as a film: over everything, in the game's own frame, with the camera's text on top. */
+.pv-film {
+  --char: clamp(20px, min(3.1vh, 2.4vw), 68px);
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden;
+  background: #000;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pv-film video { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* Fill a screen of nearly the same shape: what is cut off above and below is the roof and the bottom of the dash. */
+@media (min-aspect-ratio: 3/2) and (max-aspect-ratio: 9/4) {
+  .pv-film video { object-fit: cover; }
+}
+.pv-film [hidden] { display: none; }
+.pv-film .np-chars { display: block; height: var(--char); margin-left: calc(var(--char) * -3 / 17); }
+.pv-text { position: absolute; left: max(3.4vw, env(safe-area-inset-left)); top: max(3.4vh, env(safe-area-inset-top)); pointer-events: none; }
+.pv-text > div { display: flex; align-items: center; }
+.pv-lamp {
+  width: calc(var(--char) * 0.3);
+  height: calc(var(--char) * 0.3);
+  margin: 0 calc(var(--char) * 0.45) 0 calc(var(--char) * 0.55);
+  border-radius: 50%;
+  background: #e0402e;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.7);
+  animation: pv-blink 1s steps(1) infinite;
+}
+@keyframes pv-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .pv-lamp { animation: none; }
+}
+.pv-film button {
+  --char: clamp(16px, min(2.5vh, 1.4vw), 56px);
+  position: absolute;
+  right: max(3.4vw, env(safe-area-inset-right));
+  bottom: max(3.4vh, env(safe-area-inset-bottom));
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  opacity: 0.8;
+}
+.pv-film button:is(:hover, :focus-visible) { opacity: 1; filter: brightness(1.4); }
+.pv-film button::after { content: ''; position: absolute; inset: -14px -18px; } /* Room for a thumb. */
+.pv-film :focus-visible { outline: 0; }
