@@ -196,7 +196,17 @@ export function playFilm(map: string, options: FilmOptions): Film {
 
   document.body.append(layer);
   write();
-  load();
+  // A film started by the address alone (?demo=1) can begin before the device has answered which
+  // version it can play, and would then get the light one. Wait for the answer. A film started by
+  // a tap must not wait: the browser would no longer count the tap, and there would be no sound.
+  if (options.tapped) load();
+  else {
+    void versionReady.then(() => {
+      if (over) return;
+      shown = version;
+      load();
+    });
+  }
 
   return {
     video,
