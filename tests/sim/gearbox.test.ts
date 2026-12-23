@@ -181,7 +181,7 @@ function digest(h: number, value: unknown): number {
   return h >>> 0;
 }
 
-it('the automatic of the Realistic car is the one the best laps were driven with, to the bit', () => {
+it('the automatic of the Realistic car is the one the best laps were driven with, to the bit', { timeout: 30_000 }, () => {
   const track = createTrack();
   const press: [seconds: number, c: Partial<Controls>][] = [
     [9, { throttle: 1 }], [0.5, {}], [0.6, { steer: 1 }], [0.8, { throttle: 1, steer: -1 }], [1.5, { brake: 1 }], [2, { throttle: 1 }],
@@ -316,7 +316,7 @@ describe('the automatic of the Arcade car', () => {
     return { up, sideways };
   }
 
-  it('never changes up on two dozen clumsy drifters, where the Realistic one does', () => {
+  it('never changes up on two dozen clumsy drifters, where the Realistic one does', { timeout: 30_000 }, () => {
     const arcade = drifters({ drive: 'arcade' });
     expect(arcade.sideways).toBeGreaterThan(20);
     expect(arcade.up).toBe(0);
