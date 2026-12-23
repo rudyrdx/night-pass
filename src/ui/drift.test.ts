@@ -95,13 +95,13 @@ describe('the drift score line', () => {
     const { drift, lapEnd, read, wait } = setUp();
     drift.best = 9100;
     lapEnd({ drive: 'arcade', drift: { points: 8420, isBest: false } });
-    expect(read()).toBe('Lap    8,420  Best 9,100');
+    expect(read()).toBe('Total  8,420  Best 9,100');
     wait(3.9);
     expect(read()).not.toBe('');
     wait(0.2);
     expect(read()).toBe('');
     lapEnd({ drive: 'arcade', drift: { points: 9300, isBest: true } });
-    expect(read()).toBe('Lap    9,300  Best');
+    expect(read()).toBe('Total  9,300  Best');
   });
   it('is gone after a restart, and says nothing about slides worth nothing or laps of others', () => {
     const { end, lapEnd, line, read } = setUp();
@@ -111,6 +111,7 @@ describe('the drift score line', () => {
     end(false, 0.2);
     expect(read()).toBe('');
     lapEnd({ driver: 'autopilot', drift: { points: 100, isBest: false } });
+    lapEnd({ drift: { points: 0, isBest: false } });
     lapEnd({ drift: null });
     lapEnd({});
     expect(read()).toBe('');
@@ -156,7 +157,7 @@ describe('the stand-in game', () => {
   };
   it('goes through every state of the line in Arcade', () => {
     const { game, seen, laps } = play('arcade');
-    expect([...seen].sort()).toEqual(['', 'Drift', 'Drift x', 'Kept x', 'Lap Best', 'Lost']);
+    expect([...seen].sort()).toEqual(['', 'Drift', 'Drift x', 'Kept x', 'Lost', 'Total Best']);
     expect(laps.map((l) => l.drift!.isBest)).toEqual([true, false]);
     expect(laps[0]!.drift!.points).toBe(game.drift.best);
     expect(game.targets).toEqual([]);

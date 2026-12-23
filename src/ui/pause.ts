@@ -4,6 +4,7 @@
  * is a real form element, so Tab, the mouse and screen readers work as well.
  * A controller moves the same cursor.
  */
+import type { DriveMode } from '../core/types';
 import type { LapResult } from '../game/api';
 import { driveOf, POWER } from '../game/car';
 import type { PadLevels } from '../input';
@@ -19,7 +20,7 @@ import type { Row } from './settings';
 import { buttonStop, settingStop, type Stop } from './stops';
 import { targetRows } from './targets';
 
-/** Laps listed. */
+/** Laps listed, of each drive mode. */
 const LAPS_KEPT = 5;
 const NO_TIME = '-:--.--';
 
@@ -116,17 +117,18 @@ export function createPause(opts: PauseOptions): PausePanel {
   element.setAttribute('aria-label', 'Paused');
   element.hidden = true;
 
-  /** The last laps. Where one has drift points there are two columns, the second under the other values. */
-  function lapList(): Run[][] {
-    const own = (l: LapResult) => (l.power === POWER.standard ? '' : `  ${horsepower(l.power)}`);
-    if (!laps.some((l) => l.drift)) return laps.map((l) => [[`Lap ${l.number}`.padEnd(16), 'dim'], clock(l.time, 2), own(l)]);
+  /** The last laps in the car on the road. In Arcade there are two columns, the second under the other values. */
+  function lapList(drive: DriveMode): Run[][] {
+    const own = laps.filter((l) => driveOf(l) === drive);
+    const power = (l: LapResult) => (l.power === POWER.standard ? '' : `  ${horsepower(l.power)}`);
+    if (drive !== 'arcade' || own.length === 0) return own.map((l) => [[`Lap ${l.number}`.padEnd(16), 'dim'], clock(l.time, 2), power(l)]);
     return [
       [['       Time     Drift', 'dim']],
-      ...laps.map((l): Run[] => [
+      ...own.map((l): Run[] => [
         [`Lap ${l.number}`.padEnd(7), 'dim'],
         `${clock(l.time, 2)}  `,
         (l.drift ? points(l.drift.points) : '-').padEnd(6),
-        own(l),
+        power(l),
       ]),
     ];
   }
@@ -158,7 +160,7 @@ export function createPause(opts: PauseOptions): PausePanel {
       targetRows(game.standardBest.lap, game.targets).map(({ target, beaten }) =>
         line(target?.name ?? '------', time(target?.time ?? null), beaten ? FULL : EMPTY),
       ),
-      lapList(),
+      lapList(drive),
     ];
     const text = JSON.stringify(blocks);
     if (text === written) return;
@@ -258,7 +260,8 @@ export function createPause(opts: PauseOptions): PausePanel {
     lap(result) {
       if (!result.valid || result.driver !== 'player') return;
       laps.unshift(result);
-      laps.length = Math.min(laps.length, LAPS_KEPT);
+      const same = laps.filter((l) => driveOf(l) === driveOf(result));
+      if (same.length > LAPS_KEPT) laps.splice(laps.indexOf(same.at(-1)!), 1);
     },
   };
 }

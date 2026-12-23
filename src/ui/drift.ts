@@ -28,7 +28,7 @@ const NOTHING: readonly Run[] = [];
 
 export function createDriftLine(game: UiGame): DriftLine {
   const now = () => game.frame.env.time;
-  let word: 'kept' | 'lost' | 'lap' | null = null;
+  let word: 'kept' | 'lost' | 'total' | null = null;
   let said: readonly Run[] = NOTHING;
   let since = -Infinity;
   let live: readonly Run[] = NOTHING;
@@ -47,7 +47,7 @@ export function createDriftLine(game: UiGame): DriftLine {
       if (driveOf(game.lap) !== 'arcade') return NOTHING;
       const age = now() - since;
       if (word && (age < WORD_LEAST || !drift.active)) {
-        if (age < (word === 'lap' ? LAP_SECONDS : WORD_SECONDS)) return said;
+        if (age < (word === 'total' ? LAP_SECONDS : WORD_SECONDS)) return said;
         // The next slide can still be linked to this one: that stays in sight for as long as it is true.
         if (word === 'kept' && drift.chain > 1) return said;
       }
@@ -72,9 +72,9 @@ export function createDriftLine(game: UiGame): DriftLine {
           break;
         case 'lapEnd': {
           const { drift } = e.result;
-          if (!drift || e.result.driver !== 'player') break;
+          if (!drift || drift.points < 1 || e.result.driver !== 'player') break;
           const { best } = game.drift;
-          say('lap', label('Lap') + sum(drift.points), drift.isBest ? '  Best' : [best === null ? '' : `  Best ${points(best)}`, 'dim']);
+          say('total', label('Total') + sum(drift.points), drift.isBest ? '  Best' : [best === null ? '' : `  Best ${points(best)}`, 'dim']);
           break;
         }
         case 'restart':
