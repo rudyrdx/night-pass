@@ -142,12 +142,14 @@ export const STICK = {
   over: 0.62,
   trigger: 0.5,
   use: 0.25,
-  /** For so many seconds at 60 km/h and below, and at 110; not above `top`, m/s. */
-  wait: 0.15,
-  waitFast: 0.4,
+  /** For so many seconds at `over`, and from `firm` on, where he means it; `waitFast` more at 110 km/h; not above `top`, m/s. */
+  firm: 0.92,
+  wait: 0.35,
+  waitFirm: 0.1,
+  waitFast: 0.2,
   top: 36,
-  /** The tail leans out first for so long at `over`, not at all with the stick right over. */
-  lean: 0.5,
+  /** The tail leans out first for so long at `over`, and not at all from `firm` on: a hard corner on the tyres stays possible. */
+  lean: 1.1,
   /** After a lift, and with a tap of the handbrake: how long, how far. */
   lift: 0.12,
   hand: 0.2,
@@ -289,6 +291,11 @@ export class Slide {
     this.quiet = Math.max(0, this.quiet - dt);
   }
 
+  /** How little a stick that is over far enough is over, 0..1. */
+  private gentle(c: Controls): number {
+    return clamp((STICK.firm - Math.abs(c.steer)) / (STICK.firm - STICK.over), 0, 1);
+  }
+
   /** Which way a slide is asked for, 0 for none. */
   private asked(c: Controls, v: SlideInput): number {
     const S = SLIDE;
@@ -304,7 +311,7 @@ export class Slide {
         return side;
       }
       const slow = clamp((v.speed - 16.7) / 13.9, 0, 1);
-      const wait = c.analog ? STICK.wait + (STICK.waitFast - STICK.wait) * slow : S.powerKey + (S.powerKeyFast - S.powerKey) * slow;
+      const wait = c.analog ? STICK.waitFirm + (STICK.wait - STICK.waitFirm) * this.gentle(c) + STICK.waitFast * slow : S.powerKey + (S.powerKeyFast - S.powerKey) * slow;
       if (this.both > wait && v.use > (c.analog ? STICK.use : S.use) && v.speed > S.askPower && v.speed < (c.analog ? STICK.top : S.askPowerTop)) return side;
     }
     // The tail is out already, for whatever reason, and the foot is down.
@@ -336,7 +343,7 @@ export class Slide {
         this.side = side;
         this.age = this.edge = this.key = 0;
         this.lean = this.both > 0 && this.pulled > S.handWait ? S.leanTime : 0;
-        if (c.analog) this.lean *= (STICK.lean / S.leanTime) * clamp((1 - Math.abs(c.steer)) / (1 - STICK.over), 0, 1);
+        if (c.analog && this.lean > 0) this.lean = STICK.lean * this.gentle(c);
         this.latched = this.pulled < S.handWait;
         this.swapping = this.spent = false;
         this.thrown = 0;
