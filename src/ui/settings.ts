@@ -57,7 +57,7 @@ function gearNote(mode: GearMode, hints?: Pick<Hints, 'shifts'>): string {
 export function createSettings(
   game: UiGame,
   store: Store,
-  { map, look }: Pick<UiOptions, 'map' | 'look'> = {},
+  { map, look, demo }: Pick<UiOptions, 'map' | 'look' | 'demo'> = {},
   hints?: Pick<Hints, 'shifts'>,
 ): Row[] {
   const level = (
@@ -84,6 +84,8 @@ export function createSettings(
   const own = (id: 'masterVolume' | 'musicVolume' | 'cameraShake', label: string): Row =>
     level(id, label, () => game.settings[id], (value) => game.setSettings({ [id]: value }));
 
+  /** A choice about the car that is not on the road yet. The demo has a car of its own: there nothing waits. */
+  const waits = (waiting: boolean) => waiting && !demo?.on;
   const setDrive = (drive: DriveMode) => game.setAssists({ drive });
   const setGears = (mode: GearMode) => game.setAssists({ autoShift: mode === 'automatic' });
   setDrive(DRIVE_MODES.find((m) => m === store.get('driveMode')) ?? 'arcade');
@@ -117,7 +119,7 @@ export function createSettings(
       },
       note() {
         const mode = driveOf(game.settings.assists);
-        return mode === driveOf(game.lap) ? DRIVE_NOTES[mode] : WAITS;
+        return waits(mode !== driveOf(game.lap)) ? WAITS : DRIVE_NOTES[mode];
       },
     },
     {
@@ -145,7 +147,7 @@ export function createSettings(
         game.setSettings({ enginePower: powerOf(value) });
         store.set('enginePower', powerOf(value));
       },
-      note: () => (game.settings.enginePower === game.lap.power ? '' : WAITS),
+      note: () => (waits(game.settings.enginePower !== game.lap.power) ? WAITS : ''),
     },
     ...mapRow(map),
   ];

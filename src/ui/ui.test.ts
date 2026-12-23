@@ -270,7 +270,7 @@ describe('drive mode and gear mode in words', () => {
 });
 
 describe('drive mode, gear mode and engine power', () => {
-  const setUp = (stored: Record<string, unknown> = {}, shifts = { up: 'E', down: 'Q' }) => {
+  const setUp = (stored: Record<string, unknown> = {}, shifts = { up: 'E', down: 'Q' }, demo?: { on: boolean }) => {
     const saved = new Map(Object.entries(stored));
     const store = { get: (k: string) => saved.get(k), set: (k: string, v: unknown) => void saved.set(k, v) };
     const assists = { abs: true, tractionControl: true, stability: false, autoShift: true, autoClutch: true, steeringHelp: 0.6 };
@@ -282,7 +282,7 @@ describe('drive mode, gear mode and engine power', () => {
       setAssists: (a: object) => void Object.assign(settings.assists, a),
       setSettings: (s: object) => void Object.assign(settings, s),
     } as unknown as UiGame;
-    const rows = createSettings(game, store, {}, { shifts: () => shifts });
+    const rows = createSettings(game, store, { demo: demo as UiOptions['demo'] }, { shifts: () => shifts });
     lap.drive = settings.assists.drive; // As at the start: the car on the road is the one chosen.
     const choice = (id: string) => {
       const row = rows.find((r) => r.id === id);
@@ -336,6 +336,15 @@ describe('drive mode, gear mode and engine power', () => {
     expect(power.note!()).toBe('');
     settings.enginePower = 200;
     expect(power.note!()).toBe('From the next restart');
+  });
+  it('does not talk about a restart while the demo shows a car of its own', () => {
+    const demo = { on: true };
+    const { drive, power, lap, settings } = setUp({}, undefined, demo);
+    lap.drive = 'realistic';
+    settings.enginePower = 200;
+    expect([drive.note!(), power.note!()]).toEqual(['Easy drifts, for points', '']);
+    demo.on = false;
+    expect([drive.note!(), power.note!()]).toEqual(['From the next restart', 'From the next restart']);
   });
   it('keeps the notes short enough for the column, whatever the shift buttons are called', () => {
     const note = (up: string, down: string) => {
