@@ -67,15 +67,15 @@ export const SLIDE = {
 
   /** Degrees; the share of the grip that bends the way at that angle; the share that slows the car. */
   angles: [0, 5, 10, 15, 25, 34, 45, 55, 65, 80, 95],
-  bite: [0, 0.2, 0.42, 0.6, 0.78, 0.88, 1, 1.08, 1.1, 1, 0.8],
+  bite: [0, 0.2, 0.4, 0.57, 0.72, 0.8, 0.96, 1.06, 1.1, 1, 0.8],
   /** The same with the throttle up: tighter, until the slide is nearly closed. */
-  biteIdle: [0, 0.1, 0.28, 0.5, 0.97, 1.05, 1.06, 1.1, 1.1, 1, 0.8],
+  biteIdle: [0, 0.1, 0.3, 0.6, 0.97, 1.03, 1.06, 1.1, 1.1, 1, 0.8],
   scrub: [0, 0.1, 0.17, 0.21, 0.27, 0.35, 0.44, 0.55, 0.74, 1, 1.1],
   /** Turning in with the front wheels at a small angle costs what it costs on the tyres. */
   scrubKey: 0.12,
   /** What the keys and the foot do to the line at once. */
   biteKey: 0.9,
-  biteOpen: 0.15,
+  biteOpen: 0.2,
   biteShut: 0.25,
   /** The engine brakes. */
   idle: 0.1,

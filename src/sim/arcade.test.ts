@@ -1,0 +1,317 @@
+/** The Arcade car: how a slide is asked for, what the keys do in it, how it ends, and what it must not touch. */
+import { describe, expect, it } from 'vitest';
+import type { Assists, Controls, Track, VehicleSim } from '../core/types.ts';
+import { createVehicleSim } from './index.ts';
+import { events, finite, keys, run, slideAngle, yawRate } from '../../tests/sim/probe.ts';
+import { straight } from '../../tests/sim/tracks.ts';
+
+const WET = 0.75;
+const DEG = 180 / Math.PI;
+const ARCADE: Partial<Assists> = { drive: 'arcade' };
+
+function car(kmh: number, o: { grip?: number; hp?: number; track?: Track; aids?: Partial<Assists> } = {}): { sim: VehicleSim; c: Controls } {
+  const sim = createVehicleSim(o.track ?? straight({ grip: o.grip ?? WET }), { assists: o.aids ?? ARCADE, power: o.hp });
+  sim.reset({ s: 0, d: 0, speed: kmh / 3.6 });
+  return { sim, c: keys() };
+}
+/** Slide angle in degrees, + = the slide of a right-hand bend. */
+const slide = (sim: VehicleSim): number => -slideAngle(sim) * DEG;
+const speed = (sim: VehicleSim): number => Math.hypot(sim.state.velocity[0], sim.state.velocity[2]);
+const course = (sim: VehicleSim): number => Math.atan2(sim.state.velocity[0], -sim.state.velocity[2]) * DEG;
+
+/** Turn in, tap the handbrake, let go of the steering: throttle down and nothing else. */
+function sliding(kmh: number, side: 1 | -1 = 1, seconds = 1.5, o: Parameters<typeof car>[1] = {}): { sim: VehicleSim; c: Controls } {
+  const { sim, c } = car(kmh, o);
+  c.throttle = 1;
+  run(sim, 0.5 + seconds, c, (t) => {
+    c.steer = t < 0.5 ? side : 0;
+    c.handbrake = t > 0.15 && t < 0.35 ? 1 : 0;
+  });
+  return { sim, c };
+}
+
+describe('getting in', () => {
+  it.each([50, 80, 110])('a tap of the handbrake while turning in, at %i km/h, to either side', (kmh) => {
+    for (const side of [1, -1] as const) expect(slide(sliding(kmh, side, 1).sim) * side).toBeGreaterThan(25);
+  });
+
+  it.each([50, 80, 110])('lifting off and turning in hard, at %i km/h', (kmh) => {
+    const { sim, c } = car(kmh);
+    run(sim, 2, c, (t) => {
+      c.throttle = t < 0.4 || t > 1 ? 1 : 0;
+      c.steer = t > 0.45 && t < 1.2 ? -1 : 0;
+    });
+    expect(slide(sim)).toBeLessThan(-25);
+  });
+
+  it.each([80, 130, 400])('full throttle out of a slow bend, with %i hp', (hp) => {
+    const { sim, c } = car(50, { hp });
+    c.steer = 1;
+    const at = run(sim, 4, c, (t) => {
+      c.throttle = t < 0.8 ? 0 : 1;
+      return slide(sim) > 20;
+    });
+    expect(at - 0.8).toBeLessThan(2);
+  });
+
+  it('is asked for, never given: braking into a bend, a tap at speed and short presses stay on the tyres', () => {
+    const { sim, c } = car(90);
+    let most = 0;
+    run(sim, 8, c, (t) => {
+      c.brake = t < 1 ? 1 : 0;
+      c.steer = t > 0.5 && t < 1.8 ? 1 : t > 2.5 && (t * 2) % 1 < 0.4 ? 1 : 0;
+      c.throttle = t > 1.5 ? 1 : 0;
+      most = Math.max(most, Math.abs(slide(sim)));
+    });
+    expect(most).toBeLessThan(9);
+  });
+
+  it('lets go of a tail that leans out when the key is eased in time', () => {
+    const { sim, c } = car(45);
+    c.steer = 1;
+    c.throttle = 1;
+    const at = run(sim, 3, c, () => slide(sim) > 7);
+    expect(at).toBeLessThan(1.6);
+    c.steer = 0;
+    let most = 0;
+    run(sim, 1.5, c, () => void (most = Math.max(most, slide(sim))));
+    expect(most).toBeLessThan(14);
+    expect(Math.abs(slide(sim))).toBeLessThan(3);
+  });
+});
+
+describe('in the slide', () => {
+  it.each([50, 70, 90])('throttle down and no key: angle, speed and arc stay as they are, at %i km/h', (kmh) => {
+    const { sim, c } = sliding(kmh, 1, 2);
+    const v = speed(sim);
+    let [low, high] = [90, 0];
+    run(sim, 4, c, () => {
+      low = Math.min(low, slide(sim));
+      high = Math.max(high, slide(sim));
+    });
+    expect(low).toBeGreaterThan(28);
+    expect(high).toBeLessThan(40);
+    expect(speed(sim) / v).toBeGreaterThan(0.9);
+    expect(speed(sim) / v).toBeLessThan(1.05);
+  });
+
+  it('the key into the bend opens it, the other closes it, both turn the way at once', () => {
+    const after = (steer: number) => {
+      const { sim, c } = sliding(65);
+      const before = course(sim);
+      c.steer = steer;
+      run(sim, 0.3, c);
+      return { slide: slide(sim), turned: course(sim) - before };
+    };
+    const [none, into, against] = [after(0), after(1), after(-1)];
+    expect(into.slide).toBeGreaterThan(none.slide + 4);
+    expect(against.slide).toBeLessThan(none.slide - 4);
+    expect(into.turned).toBeGreaterThan(none.turned * 1.08);
+    expect(against.turned).toBeLessThan(none.turned * 0.92);
+  });
+
+  it('the throttle up closes it and turns the car tighter while it does', () => {
+    const after = (foot: number) => {
+      const { sim, c } = sliding(70);
+      const before = course(sim);
+      let way = 0;
+      c.throttle = foot;
+      run(sim, 0.6, c, () => void (way += speed(sim) / 120));
+      return { slide: slide(sim), tighter: (course(sim) - before) / way };
+    };
+    expect(after(0).slide).toBeLessThan(after(1).slide - 10);
+    expect(after(0).tighter).toBeGreaterThan(after(1).tighter);
+  });
+
+  it('is comfortable to about 60 degrees; key and throttle held on and on go round', () => {
+    const { sim, c } = sliding(65);
+    c.steer = 1;
+    run(sim, 1.2, c);
+    expect(slide(sim)).toBeGreaterThan(50);
+    expect(slide(sim)).toBeLessThan(64);
+    expect(run(sim, 4, c, () => Math.abs(slide(sim)) > 90)).toBeLessThan(3.9);
+  });
+
+  it('goes over to the other side with the other key and a short lift', () => {
+    for (const kmh of [50, 70, 100]) {
+      const { sim, c } = sliding(kmh);
+      c.steer = -1;
+      const time = run(sim, 2, c, (t) => {
+        c.throttle = t < 0.25 ? 0 : 1;
+        return slide(sim) < -20;
+      });
+      expect(time, `${kmh} km/h`).toBeGreaterThan(0.4);
+      expect(time, `${kmh} km/h`).toBeLessThan(1);
+      c.steer = 0;
+      run(sim, 2, c);
+      expect(slide(sim), `${kmh} km/h`).toBeLessThan(-28);
+    }
+  });
+
+  it('bends its way by the grip there is', () => {
+    const arc = (grip: number) => {
+      const { sim } = sliding(60, 1, 2, { grip });
+      return speed(sim) / yawRate(sim);
+    };
+    expect(arc(0.55)).toBeGreaterThan(arc(0.75) * 1.25);
+    expect(arc(1)).toBeLessThan(arc(0.75) * 0.85);
+  });
+
+  it('does nothing in the air', () => {
+    const { sim, c } = sliding(70, 1, 1.5, { track: straight({ grip: WET, bump: (s) => (s > 35 ? 0 : 1.2) }) });
+    let checked = 0;
+    run(sim, 2, c, () => {
+      if (sim.state.wheels.some((w) => w.grounded)) return;
+      checked++;
+      expect(Math.hypot(sim.state.localAcceleration[0], sim.state.localAcceleration[2])).toBeLessThan(6);
+    });
+    expect(checked).toBeGreaterThan(5);
+  });
+});
+
+describe('ending', () => {
+  it.each([50, 70, 100])('everything released: straight in about a second, no snap the other way, at %i km/h', (kmh) => {
+    const { sim, c } = sliding(kmh);
+    c.throttle = 0;
+    let other = 0;
+    let closed = 0;
+    run(sim, 2.5, c, (t) => {
+      other = Math.max(other, -slide(sim));
+      if (Math.abs(slide(sim)) > 5) closed = t;
+    });
+    expect(closed).toBeGreaterThan(0.5);
+    expect(closed).toBeLessThan(1.6);
+    expect(other).toBeLessThan(4);
+    const before = course(sim);
+    run(sim, 1, c);
+    expect(Math.abs(course(sim) - before)).toBeLessThan(4);
+  });
+
+  it('a swing to the other side that is let go in the middle ends straight', () => {
+    const { sim, c } = sliding(65);
+    c.steer = -1;
+    c.throttle = 0;
+    run(sim, 0.35, c);
+    c.steer = 0;
+    c.throttle = 1;
+    let most = 0;
+    run(sim, 2, c, () => void (most = Math.max(most, -slide(sim))));
+    expect(most).toBeLessThan(16);
+    expect(Math.abs(slide(sim))).toBeLessThan(3);
+  });
+
+  it('comes and goes without a step in the forces', () => {
+    const { sim, c } = car(70);
+    let last = 0;
+    let most = 0;
+    c.throttle = 1;
+    run(sim, 5, c, (t) => {
+      c.steer = t > 0.3 && t < 0.8 ? 1 : 0;
+      c.handbrake = t > 0.45 && t < 0.65 ? 1 : 0;
+      c.throttle = t < 3 ? 1 : 0;
+      const a = sim.state.localAcceleration[0];
+      if (t > 0.1) most = Math.max(most, Math.abs(a - last));
+      last = a;
+    });
+    // A step from nothing to all the grip there is would be 7.5 m/s² in one of these.
+    expect(most).toBeLessThan(1.5);
+  });
+
+  it('a wall ends it, and costs', () => {
+    const { sim, c } = car(70, { track: straight({ grip: WET, wall: 6 }) });
+    c.throttle = 1;
+    let hit = 0;
+    let before = 0;
+    run(sim, 4, c, (t) => {
+      c.steer = t < 0.5 ? 1 : 0;
+      c.handbrake = t > 0.15 && t < 0.35 ? 1 : 0;
+      if (events(sim).some((e) => e.type === 'impact')) hit = t;
+      if (!hit) before = speed(sim);
+      return hit > 0 && t > hit + 1;
+    });
+    expect(hit).toBeGreaterThan(0);
+    expect(speed(sim)).toBeLessThan(before * 0.8);
+  });
+});
+
+describe('what it leaves alone', () => {
+  it('the road: the same keys give the same slide whatever the road says it does', () => {
+    const plain = straight({ grip: WET });
+    const bent: Track = { ...plain, frameAt: (s, out) => ({ ...plain.frameAt(s, out), curvature: 1 / 30, bank: 0.1 }) };
+    const a = sliding(60, 1, 3, { track: plain }).sim;
+    const b = sliding(60, 1, 3, { track: bent }).sim;
+    expect(b.state).toEqual(a.state);
+  });
+
+  it('takes no notice of the old aids', () => {
+    const end = (aids: Partial<Assists>) => structuredClone(sliding(60, 1, 3, { aids: { ...aids, drive: 'arcade' } }).sim.state);
+    const none = end({ abs: false, tractionControl: false, steeringHelp: 0, driftAssist: false, stability: false });
+    expect(end({ abs: true, tractionControl: true, steeringHelp: 1, driftAssist: true, stability: true })).toEqual(none);
+  });
+
+  it('the realistic car: a missing drive mode is the same car, and nothing of the slide is ever in it', () => {
+    const drive = (aids: Partial<Assists>) => {
+      const { sim, c } = car(80, { aids });
+      const path: number[] = [];
+      run(sim, 12, c, (t) => {
+        c.steer = Math.sin(t * 2.1) > 0.3 ? 1 : Math.sin(t * 1.3) < -0.6 ? -1 : 0;
+        c.throttle = Math.sin(t) > -0.5 ? 1 : 0;
+        c.handbrake = t % 4 > 3.8 ? 1 : 0;
+        path.push(...sim.state.position, sim.state.steeringWheelAngle, sim.state.engine.rpm);
+        expect((sim as unknown as { sliding: number }).sliding).toBe(0);
+      });
+      return path;
+    };
+    expect(drive({ drive: 'realistic' })).toEqual(drive({}));
+  });
+
+  it('driving straight and stopping from 160 km/h', () => {
+    const { sim, c } = car(160);
+    c.throttle = 1;
+    let most = 0;
+    run(sim, 3, c, (t) => {
+      c.steer = t > 0.4 && t < 0.6 ? 1 : 0;
+      most = Math.max(most, Math.abs(slide(sim)));
+    });
+    expect(most).toBeLessThan(2);
+    sim.reset({ s: 0, d: 0, speed: 160 / 3.6 });
+    c.throttle = 0;
+    c.brake = 1;
+    run(sim, 10, c, () => sim.state.speed < 0.3);
+    expect(Math.abs(sim.state.position[0])).toBeLessThan(0.5);
+  });
+
+  it('nothing of a slide after a reset, and none after the mode is changed in the middle of one', () => {
+    const { sim, c } = sliding(70);
+    sim.reset({ s: 0, d: 0, speed: 15 });
+    const fresh = car(54);
+    run(sim, 3, c);
+    fresh.c.throttle = 1;
+    run(fresh.sim, 3, fresh.c);
+    expect(sim.state).toEqual(fresh.sim.state);
+
+    const other = sliding(70).sim;
+    other.setAssists({ drive: 'realistic' });
+    run(other, 3, keys());
+    expect(finite(other)).toBe(true);
+    expect(Math.abs(slide(other))).toBeLessThan(5);
+  });
+
+  it('stays a car with any engine and any keys', () => {
+    for (const hp of [80, 400]) {
+      const { sim, c } = car(60, { hp });
+      let i = 0;
+      run(sim, 60, c, () => {
+        if (i++ % 23 === 0) {
+          const q = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1;
+          c.steer = q < 0.4 ? 1 : q < 0.8 ? -1 : 0;
+          c.throttle = (q * 7) % 1 < 0.8 ? 1 : 0;
+          c.handbrake = (q * 13) % 1 < 0.15 ? 1 : 0;
+          c.brake = (q * 17) % 1 < 0.1 ? 1 : 0;
+        }
+        if (!finite(sim)) throw new Error('not a number');
+      });
+      expect(speed(sim)).toBeLessThan(60);
+    }
+  });
+});
