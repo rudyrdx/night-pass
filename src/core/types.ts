@@ -61,10 +61,28 @@ export interface Controls {
   analog: boolean;
 }
 
+/**
+ * Which car is driven. 'realistic' is the simulated car with its standard aids. 'arcade' is the same car
+ * with handling made for drifting: easy to get sideways, easy to hold there, hard to do perfectly.
+ */
+export type DriveMode = 'realistic' | 'arcade';
+export const DRIVE_MODES: readonly DriveMode[] = ['arcade', 'realistic'];
+
+/** Who changes gear. In 'automatic' the gearbox does (`Assists.autoShift` true); in 'manual' only the shift keys do. */
+export type GearMode = 'automatic' | 'manual';
+export const GEAR_MODES: readonly GearMode[] = ['automatic', 'manual'];
+
 export interface Assists {
+  /**
+   * Which car is simulated. Missing means 'realistic'. In 'arcade' the sim uses its own handling and takes no
+   * notice of `abs`, `tractionControl`, `stability`, `steeringHelp` and `driftAssist`; `autoShift` and
+   * `autoClutch` count in both.
+   */
+  drive?: DriveMode;
   abs: boolean;
   tractionControl: boolean;
   stability: boolean;
+  /** The gear mode: true is 'automatic', false is 'manual'. */
   autoShift: boolean;
   autoClutch: boolean;
   /** 0..1: how much counter-steer / spin-prevention help keyboard steering gets. */
@@ -486,6 +504,8 @@ export interface FrameContext {
   camera: CameraState;
   env: EnvState;
   controls: Controls;
+  /** Which car is being driven (`Assists.drive`), written by the game. Missing means 'realistic'. */
+  drive?: DriveMode;
   /**
    * Where the headlights are and how bright, for shaders that react to them
    * (reflective studs, signs, marker posts, light spilling into the cabin).
@@ -636,7 +656,11 @@ export type InputAction =
 
 /** What src/camera returns. Pure maths, no three.js. */
 export interface CameraRig {
-  update(vehicle: VehicleState, pose: Pose, controls: Controls, dt: number, out: CameraState): CameraState;
+  /**
+   * Call once per rendered frame. `drive` is `FrameContext.drive`: in 'arcade' the driver's head turns into a
+   * slide. Missing means 'realistic'.
+   */
+  update(vehicle: VehicleState, pose: Pose, controls: Controls, dt: number, out: CameraState, drive?: DriveMode): CameraState;
   /** Free look from the mouse, radians. */
   look(dxRad: number, dyRad: number): void;
   /**

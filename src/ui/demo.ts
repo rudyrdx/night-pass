@@ -1,7 +1,9 @@
 /**
  * demos/ui.html
- *   ?view=start | drive | split | lap | sectors | practice | pause | gold | credits | bench
+ *   ?view=start | drive | split | lap | sectors | practice | drift | linked | kept | lost | pause | gold | credits | bench
+ *   ?car=realistic  ?gears=manual  as if chosen on the last visit; the lap targets are there only with the first
  *   ?scene=night | tunnel | lamp
+ *   ?hold      the clock stands still, for pictures
  *   ?maps      two maps to choose from (choosing only notes it)
  *   ?look      the tape look slider (blurs the painted backdrop a little)
  *   ?source=https://...  an address for the credits
@@ -47,6 +49,9 @@ const ui = createUI(document.body, game, {
       },
     },
   }),
+  ...((query.has('car') || query.has('gears')) && {
+    storage: { getItem: () => JSON.stringify({ driveMode: query.get('car'), gearMode: query.get('gears') }), setItem() {} },
+  }),
   sourceUrl: query.get('source') ?? '',
   feedbackUrl: query.get('feedback') ?? '',
 });
@@ -60,6 +65,10 @@ if (view !== 'start') {
   else if (view === 'lap') game.seek(3, 0.3);
   else if (view === 'sectors') game.seek(4, 4.3);
   else if (view === 'gold') game.seek(6, 30);
+  else if (view === 'drift') game.seek(2, 6.5);
+  else if (view === 'linked') game.seek(2, 11);
+  else if (view === 'kept') game.seek(2, 8.02);
+  else if (view === 'lost') game.seek(2, 23.55);
   else game.seek(3, 61.3);
   if (view === 'practice') game.respawn();
   if (view === 'pause' || view === 'gold' || view === 'credits') press('Escape');
@@ -94,7 +103,7 @@ requestAnimationFrame(function tick(now) {
     if (e.type === 'pause') (game.paused ? game.resume : game.pause)();
     if (e.type === 'toggleOverlay') game.action(e.type);
   }
-  game.advance(Math.max(0, Math.min(0.1, (now - last) / 1000)));
+  game.advance(query.has('hold') ? 0 : Math.max(0, Math.min(0.1, (now - last) / 1000)));
   last = now;
   requestAnimationFrame(tick);
 });

@@ -4,9 +4,11 @@ import {
   BOUND_ACTIONS,
   HELD_ACTIONS,
   keyLabel,
+  SHIFT_ACTIONS,
   type Bindings,
   type BoundAction,
   type ControlRow,
+  type ShiftAction,
 } from '../input';
 import { chars } from './dom';
 import { WATCH_BUTTON, menuButtons, type UiPad } from './pad';
@@ -49,16 +51,19 @@ export function allControls(table: Bindings, names: Names = {}): Control[] {
 /** Keys whose usual meaning has changed are worth learning before the start. */
 const renamed = (names: Names): BoundAction[] => (['respawn', 'restartLap'] as const).filter((a) => names[a]);
 
+/** Whoever changes gear needs the keys for it before the start. */
+const shifting = (manual: boolean): readonly BoundAction[] => (manual ? SHIFT_ACTIONS : []);
+
 /** The keys that move the car, and the one that leads to the rest. Main key only. */
-export function drivingControls(table: Bindings, names: Names = {}): Control[] {
-  return [...HELD_ACTIONS, ...renamed(names), 'pause' as const]
+export function drivingControls(table: Bindings, names: Names = {}, manual = false): Control[] {
+  return [...HELD_ACTIONS, ...shifting(manual), ...renamed(names), 'pause' as const]
     .filter((a) => table[a].length > 0)
     .map((a) => ({ keys: keyLabel(table[a][0]!, layout), action: names[a] ?? ACTION_LABELS[a] }));
 }
 
 /** The same two lists for the controller. */
-export function padControls(rows: readonly ControlRow[], only: 'all' | 'driving', names: Names = {}): Control[] {
-  const basic = [...HELD_ACTIONS, 'steer', ...renamed(names), 'pause'];
+export function padControls(rows: readonly ControlRow[], only: 'all' | 'driving', names: Names = {}, manual = false): Control[] {
+  const basic = [...HELD_ACTIONS, 'steer', ...shifting(manual), ...renamed(names), 'pause'];
   const own = (r: ControlRow) => (r.action === 'steer' ? undefined : names[r.action]);
   return rows
     .filter((r) => r.keys.length > 0 && own(r) !== null && (only === 'all' || basic.includes(r.action)))
@@ -77,18 +82,33 @@ export interface Hints {
   readonly pad: boolean;
   driving(): Control[];
   all(device?: 'pad' | 'keys'): Control[];
+  /** The keys or buttons that change gear, empty where there is none. */
+  shifts(): { up: string; down: string };
   /** The key or button that leaves a panel. */
   back(): string;
   /** The controller's button that shows the demo instead of starting. Empty when it has none. */
   watch(): string;
 }
 
-export function createHints(bindings: () => Bindings, pad: UiPad | null, inUse: () => boolean, names: Names = {}): Hints {
-  const buttons = (only: 'all' | 'driving') => padControls(pad!.padRows(), only, names);
+export function createHints(
+  bindings: () => Bindings,
+  pad: UiPad | null,
+  inUse: () => boolean,
+  names: Names = {},
+  /** The player changes gear: the short list says how. */
+  manual: () => boolean = () => false,
+): Hints {
+  const buttons = (only: 'all' | 'driving') => padControls(pad!.padRows(), only, names, manual());
+  const main = (action: ShiftAction): string => {
+    if (inUse() && pad) return pad.padRows().find((r) => r.action === action)?.keys[0] ?? '';
+    const code = bindings()[action][0];
+    return code === undefined ? '' : keyLabel(code, layout);
+  };
   return {
     get pad() { return inUse(); },
-    driving: () => (inUse() ? buttons('driving') : drivingControls(bindings(), names)),
+    driving: () => (inUse() ? buttons('driving') : drivingControls(bindings(), names, manual())),
     all: (device = inUse() ? 'pad' : 'keys') => (device === 'pad' && pad ? buttons('all') : allControls(bindings(), names)),
+    shifts: () => ({ up: main('shiftUp'), down: main('shiftDown') }),
     back() {
       return (inUse() && pad?.padButtonName(menuButtons(pad.getPad()?.style).back)) || 'Esc';
     },

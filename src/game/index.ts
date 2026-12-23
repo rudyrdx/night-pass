@@ -16,6 +16,7 @@ import {
   type CameraMount,
   type CameraState,
   type Controls,
+  type DriveMode,
   type FrameContext,
   type GameEvent as CoreGameEvent,
   type GamePhase,
@@ -31,12 +32,14 @@ import {
 import type {
   BestTimes,
   ControlRecording,
+  DriftStatus,
   Driver,
   Game,
   GameDeps,
   GameEvent,
   GameSettings,
   GameStats,
+  LapSpoiler,
   KeyValueStore,
   LapResult,
   LapStatus,
@@ -45,7 +48,8 @@ import type {
   StateRecording,
 } from './api';
 import { Autopilot } from './autopilot';
-import { POWER, powerOf } from './car';
+import { POWER, STANDARD_AIDS, driveOf, powerOf } from './car';
+import { DriftScore, Progress } from './drift';
 import { Environment } from './env';
 import { FixedClock, FrameTimes } from './loop';
 import { PracticeTools, yardOf } from './practice';
@@ -59,7 +63,7 @@ import {
   newControls,
   samplePath,
 } from './recording';
-import { Records, versionKey } from './records';
+import { Records, versionKeys, type RecordsOf } from './records';
 import { FEEL, hitOf, newRumble, rumbleOf } from './rumble';
 import { targetsOf } from './targets';
 import { LapTimer, TRACE_STEP, traceSpeed, traceTime } from './timing';
@@ -79,6 +83,9 @@ const DEFAULT_SETTINGS: Omit<GameSettings, 'assists'> = {
   mist: 0.3,
   enginePower: POWER.standard,
 };
+
+/** What a new player drives. The gear mode is the simulation's own default, automatic. */
+const DEFAULT_DRIVE: DriveMode = 'arcade';
 
 const CAMERA_KEY = 'night-pass.camera';
 
@@ -101,6 +108,9 @@ const CLOSE = 0.5;
 /** This far behind, the ghost of a lap just driven is let back onto the road, seconds. */
 const FALLEN_BEHIND = 0.05;
 
+/** Slower than this the car stands, and another one can be put in its place, m/s. */
+const STANDING = 0.5;
+
 /** The rolling start: this far before the line, or as much of it as is straight. */
 const ROLL_DISTANCE = 120;
 const ROLL_SPEED = 80 / 3.6;
@@ -120,10 +130,9 @@ class NightPass implements Game {
   readonly frame: FrameContext;
   readonly ignition: IgnitionState = { state: 'standby', time: 0 };
   readonly settings: GameSettings;
-  readonly lap: LapStatus;
+  readonly lap: LapStatus & { drive: DriveMode };
   readonly race: RaceState;
   readonly ghost: GhostState = { visible: false, pose: newPose(), brake: 0 };
-  readonly targets: Game['targets'];
   /** The mark, the readout and the bends of a practice map. Null on a map with laps. */
   readonly practice: PracticeTools | null = null;
   phase: 'title' | 'driving' = 'title';
@@ -139,10 +148,10 @@ class NightPass implements Game {
   private readonly frameTimes = new FrameTimes();
   private readonly env: Environment;
   private readonly timer: LapTimer;
-  /** By engine power. `records` are those of the car on the road. */
-  private readonly recordsByPower = new Map<number, Records>();
+  /** By drive mode and engine power. `records` are those of the car on the road. */
+  private readonly recordsByCar = new Map<string, Records>();
   private records: Records;
-  private readonly key: string;
+  private readonly keys: Readonly<Record<DriveMode, string>>;
   private readonly recorder = new ControlRecorder();
   private readonly path = new PathRecorder();
   private readonly controls: Controls = newControls();
@@ -157,11 +166,17 @@ class NightPass implements Game {
   /** A lap shown from its states: the simulation stands still meanwhile, and only its state object is used. */
   private states: StateRecording | null = null;
   private statesTime = 0;
-  /** The player's own assists while a replay uses the recorded ones. */
-  private ownAssists: Assists | null = null;
+  /** The car is lent to a replay, the demo or the autopilot, with their assists. The player's wait in `settings`. */
+  private lent = false;
+
+  /** Only the Arcade car has one; for the other it stays at zero. */
+  private readonly score = new DriftScore();
+  private readonly progress = new Progress();
 
   /** Whose lap this is: once somebody else has driven part of it, it is not the player's. */
   private lapDriver: Driver = 'player';
+  /** And in which car it began: a lap driven partly in each does not count. */
+  private lapDrive: DriveMode = 'realistic';
   /** The best lap was driven just now: its ghost would sit on top of the player. */
   private ghostHeld = false;
   private lapStartStep = 0;
@@ -200,7 +215,6 @@ class NightPass implements Game {
     this.track = track;
     this.sim = sim;
     this.info = sim.info;
-    this.targets = targetsOf(track.id);
     this.window =
       deps.window === undefined ? (typeof window === 'undefined' ? null : window) : deps.window;
     this.minFrameMs = 1000 / (deps.maxFps ?? DEFAULT_MAX_FPS);
@@ -212,9 +226,9 @@ class NightPass implements Game {
       onFinish: (time, sectors) => this.lapFinished(time, sectors),
     });
     sim.setPower?.(POWER.standard);
-    this.key = versionKey(track, sim);
+    this.keys = versionKeys(track, sim);
     this.store = deps.storage === undefined ? browserStorage(this.window) : deps.storage;
-    this.records = this.recordsOf(POWER.standard);
+    this.records = this.recordsOf({ drive: 'realistic', power: POWER.standard });
     this.rollingStart = findRollingStart(track);
     const yard = yardOf(track);
     if (yard) this.practice = new PracticeTools(yard, this.store);
@@ -230,6 +244,7 @@ class NightPass implements Game {
       delta: null,
       clip: 1,
       power: POWER.standard,
+      drive: 'realistic',
     };
     this.race = {
       phase: 'ready',
@@ -253,7 +268,7 @@ class NightPass implements Game {
       ignition: this.ignition,
     };
 
-    this.settings = { ...DEFAULT_SETTINGS, assists: sim.getAssists() };
+    this.settings = { ...DEFAULT_SETTINGS, assists: { ...sim.getAssists(), drive: DEFAULT_DRIVE } };
     // The renderer starts at the scale of its quality level: only a scale that was asked for replaces it.
     const { renderScale: _usual, ...defaults } = DEFAULT_SETTINGS;
     this.setSettings({ ...defaults, ...deps.settings });
@@ -268,16 +283,38 @@ class NightPass implements Game {
   }
 
   get standardBest(): BestTimes {
-    return this.recordsOf(POWER.standard).best;
+    return this.recordsOf({ drive: 'realistic', power: POWER.standard }).best;
   }
 
-  private recordsOf(power: number): Records {
-    let records = this.recordsByPower.get(power);
+  get targets(): Game['targets'] {
+    return this.lap.drive === 'arcade' ? [] : targetsOf(this.track.id);
+  }
+
+  get drift(): DriftStatus {
+    return this.score.status;
+  }
+
+  private recordsOf(car: RecordsOf): Records {
+    const name = `${car.drive} ${car.power}`;
+    let records = this.recordsByCar.get(name);
     if (!records) {
-      records = new Records(this.store, this.track, this.key, this.timer.splitDistance.length + 1, power);
-      this.recordsByPower.set(power, records);
+      records = new Records(this.store, this.track, this.keys[car.drive], this.timer.splitDistance.length + 1, car);
+      this.recordsByCar.set(name, records);
     }
     return records;
+  }
+
+  /** After every change of drive mode or power: from here on it is about the car now on the road. */
+  private carChanged(drive: DriveMode, power: number): void {
+    this.lap.drive = drive;
+    this.lap.power = power;
+    this.frame.drive = drive;
+    const records = this.recordsOf({ drive, power });
+    // A best lap may still be waiting to be written.
+    if (this.saveWaiting && records !== this.records) this.records.save();
+    this.records = records;
+    this.score.status.best = this.practice ? null : records.drift;
+    this.practice?.use(`${this.keys[drive]} ${power}hp`);
   }
 
   get bestPath(): PathRecording | null {
@@ -378,19 +415,44 @@ class NightPass implements Game {
     }
   }
 
-  /** Goes through here, not straight to the sim, so that recordings stay exact. */
+  /**
+   * Goes through here, not straight to the sim, so that recordings stay exact. Another drive mode is another car: a
+   * moving one is not exchanged under the player, the change waits for the next restart as engine power does.
+   */
   setAssists(change: Partial<Assists>): void {
-    this.settings.assists = { ...this.settings.assists, ...change };
-    if (this.ownAssists) {
-      Object.assign(this.ownAssists, change);
-      return;
-    }
-    this.sim.setAssists(change);
-    this.recorder.setAssists(this.sim.getAssists());
+    const aids = change.drive ? STANDARD_AIDS : {};
+    const assists = (this.settings.assists = { ...this.settings.assists, ...aids, ...change });
+    if (this.lent) return;
+    this.useAssists(this.standing ? assists : { ...assists, drive: this.lap.drive });
+  }
+
+  /** At once, whatever the car is doing. */
+  private useAssists(assists: Assists): void {
+    this.sim.setAssists(assists);
+    const now = this.sim.getAssists();
+    this.recorder.setAssists(now);
+    const drive = driveOf(now);
+    if (drive === this.lap.drive) return;
+    this.carChanged(drive, this.lap.power);
+    this.score.reset();
+    this.practice?.placed();
+    this.syncLap();
+  }
+
+  private handBack(): void {
+    if (!this.lent) return;
+    this.lent = false;
+    this.useAssists(this.settings.assists);
+  }
+
+  private get standing(): boolean {
+    const [across, , back] = this.sim.state.localVelocity;
+    return this.phase === 'title' || Math.hypot(across, back) < STANDING;
   }
 
   clearBest(): void {
     this.records.clear();
+    this.score.status.best = null;
     this.syncLap();
   }
 
@@ -400,7 +462,9 @@ class NightPass implements Game {
     if (on) {
       this.autopilot ??= new Autopilot(this.track, this.info);
       this.autopilot.reset();
-    }
+      this.lent = true;
+      this.useAssists(PILOT_ASSISTS);
+    } else this.handBack();
     this.setDriver(on ? 'autopilot' : 'player');
     this.flush();
   }
@@ -421,13 +485,14 @@ class NightPass implements Game {
 
   playReplay(source: ControlRecording | string): void {
     const recording = typeof source === 'string' ? (JSON.parse(source) as ControlRecording) : source;
-    if (recording.version !== 1 || recording.key !== this.key) {
+    if (recording.version !== 1 || recording.key !== this.keys[carOf(recording)]) {
       throw new Error('This recording was made on another version of the track or the car');
     }
     this.start();
     this.endReplay();
-    this.ownAssists = this.sim.getAssists();
-    this.sim.setAssists({ driftAssist: false, ...recording.assists });
+    this.lent = true;
+    // Older recordings know nothing of drive modes, nor of "Drift".
+    this.useAssists({ drive: 'realistic', driftAssist: false, ...recording.assists });
     this.replay = new ControlPlayer(recording);
     this.replayExact = null;
     this.setDriver('replay');
@@ -442,6 +507,8 @@ class NightPass implements Game {
     this.endReplay();
     // From shortly before the line, so that the clock starts at once.
     const from = Math.max(0, recording.lineAt + (recording.lineAt < STATES_LEAD ? recording.duration : 0) - STATES_LEAD);
+    this.lent = true;
+    this.useAssists(PILOT_ASSISTS);
     const { state } = this.sim;
     recording.sample(from, state);
     this.beginRun({ s: state.s, d: state.d, speed: state.speed }, POWER.standard);
@@ -576,7 +643,8 @@ class NightPass implements Game {
     frame.horn = this.deps.input.held?.('horn') ?? false;
     lerpPose(this.before, this.now, alpha, frame.pose);
     this.env.update(this.settings, sim.state.s, dt, this.ignition.state === 'running');
-    this.deps.camera.update(sim.state, frame.pose, this.controls, dt, frame.camera);
+    frame.drive = this.lap.drive;
+    this.deps.camera.update(sim.state, frame.pose, this.controls, dt, frame.camera, frame.drive);
     frame.camera.mount = this.cameraMount;
 
     this.ghost.visible = false;
@@ -631,13 +699,16 @@ class NightPass implements Game {
     }
 
     const seen = this.simEvents.length;
+    const { impacts } = this;
     sim.drainEvents(this.simEvents);
     for (let i = seen; i < this.simEvents.length; i++) {
       if (this.simEvents[i]!.type === 'impact') this.impacts++;
     }
     this.maxScrape = Math.max(this.maxScrape, sim.state.scrape);
     if (this.phase === 'title') return;
+    const touching = this.impacts > impacts || sim.state.scrape > 0;
     if (this.practice) {
+      this.watchDrift(touching);
       this.practice.step(sim.state, SIM_DT);
       this.tellPractice(this.practice);
       if (this.replay?.done) this.finishReplay();
@@ -645,13 +716,23 @@ class NightPass implements Game {
     }
 
     this.clockBefore = timer.time;
+    if (timer.phase === 'running' && this.lap.drive !== this.lapDrive) this.spoilLap('drive');
     timer.step(sim.state.s, SIM_DT);
     if (timer.phase === 'running') {
       this.recordPath(timer.time);
       if (timer.jumped) this.spoilLap('shortcut');
     }
+    this.watchDrift(touching);
     this.syncLap();
     if (this.replay?.done) this.finishReplay();
+  }
+
+  private watchDrift(touching: boolean): void {
+    if (this.lap.drive !== 'arcade') return;
+    const { state } = this.sim;
+    const way = Math.hypot(state.velocity[0], state.velocity[2]) * SIM_DT;
+    const metres = this.practice ? way : this.progress.reach(this.timer.distance, way);
+    if (this.score.step(state, metres, touching, SIM_DT)) this.emit({ type: 'drift', ...this.drift.last! });
   }
 
   /** In place of a simulation step: the recorded lap one step further on. */
@@ -672,15 +753,14 @@ class NightPass implements Game {
         if (op.type === 'respawn') {
           this.placeOnLine(op.to);
         } else {
-          sim.setAssists(op.assists);
-          this.recorder.setAssists(op.assists);
+          this.useAssists(op.assists);
         }
       }
       this.replay.next(controls);
     } else if (this.driver === 'autopilot') {
       const pilot = this.autopilot!;
       if (pilot.stuck) this.goBack();
-      pilot.drive(sim.state, SIM_DT, !sim.getAssists().autoShift, controls);
+      pilot.drive(sim.state, SIM_DT, false, controls);
     } else {
       copyControls(this.deps.input.sample(), controls);
     }
@@ -736,15 +816,14 @@ class NightPass implements Game {
   /** A new run: the recording, the clock and the counters start again from this pose. */
   private beginRun(start: StartPose, power = this.settings.enginePower): void {
     this.sim.setPower?.(power);
-    this.lap.power = this.sim.setPower ? power : POWER.standard;
-    const records = this.recordsOf(this.lap.power);
-    // A best lap may still be waiting to be written.
-    if (this.saveWaiting && records !== this.records) this.records.save();
-    this.records = records;
+    if (!this.lent) this.sim.setAssists(this.settings.assists);
+    this.carChanged(driveOf(this.sim.getAssists()), this.sim.setPower ? power : POWER.standard);
     this.sim.reset(start);
     if (this.phase === 'driving') this.turnKey('running');
     this.recorder.begin(start, this.sim.getAssists());
     this.timer.place(start.s);
+    this.progress.start(this.timer.distance);
+    this.score.reset();
     this.autopilot?.reset();
     this.clock.reset();
     this.impacts = 0;
@@ -754,7 +833,6 @@ class NightPass implements Game {
     this.lap.number = 1;
     this.lap.valid = true;
     this.lapDriver = this.driver;
-    this.practice?.use(`${this.key} ${this.lap.power}hp`);
     this.practice?.placed();
     this.carMoved();
     this.syncLap();
@@ -793,6 +871,8 @@ class NightPass implements Game {
     this.recorder.respawn(to);
     this.sim.reset(to.pose);
     this.timer.placeInLap(to.sector, to.time);
+    this.progress.start(this.timer.distance);
+    this.score.placed();
     this.autopilot?.reset();
     this.respawns++;
     this.ghostHeld = false;
@@ -833,13 +913,12 @@ class NightPass implements Game {
       const { s, d, speed } = this.sim.state;
       this.sim.reset({ s, d, speed });
       this.carMoved();
+      this.handBack();
       this.setDriver('player');
     }
     if (!this.replay) return;
     this.replay = null;
-    const own = this.ownAssists!;
-    this.ownAssists = null;
-    this.setAssists(own);
+    this.handBack();
     this.setDriver('player');
   }
 
@@ -848,6 +927,9 @@ class NightPass implements Game {
   private lapStarted(): void {
     this.lapStartStep = this.recorder.steps - 1;
     this.lapDriver = this.driver;
+    this.lapDrive = this.lap.drive;
+    this.progress.start(0);
+    this.score.newLap();
     this.lineSpeed = this.sim.state.speed;
     this.lap.valid = true;
     this.path.begin();
@@ -860,7 +942,7 @@ class NightPass implements Game {
     return this.lapDriver === 'player' && this.lap.valid && !this.timer.jumped;
   }
 
-  private spoilLap(reason: 'respawn' | 'shortcut' | 'moved'): void {
+  private spoilLap(reason: LapSpoiler): void {
     if (!this.lap.valid) return;
     this.lap.valid = false;
     this.emit({ type: 'lapInvalid', reason });
@@ -909,10 +991,15 @@ class NightPass implements Game {
         path: this.path.snapshot(time),
         // The controls take the most room in the browser, and nothing in the game plays them: only for the standard car.
         replay:
-          this.lap.power === POWER.standard
+          this.lap.power === POWER.standard && this.lap.drive === 'realistic'
             ? this.record('player', { startStep: this.lapStartStep, endStep: this.recorder.steps, time })
             : null,
       });
+    }
+    const drift = this.lap.drive === 'arcade' ? { points: this.drift.lap, isBest: false } : null;
+    if (drift && counts && drift.points > (records.drift ?? 0)) {
+      drift.isBest = true;
+      this.drift.best = records.drift = drift.points;
     }
     this.lastLap = {
       driver: this.lapDriver,
@@ -924,6 +1011,8 @@ class NightPass implements Game {
       isBest,
       deltaToBest: old === null ? null : time - old,
       power: this.lap.power,
+      drive: this.lap.drive,
+      drift,
     };
     this.race.lastLap = { time, sectors, valid };
     this.emit({ type: 'lapEnd', result: this.lastLap });
@@ -937,11 +1026,12 @@ class NightPass implements Game {
       { type: 'lap', lap: this.race.lastLap, best: isBest },
     );
     this.lap.number++;
-    if (isBest || isBestSector) this.saveSoon();
+    if (isBest || isBestSector || drift?.isBest) this.saveSoon();
   }
 
   private record(driver: Driver, lap: ControlRecording['lap']): ControlRecording {
-    const recording = this.recorder.snapshot(this.track.id, this.key, driver, hashState(this.sim.state), lap);
+    const recording = this.recorder.snapshot(this.track.id, '', driver, hashState(this.sim.state), lap);
+    recording.key = this.keys[carOf(recording)];
     if (this.lap.power !== POWER.standard) recording.power = this.lap.power;
     return recording;
   }
@@ -1083,6 +1173,7 @@ class NightPass implements Game {
       maxScrape: this.maxScrape,
       lap: { ...this.lap, splits: [...this.lap.splits] },
       best: structuredClone(this.best),
+      drift: structuredClone(this.drift),
       lastLap: this.lastLap,
       replayExact: this.replayExact,
       hash: hashState(state),
@@ -1100,6 +1191,15 @@ class NightPass implements Game {
     this.coreListeners.clear();
   }
 }
+
+/** The demo and the autopilot: always today's car with the automatic gearbox, whatever the player has chosen. */
+const PILOT_ASSISTS: Assists = { ...STANDARD_AIDS, drive: 'realistic', stability: false, autoShift: true, autoClutch: true };
+
+/** Arcade if any part of the recorded run was: then it plays the same only while that handling is the same too. */
+const carOf = ({ assists, ops }: ControlRecording): DriveMode =>
+  [assists, ...ops.flatMap((op) => (op.type === 'assists' ? [op.assists] : []))].some((a) => a.drive === 'arcade')
+    ? 'arcade'
+    : 'realistic';
 
 /** Handbrake on, with the engine off. */
 const PARKED: Controls = { ...newControls(), handbrake: 1 };

@@ -1,7 +1,7 @@
 /**
- * The camera's on-screen display: the timestamp with its recording lamp and
- * clip number, and one line with lap, time and difference to the best lap. Sector and lap
- * results take that line over for a moment. Before the start the camera is in
+ * The camera's on-screen display: the timestamp with its recording lamp, clip
+ * number and gear, and one line with lap, time and difference to the best lap. Sector and lap
+ * results take that line over for a moment. In Arcade the drift score stands at the top in the middle. Before the start the camera is in
  * standby and shows no lamp. Text is redrawn only when it changes, about ten
  * times a second while a lap runs.
  */
@@ -9,7 +9,9 @@ import type { GameEvent, LapResult } from '../game/api';
 import { POWER } from '../game/car';
 import { CharLine } from './chargen';
 import { chars, el } from './dom';
+import { createDriftLine } from './drift';
 import { clipName, clock, difference, horsepower, stamp } from './format';
+import { gearModeOf, gearText } from './modes';
 import type { UiGame, UiOptions } from './ports';
 import { createPracticeOsd } from './practice';
 import { earned, targetRows } from './targets';
@@ -57,10 +59,15 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   const recording = el('div', 'np-rec', el('span', 'np-lamp'), clip.element);
   const standby = chars('STBY');
   standby.classList.add('np-stby');
-  const block = el('div', 'np-block', el('div', '', time.element, standby, recording), lap.element, note.element);
+  const gear = new CharLine();
+  const gearBox = el('div', 'np-gear', gear.element);
+  const block = el('div', 'np-block', el('div', '', time.element, standby, recording, gearBox), lap.element, note.element);
   const practice = game.practice && createPracticeOsd(game, lap);
   if (practice) block.append(...practice.elements);
-  const element = el('div', 'np-osd', block);
+  const drift = createDriftLine(game);
+  const score = new CharLine(2);
+  const scoreBox = el('div', 'np-drift', score.element);
+  const element = el('div', 'np-osd', block, scoreBox);
   element.setAttribute('aria-hidden', 'true');
 
   const origin = new Date();
@@ -159,6 +166,14 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
 
     writeNote();
 
+    // Both are the player's own: neither has a place in a demo.
+    const driving = state !== 'standby' && !demo?.on;
+    gearBox.hidden = !driving;
+    if (driving) gear.set(gearText(game.frame.vehicle.gear, gearModeOf(game.settings.assists)));
+    const text = driving ? drift.read() : [];
+    scoreBox.hidden = text.length === 0;
+    if (text.length) score.set(...text);
+
     if (practice) return practice.update(state === 'standby');
     if (t < resultUntil) return;
     if (afterwards) return hold(LAP_SECONDS, afterwards, l.power);
@@ -187,6 +202,7 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
 
   function event(e: GameEvent): void {
     practice?.event(e);
+    drift.event(e);
     switch (e.type) {
       case 'split': {
         const best = before.lapSectors?.[e.index] ?? null;

@@ -54,10 +54,18 @@
 [data-state='standby'] .np-rec,
 .np-osd:not([data-state='standby']) .np-stby { display: none; }
 .np-stby { margin-left: calc(var(--char) * 0.35); }
-@keyframes np-blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) {
-  [data-state='recording'] .np-lamp { animation: none; }
+.np-gear { margin-left: calc(var(--char) * 0.8); }
+
+/* The drift score: larger, over the dark of the roof, as close to the road as the text can come without lying on it.
+   It starts at a fixed place, so that the figures (columns 7 to 12) do not move while they count: just left of the
+   middle, or in a narrow picture right after the first line. */
+.np-drift {
+  --big: calc(var(--char) * 1.4);
+  position: absolute;
+  left: max(50% - var(--big) * 9 / 17 * 7, max(3.4vw, env(safe-area-inset-left)) + var(--char) * 19.3);
+  top: max(3.4vh, env(safe-area-inset-top));
 }
+.np-drift > .np-chars { height: var(--big); margin-left: calc(var(--big) * -3 / 17); }
 
 /* ---- Before the start ---- */
 
@@ -113,6 +121,7 @@
 .np-row > .np-chars:last-child { justify-self: end; }
 .np-row > button:nth-child(2) { grid-column: 1 / 4; }
 .np-track { margin: calc(var(--char) * -0.3) 0 calc(var(--char) * 0.25) var(--label); overflow: hidden; }
+.np-note { overflow: visible; } /* Never longer than NOTE_LENGTH, unlike the name of a track. */
 
 .np-row input {
   appearance: none;
@@ -154,7 +163,10 @@
 .np-centred > i { left: 50%; width: 50%; }
 
 /* Many rows with a controller: a little closer together, so that the way back to the car stays on the screen. */
-.np-wide .np-row { height: calc(var(--char) * 1.15); }
+.np-wide { padding-top: 13vh; }
+.np-wide .np-row { height: calc(var(--char) * 1.1); }
+.np-wide .np-silent { display: none; }
+.np-wide .np-track { margin-top: calc(var(--char) * -0.15); }
 
 /* What the browser reports, as text that can be marked and copied. */
 .np-readout:focus { outline: 0; }

@@ -3,14 +3,19 @@
  * choices are kept here, because the game does not store them. The map is the
  * assembler's: it has to know it before there is an interface.
  */
-import { AIDS, aidsOf, POWER, powerOf, type DrivingAids } from '../game/car';
+import { DRIVE_MODES, GEAR_MODES, type DriveMode, type GearMode } from '../core/types';
+import { driveOf, POWER, powerOf } from '../game/car';
+import type { Hints } from './controls';
 import { horsepower } from './format';
+import { DRIVE_NAMES, GEAR_NAMES, gearModeOf } from './modes';
 import type { UiGame, UiOptions } from './ports';
 import type { Store } from './store';
 
 interface Named {
   id: string;
   label: string;
+  /** One short line under the row: what the choice means, or that it has to wait. Empty when there is nothing to say. */
+  note?(): string;
 }
 export type Row =
   | (Named & {
@@ -34,16 +39,26 @@ export type Row =
       set(value: string): void;
     });
 
-const AID_NAMES: readonly { value: DrivingAids; label: string }[] = [
-  { value: 'full', label: 'Full' },
-  { value: 'drift', label: 'Drift' },
-  { value: 'off', label: 'Off' },
-];
+/** Longest note that fits under the values, in characters. */
+export const NOTE_LENGTH = 24;
+const WAITS = 'From the next restart';
+const DRIVE_NOTES: Readonly<Record<DriveMode, string>> = {
+  arcade: 'Easy drifts, for points',
+  realistic: 'Closer to a real car',
+};
+/** In manual the keys are what a player has to know. */
+function gearNote(mode: GearMode, hints?: Pick<Hints, 'shifts'>): string {
+  if (mode === 'automatic') return 'Changes gear for you';
+  const { up, down } = hints?.shifts() ?? {};
+  const keys = `Shift up ${up}, down ${down}`;
+  return up && down && keys.length <= NOTE_LENGTH ? keys : 'You change gear yourself';
+}
 
 export function createSettings(
   game: UiGame,
   store: Store,
-  { map, look }: Pick<UiOptions, 'map' | 'look'> = {},
+  { map, look, demo }: Pick<UiOptions, 'map' | 'look' | 'demo'> = {},
+  hints?: Pick<Hints, 'shifts'>,
 ): Row[] {
   const level = (
     id: 'masterVolume' | 'musicVolume' | 'cameraShake' | 'tapeLook',
@@ -69,11 +84,14 @@ export function createSettings(
   const own = (id: 'masterVolume' | 'musicVolume' | 'cameraShake', label: string): Row =>
     level(id, label, () => game.settings[id], (value) => game.setSettings({ [id]: value }));
 
-  const setAids = (aids: DrivingAids) => game.setAssists(AIDS[aids]);
-  // It was a switch once, and what it stored still counts.
-  const old = store.get('drivingAids');
-  const saved = old === true ? 'full' : old === false ? 'off' : AID_NAMES.find((o) => o.value === old)?.value;
-  if (saved) setAids(saved);
+  /** A choice about the car that is not on the road yet. The demo has a car of its own: there nothing waits. */
+  const waits = (waiting: boolean) => waiting && !demo?.on;
+  const setDrive = (drive: DriveMode) => game.setAssists({ drive });
+  const setGears = (mode: GearMode) => game.setAssists({ autoShift: mode === 'automatic' });
+  setDrive(DRIVE_MODES.find((m) => m === store.get('driveMode')) ?? 'arcade');
+  setGears(GEAR_MODES.find((m) => m === store.get('gearMode')) ?? 'automatic');
+  // What was chosen under "Driving aids", which this replaces, is dropped: everybody starts in Arcade.
+  if (store.get('drivingAids') !== undefined) store.set('drivingAids', undefined);
   const power = store.get('enginePower');
   if (typeof power === 'number') game.setSettings({ enginePower: powerOf(power) });
 
@@ -91,14 +109,30 @@ export function createSettings(
       : []),
     {
       kind: 'choice',
-      id: 'drivingAids',
-      label: 'Driving aids',
-      options: AID_NAMES,
-      get: () => aidsOf(game.settings.assists),
-      set(aids) {
-        setAids(aids as DrivingAids);
-        store.set('drivingAids', aids);
+      id: 'driveMode',
+      label: 'Drive mode',
+      options: DRIVE_MODES.map((value) => ({ value, label: DRIVE_NAMES[value] })),
+      get: () => driveOf(game.settings.assists),
+      set(mode) {
+        setDrive(mode as DriveMode);
+        store.set('driveMode', mode);
       },
+      note() {
+        const mode = driveOf(game.settings.assists);
+        return waits(mode !== driveOf(game.lap)) ? WAITS : DRIVE_NOTES[mode];
+      },
+    },
+    {
+      kind: 'choice',
+      id: 'gearMode',
+      label: 'Gear mode',
+      options: GEAR_MODES.map((value) => ({ value, label: GEAR_NAMES[value] })),
+      get: () => gearModeOf(game.settings.assists),
+      set(mode) {
+        setGears(mode as GearMode);
+        store.set('gearMode', mode);
+      },
+      note: () => gearNote(gearModeOf(game.settings.assists), hints),
     },
     {
       kind: 'level',
@@ -113,6 +147,7 @@ export function createSettings(
         game.setSettings({ enginePower: powerOf(value) });
         store.set('enginePower', powerOf(value));
       },
+      note: () => (waits(game.settings.enginePower !== game.lap.power) ? WAITS : ''),
     },
     ...mapRow(map),
   ];

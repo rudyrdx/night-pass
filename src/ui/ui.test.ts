@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import type { Assists, DriveMode } from '../core/types';
 import type { Game, Target } from '../game/api';
-import { AIDS } from '../game/car';
 import {
   ACTION_LABELS,
   BOUND_ACTIONS,
@@ -19,10 +19,11 @@ import { printable } from './chargen';
 import { padRow } from './controller';
 import { allControls, createHints, drivingControls, padControls } from './controls';
 import { readCredits, webAddress } from './credits';
-import { clipName, clock, difference, stamp } from './format';
+import { clipName, clock, difference, points, stamp } from './format';
+import { gearText, modesText } from './modes';
 import { createRepeat, dpadDirection, drives, isPedal, menuButtons, stickDirection } from './pad';
 import type { UiGame, UiOptions } from './ports';
-import { createSettings } from './settings';
+import { createSettings, NOTE_LENGTH } from './settings';
 import { stepped } from './stops';
 import { earned, targetRows } from './targets';
 
@@ -45,6 +46,9 @@ describe('times', () => {
     expect(difference(-0.34, 1)).toBe('-0.3');
     expect(difference(1.25, 2)).toBe('+1.25');
     expect(difference(-0.04, 1)).toBe(' 0.0');
+  });
+  it('writes points in whole numbers, by thousands', () => {
+    expect([0, 0.4, 999.6, 12480, 1234567].map(points)).toEqual(['0', '0', '1,000', '12,480', '1,234,567']);
   });
   it('names clips like a camera', () => {
     expect(clipName(14)).toBe('REC 0014');
@@ -85,6 +89,17 @@ describe('controls', () => {
   it('keeps the short list to driving and pause', () => {
     expect(drivingControls(DEFAULT_BINDINGS).map((c) => c.keys)).toEqual(['W', 'S', 'A', 'D', 'Space', 'Esc']);
   });
+  it('adds the keys for changing gear to it when the player does that', () => {
+    let manual = true;
+    const hints = createHints(() => DEFAULT_BINDINGS, null, () => false, {}, () => manual);
+    expect(hints.driving().map((c) => c.keys)).toEqual(['W', 'S', 'A', 'D', 'Space', 'E', 'Q', 'Esc']);
+    expect(hints.shifts()).toEqual({ up: 'E', down: 'Q' });
+    manual = false;
+    expect(hints.driving()).toEqual(drivingControls(DEFAULT_BINDINGS));
+    expect(hints.all()).toContainEqual({ keys: 'E / .', action: ACTION_LABELS.shiftUp });
+    const none = createHints(() => ({ ...DEFAULT_BINDINGS, shiftUp: [], shiftDown: [] }), null, () => false, {}, () => true);
+    expect([none.shifts(), none.driving()]).toEqual([{ up: '', down: '' }, drivingControls(DEFAULT_BINDINGS)]);
+  });
 });
 
 describe('controller', () => {
@@ -100,6 +115,10 @@ describe('controller', () => {
     expect(hints.driving().map((c) => c.keys)).toEqual(['RT', 'LT', 'Left stick', 'A', 'Start']);
     expect(hints.all()).toHaveLength(padRows().length);
     expect(hints.back()).toBe('B');
+    expect(hints.shifts()).toEqual({ up: 'RB', down: 'LB' });
+    const manual = createHints(() => DEFAULT_BINDINGS, input, () => pad, {}, () => true);
+    expect(manual.driving().map((c) => c.keys)).toEqual(['RT', 'LT', 'Left stick', 'A', 'RB', 'LB', 'Start']);
+    expect(SETUP_STEPS.map((s) => s.id)).toEqual(expect.arrayContaining(['shiftUp', 'shiftDown']));
     pad = false;
     expect(hints.driving()).toEqual(drivingControls(DEFAULT_BINDINGS));
     expect(hints.all()).toEqual(allControls(DEFAULT_BINDINGS));
@@ -237,36 +256,114 @@ describe('tape look', () => {
   });
 });
 
-describe('driving aids and engine power', () => {
-  const setUp = (stored: Record<string, unknown> = {}) => {
+describe('drive mode and gear mode in words', () => {
+  const assists = { abs: true, tractionControl: true, stability: false, autoShift: true, autoClutch: true, steeringHelp: 0.6 };
+  it('names both for the start screen', () => {
+    expect(modesText({ ...assists, drive: 'arcade' })).toBe('Arcade, automatic gears');
+    expect(modesText({ ...assists, autoShift: false })).toBe('Realistic, manual gears');
+  });
+  it('puts the letter of the mode beside the gear, and lets only the driver\'s own gears stand out', () => {
+    expect(gearText(3, 'manual')).toBe('M 3');
+    expect(gearText(3, 'automatic')).toEqual(['A 3', 'dim']);
+    expect([gearText(-1, 'manual'), gearText(0, 'manual')]).toEqual(['M R', 'M N']);
+  });
+});
+
+describe('drive mode, gear mode and engine power', () => {
+  const setUp = (stored: Record<string, unknown> = {}, shifts = { up: 'E', down: 'Q' }, demo?: { on: boolean }) => {
     const saved = new Map(Object.entries(stored));
     const store = { get: (k: string) => saved.get(k), set: (k: string, v: unknown) => void saved.set(k, v) };
-    const settings = { assists: { ...AIDS.full }, enginePower: 130 };
+    const assists = { abs: true, tractionControl: true, stability: false, autoShift: true, autoClutch: true, steeringHelp: 0.6 };
+    const settings = { assists: assists as Assists, enginePower: 130 };
+    const lap = { power: 130, drive: undefined as DriveMode | undefined };
     const game = {
       settings,
+      lap,
       setAssists: (a: object) => void Object.assign(settings.assists, a),
       setSettings: (s: object) => void Object.assign(settings, s),
     } as unknown as UiGame;
-    const rows = createSettings(game, store);
-    const find = (id: string) => rows.find((r) => r.id === id)!;
-    return { saved, settings, aids: find('drivingAids'), power: find('enginePower') };
+    const rows = createSettings(game, store, { demo: demo as UiOptions['demo'] }, { shifts: () => shifts });
+    lap.drive = settings.assists.drive; // As at the start: the car on the road is the one chosen.
+    const choice = (id: string) => {
+      const row = rows.find((r) => r.id === id);
+      if (row?.kind !== 'choice') throw new Error(`${id} is not a choice`);
+      return row;
+    };
+    return { saved, settings, lap, rows, drive: choice('driveMode'), gears: choice('gearMode'), power: rows.find((r) => r.id === 'enginePower')! };
   };
 
-  it('has three positions, and remembers the one chosen', () => {
-    const { aids, settings, saved } = setUp();
-    if (aids.kind !== 'choice') throw new Error('not a choice');
-    expect(aids.options.map((o) => o.label)).toEqual(['Full', 'Drift', 'Off']);
-    expect(aids.get()).toBe('full');
-    for (const id of ['drift', 'off', 'full'] as const) {
-      aids.set(id);
-      expect([aids.get(), saved.get('drivingAids')]).toEqual([id, id]);
-      expect(settings.assists).toMatchObject(AIDS[id]);
-    }
-    expect(setUp({ drivingAids: 'drift' }).aids.get()).toBe('drift');
+  it('starts in Arcade with the automatic gearbox, and stores nothing until something is chosen', () => {
+    const { drive, gears, settings, saved, rows } = setUp();
+    expect([drive.label, drive.options.map((o) => o.label), drive.get()]).toEqual(['Drive mode', ['Arcade', 'Realistic'], 'arcade']);
+    expect([gears.label, gears.options.map((o) => o.label), gears.get()]).toEqual(['Gear mode', ['Automatic', 'Manual'], 'automatic']);
+    expect(settings.assists).toMatchObject({ drive: 'arcade', autoShift: true });
+    expect(saved.size).toBe(0);
+    expect(rows.some((r) => /aids/i.test(r.label))).toBe(false);
   });
-  it('understands what the switch of the first version stored, and no nonsense', () => {
-    for (const [stored, id] of [[true, 'full'], [false, 'off'], ['sideways', 'full'], [3, 'full']] as const) {
-      expect(setUp({ drivingAids: stored }).aids.get(), String(stored)).toBe(id);
+  it('sets each without touching anything else, and remembers it', () => {
+    const { drive, gears, settings, saved } = setUp();
+    const { drive: _drive, autoShift: _shift, ...others } = settings.assists;
+    drive.set('realistic');
+    gears.set('manual');
+    expect(settings.assists).toEqual({ ...others, drive: 'realistic', autoShift: false });
+    expect(Object.fromEntries(saved)).toEqual({ driveMode: 'realistic', gearMode: 'manual' });
+    const next = setUp(Object.fromEntries(saved));
+    expect([next.drive.get(), next.gears.get()]).toEqual(['realistic', 'manual']);
+    next.drive.set('arcade');
+    next.gears.set('automatic');
+    expect(next.settings.assists).toMatchObject({ drive: 'arcade', autoShift: true });
+  });
+  it('drops what was stored under "Driving aids", and takes no nonsense', () => {
+    for (const old of [true, false, 'full', 'drift', 'off']) {
+      const { drive, gears, settings, saved } = setUp({ drivingAids: old, enginePower: 200 });
+      expect([drive.get(), gears.get(), settings.enginePower], String(old)).toEqual(['arcade', 'automatic', 200]);
+      expect(settings.assists).toMatchObject({ abs: true, tractionControl: true, steeringHelp: 0.6 });
+      expect(JSON.stringify(Object.fromEntries(saved))).toBe('{"enginePower":200}');
+    }
+    const odd = setUp({ driveMode: 'sideways', gearMode: 3 });
+    expect([odd.drive.get(), odd.gears.get()]).toEqual(['arcade', 'automatic']);
+  });
+  it('says under each row what it means, or that it has to wait', () => {
+    const { drive, gears, lap, power, settings } = setUp();
+    expect(drive.note!()).toBe('Easy drifts, for points');
+    drive.set('realistic');
+    expect(drive.note!()).toBe('From the next restart');
+    lap.drive = 'realistic';
+    expect(drive.note!()).toBe('Closer to a real car');
+    expect(gears.note!()).toBe('Changes gear for you');
+    gears.set('manual');
+    expect(gears.note!()).toBe('Shift up E, down Q');
+    expect(power.note!()).toBe('');
+    settings.enginePower = 200;
+    expect(power.note!()).toBe('From the next restart');
+  });
+  it('does not talk about a restart while the demo shows a car of its own', () => {
+    const demo = { on: true };
+    const { drive, power, lap, settings } = setUp({}, undefined, demo);
+    lap.drive = 'realistic';
+    settings.enginePower = 200;
+    expect([drive.note!(), power.note!()]).toEqual(['Easy drifts, for points', '']);
+    demo.on = false;
+    expect([drive.note!(), power.note!()]).toEqual(['From the next restart', 'From the next restart']);
+  });
+  it('keeps the notes short enough for the column, whatever the shift buttons are called', () => {
+    const note = (up: string, down: string) => {
+      const { gears } = setUp({ gearMode: 'manual' }, { up, down });
+      return gears.note!();
+    };
+    expect(note('RB', 'LB')).toBe('Shift up RB, down LB');
+    for (const text of [note('Button 6', 'Button 5'), note('', ''), note('', 'Q')]) expect(text).toBe('You change gear yourself');
+    const { drive, gears, power, lap, settings } = setUp();
+    const notes = [drive.note!(), gears.note!(), note('RB', 'LB'), note('', '')];
+    lap.drive = 'realistic';
+    notes.push(drive.note!());
+    settings.enginePower = 80;
+    notes.push(power.note!());
+    settings.assists.drive = 'realistic';
+    notes.push(drive.note!());
+    for (const text of notes) {
+      expect(text.length, text).toBeLessThanOrEqual(NOTE_LENGTH);
+      expect(printable(text)).toBe(text.toUpperCase());
     }
   });
   it('sets the engine from 80 to 400 hp in tens, and remembers it', () => {

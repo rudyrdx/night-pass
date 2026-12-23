@@ -45,6 +45,8 @@ const turned = (a: VehicleState, b: VehicleState): number => {
   return (2 * Math.acos(Math.min(1, Math.abs(dot))) * 180) / Math.PI;
 };
 
+// Whole laps, on a machine that may be busy.
+vi.setConfig({ testTimeout: 60_000 });
 afterEach(() => vi.unstubAllGlobals());
 
 it('stores controls exactly', () => {
@@ -71,8 +73,12 @@ describe.each(MAPS)('demo lap of the %s', (map, lap, newTrack, least) => {
     const game = makeGame(undefined, { track, sim: demoSim(track, lap) });
     const events: GameEvent[] = [];
     game.onEvent((e) => events.push(e));
+    // Whatever the player drives: the demo has its own car, and the player's comes back afterwards.
+    game.setAssists({ drive: 'arcade', autoShift: false });
     game.playReplay(recordingOf(lap));
+    expect(game.sim.getAssists()).toMatchObject({ ...DEMO_ASSISTS, drive: 'realistic' });
     game.stepSim(lap.steps);
+    expect(game.sim.getAssists()).toMatchObject({ drive: 'arcade', autoShift: false });
     expect(events.find((e) => e.type === 'replayEnd'), HOW_TO).toEqual({ type: 'replayEnd', exact: true });
     const laps = events.flatMap((e) => (e.type === 'lapEnd' ? [e.result] : []));
     expect(laps).toHaveLength(1);

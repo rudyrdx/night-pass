@@ -11,17 +11,10 @@
 import type { Vec3, VehicleState } from '../core/types';
 import type { Bend, LanePoint, Place, YardPlan, YardTrack } from '../track-yard';
 import type { KeyValueStore } from './api';
+import { SLIDE, SlideWatch } from './slides';
 
-/** Sideways by more than this it is a slide; back under the second for this long, it is over. Radians, seconds. */
-const SLIDE_FROM = (10 * Math.PI) / 180;
-const SLIDE_TO = (6 * Math.PI) / 180;
-const SLIDE_REST = 0.3;
-/** Shorter ones are not worth a line. */
+/** Shorter slides are not worth a line, seconds. */
 const SLIDE_LEAST = 0.4;
-/** Slower than this nothing counts as sliding, m/s. */
-const CRAWL = 3;
-/** Past this the car has gone round. */
-const ROUND = Math.PI / 2;
 
 /** Two presses within this time are one gesture, seconds. */
 const TWICE = 0.5;
@@ -100,14 +93,10 @@ export class PracticeTools implements Practice {
   private returnedAt = -Infinity;
   private station = 0;
 
-  private slideTime = 0;
-  private slideTop = 0;
-  private slideIn = 0;
-  private slideOut = 0;
+  private readonly slide = new SlideWatch();
   private slotTime = 0;
   /** Time in the slot that already counts for sure: up to the last moment the car was sideways. */
   private slotKept = 0;
-  private rest = 0;
   private slotSeen = false;
 
   private bend: Bend | null = null;
@@ -179,7 +168,8 @@ export class PracticeTools implements Practice {
 
   /** The car was put somewhere: whatever was going on did not end, it was cut off. */
   placed(): void {
-    this.endSlide();
+    this.slide.cut();
+    this.now.sliding = false;
     this.bend = null;
     this.now.bendTime = null;
     this.now.angle = 0;
@@ -195,58 +185,34 @@ export class PracticeTools implements Practice {
   }
 
   private watchSlide(car: VehicleState, dt: number): void {
-    const { now } = this;
-    const [across, , back] = car.localVelocity;
-    const speed = Math.hypot(across, back);
-    const angle = speed > CRAWL ? Math.abs(Math.atan2(across, -back)) : 0;
-    now.angle = angle;
-    now.speed = speed;
+    const { now, slide } = this;
+    const change = slide.step(car, dt);
+    const angle = Math.abs(slide.angle);
+    // Rolling backwards, on purpose or after a spin, is not a slide.
+    now.angle = angle > SLIDE.round && change !== 'spin' ? 0 : angle;
+    now.speed = slide.speed;
+    now.sliding = slide.sliding;
     const slot = car.slot ?? 0;
     if (slot > 0) this.slotSeen = true;
-    if (!now.sliding) {
-      // Rolling backwards, on purpose or after a spin, is not a slide: it has to begin with the nose in front.
-      if (angle > ROUND) now.angle = 0;
-      if (angle < SLIDE_FROM || angle > ROUND) return;
-      now.sliding = true;
-      this.slideTime = this.slideTop = this.rest = this.slotTime = this.slotKept = 0;
-      this.slideIn = this.slideOut = speed;
+    if (change === 'begin') this.slotTime = this.slotKept = 0;
+    if (slide.sliding || change) {
+      if (slot > 0) this.slotTime += dt;
+      if (angle > SLIDE.to) this.slotKept = this.slotTime;
     }
-    this.slideTime += dt;
-    if (slot > 0) this.slotTime += dt;
-    this.slideTop = Math.max(this.slideTop, angle);
-    if (angle > SLIDE_TO) {
-      this.rest = 0;
-      this.slideOut = speed;
-      this.slotKept = this.slotTime;
-      if (angle > ROUND) this.finishSlide(true);
-    } else {
-      // The angle goes through nothing in a change of direction: that is still the same slide.
-      this.rest += dt;
-      if (this.rest > SLIDE_REST) this.finishSlide(false);
-    }
-  }
-
-  private finishSlide(spun: boolean): void {
-    const time = this.slideTime - this.rest;
-    if (time >= SLIDE_LEAST) {
-      this.events.push({
-        type: 'slide',
-        result: {
-          time,
-          angle: this.slideTop,
-          speedIn: this.slideIn,
-          speedOut: this.slideOut,
-          spun,
-          slot: this.slotSeen ? Math.min(1, this.slotKept / time) : null,
-        },
-      });
-    }
-    this.endSlide();
-  }
-
-  private endSlide(): void {
-    this.now.sliding = false;
-    this.rest = 0;
+    if (change !== 'end' && change !== 'spin') return;
+    const { time, top, speedIn, speedOut } = slide;
+    if (time < SLIDE_LEAST) return;
+    this.events.push({
+      type: 'slide',
+      result: {
+        time,
+        angle: top,
+        speedIn,
+        speedOut,
+        spun: change === 'spin',
+        slot: this.slotSeen ? Math.min(1, this.slotKept / time) : null,
+      },
+    });
   }
 
   private watchBends(car: VehicleState, dt: number): void {
@@ -342,7 +308,7 @@ function level(car: Pick<VehicleState, 'orientation'>, lx: number, lz: number): 
 function placeOf(car: VehicleState): Place {
   const [vx, , vz]: Vec3 = car.velocity;
   const speed = Math.hypot(vx, vz);
-  const going = speed > CRAWL && car.speed > 0;
+  const going = speed > SLIDE.crawl && car.speed > 0;
   const [nx, nz] = level(car, 0, -1);
   return {
     x: car.position[0],
