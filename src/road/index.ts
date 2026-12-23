@@ -12,13 +12,14 @@
 import { Group, Mesh, type Material } from 'three/webgpu';
 import type { SceneModule } from '../core/scene';
 import type { FrameContext, Track, TrackGeometry } from '../core/types';
+import type { YardTrack } from '../track-yard';
 import { blankFrame, groups, mergeRoad, mergeVerge } from './geometry';
 import { buildMarkTable, lanesAt } from './marks';
 import { buildPatchTable, inventCutouts, inventPatches, patchesFromMeshes } from './patches';
 import { createRoadSurface, roadUniforms } from './roadSurface';
 import { createStuds, STUD_CI } from './studs';
 import { buildSurfaceMap, MAP_COLUMNS } from './surfaceMap';
-import { loadRoadTextures } from './textures';
+import { loadRoadTextures, type RoadTextures } from './textures';
 import { createVergeSurface } from './vergeSurface';
 import { roadReflections } from '../reflections';
 import { mirrorAmount, type MirrorSource, mouth, skyGlow, WetSurfaceMaterial } from './wetMaterial';
@@ -65,9 +66,45 @@ const ROAD_DRAWS = 6;
 const VERGE_DRAWS = 4;
 const NO_LIGHT: readonly number[] = [0, 0, 0];
 
+/** The practice yard has no road: its ground is one sheet of concrete, see apron.ts. */
+async function createYardGround(tex: RoadTextures, ground: YardTrack['ground'], geometry: TrackGeometry, options: RoadOptions): Promise<RoadModule> {
+  const { createApron } = await import('./apron');
+  const root = new Group();
+  root.name = 'road';
+  roadUniforms.wetness.value = options.wetness ?? 0.75;
+  mouth.color.value.setRGB(0, 0, 0);
+  const mirror = options.mirror === undefined ? roadReflections.mirror : options.mirror;
+  const apron = createApron(geometry.meshes.filter((m) => m.material === 'road'), ground, tex);
+  const material = new WetSurfaceMaterial('wet concrete', apron.surface, mirror);
+  const mesh = new Mesh(apron.geometry, material);
+  mesh.name = 'road apron';
+  mesh.receiveShadow = true;
+  mesh.matrixAutoUpdate = false;
+  root.add(mesh);
+  const forget = mirror === roadReflections.mirror ? roadReflections.addSurface(mesh) : null;
+  return {
+    root,
+    uniforms: { ...roadUniforms, ...skyGlow, studBrightness: STUD_CI, mirrorAmount },
+    update(frame: FrameContext): void {
+      roadUniforms.time.value = frame.env.time % 3600;
+      roadUniforms.rain.value = frame.env.rain;
+    },
+    stats: () => ({ draws: 1, materials: 1, triangles: apron.triangles, studs: 0, patches: 0, marks: 0, textureBytes: tex.bytes, photographic: tex.photographic }),
+    dispose(): void {
+      forget?.();
+      apron.geometry.dispose();
+      material.dispose();
+      for (const t of [tex.detail, tex.gravel, tex.noise, tex.cracks, tex.ripples, apron.water]) t.dispose();
+      root.clear();
+    },
+  };
+}
+
 export async function createRoad(deps: RoadDeps, options: RoadOptions = {}): Promise<RoadModule> {
   const { track, geometry } = deps;
   const tex = await loadRoadTextures();
+  const yard = (track as Partial<YardTrack>).ground;
+  if (yard) return createYardGround(tex, yard, geometry, options);
   const root = new Group();
   root.name = 'road';
   roadUniforms.wetness.value = options.wetness ?? 0.75;

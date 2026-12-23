@@ -93,6 +93,7 @@ export function createDemoGame(): DemoGame {
     get phase() { return phase; },
     get paused() { return paused; },
     targets: TARGETS,
+    practice: null,
     lap,
     best,
     standardBest: best,

@@ -62,6 +62,7 @@ const GLYPHS: Record<string, string> = {
   '?': '02 20 40 62 63 35 36|39 39',
   '>': '12 45 18',
   '*': '22 46|42 26|14 54',
+  '\u00b0': '20 40 42 22 20',
 };
 /** Marks that are filled or hollow boxes rather than strokes. */
 export const FULL = '\u25a0';

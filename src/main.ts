@@ -25,7 +25,7 @@ import {
   type ModuleStatus,
 } from './core/boot';
 import { computeHeadlights, createHeadlightState } from './core/headlights';
-import { DEFAULT_MAP, FEEDBACK_URL, MAP_IDS, MAP_NAMES, MAP_TAPES, QUALITY_LEVELS, SOURCE_URL, type QualityLevel } from './core/project';
+import { DEFAULT_MAP, FEEDBACK_URL, MAP_IDS, MAP_NAMES, MAP_TAPES, PRACTICE_MAP_IDS, QUALITY_LEVELS, SOURCE_URL, type QualityLevel } from './core/project';
 import type { GameRenderer, SceneModule } from './core/scene';
 import { createStubAudio, createStubMusic } from './core/stubs/audio';
 import { createStubCameraRig } from './core/stubs/camera';
@@ -239,9 +239,12 @@ async function boot(): Promise<void> {
   // two cannot drift apart when either builder tunes the framing.
   const carExports = await importModule('car');
   const eye = Array.isArray(carExports?.DRIVER_EYE) ? carExports.DRIVER_EYE : null;
+  // On an open yard the course does not lie ahead of the car. The driver's head and the rain on the road, which look
+  // along it, get one that does: see src/track-yard/surroundings.ts. Every other map has no such thing.
+  const around: Any = (track as Any).surroundings?.(sim.state) ?? null;
   const camera = await build<CameraRig>(
     'camera',
-    (m) => m.createCameraRig(sim.info, track, { ...(eye ? { eye } : {}), ...(carExports?.DASHCAM_MOUNT ? { dash: carExports.DASHCAM_MOUNT } : {}) }),
+    (m) => m.createCameraRig(sim.info, around?.camera ?? track, { ...(eye ? { eye } : {}), ...(carExports?.DASHCAM_MOUNT ? { dash: carExports.DASHCAM_MOUNT } : {}) }),
     () => createStubCameraRig(sim.info),
     (v) => needsFunctions(v, ['update']),
   );
@@ -260,7 +263,7 @@ async function boot(): Promise<void> {
   // The maps the pause screen may offer: those whose own modules load. Asked beside the slow stage below.
   // A phone loads the map it shows and no other.
   const mapsReady = Promise.all(
-    (handheld ? [mapId] : MAP_IDS).map(async (id) => {
+    (handheld ? [mapId] : [...MAP_IDS, ...PRACTICE_MAP_IDS]).map(async (id) => {
       const usable =
         id === mapId ||
         id === DEFAULT_MAP ||
@@ -287,7 +290,7 @@ async function boot(): Promise<void> {
     build<SceneModule>('car', (m) => m.createCabin({ info: sim.info, track, ...q }), () => createStubCabin(sim.info), isModule, PATIENCE),
     build<Any>(
       'weather',
-      (m) => m.createWeather({ track, nodes: realRenderer ? r.nodes : null, map: mapId, ...q }),
+      (m) => m.createWeather({ track: around?.weather ?? track, nodes: realRenderer ? r.nodes : null, map: mapId, ...q }),
       () => ({ module: createNoopModule('weather') }),
       (v) => isModule(v.module ?? v),
       PATIENCE,
@@ -447,7 +450,7 @@ async function boot(): Promise<void> {
     for (let i = 0; i < modules.length; i++) {
       if (errors[i] >= 3) continue;
       try {
-        modules[i].update(frame);
+        modules[i].update(around && names[i] === 'weather' ? around.frame(frame) : frame);
         errors[i] = 0;
       } catch (e) {
         if (++errors[i] === 3) {
@@ -573,7 +576,7 @@ async function boot(): Promise<void> {
 
   await stage('ui');
   /** The car driving itself, lap after lap: see src/game/attract.ts. */
-  const demo = realGame && typeof gameMod?.createDemo === 'function' ? gameMod.createDemo(game, mapId) : null;
+  const demo = realGame && !PRACTICE_MAP_IDS.includes(mapId) && typeof gameMod?.createDemo === 'function' ? gameMod.createDemo(game, mapId) : null;
   /** What createUI returned (it can show the benchmark panel); null with the stand-in overlay. */
   let ui: Any = null;
   // --- interface -------------------------------------------------------------------------------------

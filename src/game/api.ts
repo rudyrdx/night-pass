@@ -25,6 +25,9 @@ import type {
   VehicleSim,
   VehicleState,
 } from '../core/types';
+import type { Practice, PracticeEvent } from './practice';
+
+export type { BendResult, Practice, PracticeEvent, PracticeReadout, SlideResult } from './practice';
 
 // ---------------------------------------------------------------------------
 // What the game is assembled from
@@ -274,6 +277,8 @@ export type GameEvent =
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'driver'; driver: Driver }
+  /** On a practice map: a slide or a marked bend is over, the mark was set, the car was put back. */
+  | { type: 'practice'; event: PracticeEvent }
   /** A key that is not the game's, by its name in `src/input`: stereo, ghost, main beam, overlay. */
   | { type: 'action'; action: string }
   /** `exact` is true when the final state matched the recording bit for bit. */
@@ -322,6 +327,11 @@ export interface Game extends CoreGame {
   readonly lastLap: LapResult | null;
   /** Slowest first. The last one is to be kept secret until the one before it is beaten. */
   readonly targets: readonly Target[];
+  /**
+   * On a practice map: what its readout shows. Null on a map with laps. There restart() goes back to the mark, or
+   * without one to the nearest station, and respawn() sets the mark; the lap clock never starts.
+   */
+  readonly practice: Practice | null;
   /**
    * Also `frame.ghost`: the best lap at the time on the clock, whether it is
    * ahead or behind, until the player crosses the line. After a new best lap it

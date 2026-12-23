@@ -11,6 +11,7 @@ import { CharLine } from './chargen';
 import { chars, el } from './dom';
 import { clipName, clock, difference, horsepower, stamp } from './format';
 import type { UiGame, UiOptions } from './ports';
+import { createPracticeOsd } from './practice';
 import { earned, targetRows } from './targets';
 
 /** How long results stay up, seconds. */
@@ -57,6 +58,8 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   const standby = chars('STBY');
   standby.classList.add('np-stby');
   const block = el('div', 'np-block', el('div', '', time.element, standby, recording), lap.element, note.element);
+  const practice = game.practice && createPracticeOsd(game, lap);
+  if (practice) block.append(...practice.elements);
   const element = el('div', 'np-osd', block);
   element.setAttribute('aria-hidden', 'true');
 
@@ -156,6 +159,7 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
 
     writeNote();
 
+    if (practice) return practice.update(state === 'standby');
     if (t < resultUntil) return;
     if (afterwards) return hold(LAP_SECONDS, afterwards, l.power);
     if (state === 'standby' || l.phase === 'waiting') {
@@ -182,6 +186,7 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   }
 
   function event(e: GameEvent): void {
+    practice?.event(e);
     switch (e.type) {
       case 'split': {
         const best = before.lapSectors?.[e.index] ?? null;

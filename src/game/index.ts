@@ -48,6 +48,8 @@ import { Autopilot } from './autopilot';
 import { POWER, powerOf } from './car';
 import { Environment } from './env';
 import { FixedClock, FrameTimes } from './loop';
+import { PracticeTools, yardOf } from './practice';
+import type { Place } from '../track-yard';
 import { copyPose, hashState, lerpPose, mod, newPose, newTrackFrame } from './maths';
 import {
   ControlPlayer,
@@ -122,6 +124,8 @@ class NightPass implements Game {
   readonly race: RaceState;
   readonly ghost: GhostState = { visible: false, pose: newPose(), brake: 0 };
   readonly targets: Game['targets'];
+  /** The mark, the readout and the bends of a practice map. Null on a map with laps. */
+  readonly practice: PracticeTools | null = null;
   phase: 'title' | 'driving' = 'title';
   paused = false;
   driver: Driver = 'player';
@@ -212,6 +216,8 @@ class NightPass implements Game {
     this.store = deps.storage === undefined ? browserStorage(this.window) : deps.storage;
     this.records = this.recordsOf(POWER.standard);
     this.rollingStart = findRollingStart(track);
+    const yard = yardOf(track);
+    if (yard) this.practice = new PracticeTools(yard, this.store);
 
     this.lap = {
       phase: 'waiting',
@@ -252,7 +258,7 @@ class NightPass implements Game {
     const { renderScale: _usual, ...defaults } = DEFAULT_SETTINGS;
     this.setSettings({ ...defaults, ...deps.settings });
     this.setMount(this.savedMount());
-    this.beginRun(this.gridPose());
+    this.beginVisit();
     copyPose(this.now, this.frame.pose);
     this.attach();
   }
@@ -284,7 +290,7 @@ class NightPass implements Game {
     void this.deps.audio?.resume();
     this.run();
     if (this.phase === 'driving') return;
-    this.beginRun(this.gridPose());
+    this.beginVisit();
     this.phase = 'driving';
     this.turnKey('cranking');
     this.flush();
@@ -300,6 +306,7 @@ class NightPass implements Game {
 
   respawn(): void {
     if (this.phase === 'title' || this.replay || this.states) return;
+    if (this.practice) return this.mark(this.practice);
     this.goBack();
     this.resume();
     this.flush();
@@ -630,6 +637,12 @@ class NightPass implements Game {
     }
     this.maxScrape = Math.max(this.maxScrape, sim.state.scrape);
     if (this.phase === 'title') return;
+    if (this.practice) {
+      this.practice.step(sim.state, SIM_DT);
+      this.tellPractice(this.practice);
+      if (this.replay?.done) this.finishReplay();
+      return;
+    }
 
     this.clockBefore = timer.time;
     timer.step(sim.state.s, SIM_DT);
@@ -687,8 +700,28 @@ class NightPass implements Game {
 
   // --- Moving the car ----------------------------------------------------------
 
-  private gridPose(): StartPose {
-    return { s: this.track.gridS, d: 0, speed: 0 };
+  /** Standing where this map starts: on the grid, or at the first station of a practice map. */
+  private beginVisit(): void {
+    if (this.practice) this.beginAt(this.practice.home());
+    else this.beginRun({ s: this.track.gridS, d: 0, speed: 0 });
+  }
+
+  /** Practice maps only: a run from any place, facing any way. */
+  private beginAt(place: Place): void {
+    const yard = yardOf(this.track)!;
+    yard.facing(place.heading, () => this.beginRun(yard.poseOf(place)));
+  }
+
+  private mark(practice: PracticeTools): void {
+    if (this.paused) return;
+    practice.setMark(this.sim.state);
+    this.tellPractice(practice);
+    this.flush();
+  }
+
+  private tellPractice({ events }: PracticeTools): void {
+    for (const event of events) this.emit({ type: 'practice', event });
+    events.length = 0;
   }
 
   private turnKey(state: 'cranking' | 'running'): void {
@@ -721,14 +754,18 @@ class NightPass implements Game {
     this.lap.number = 1;
     this.lap.valid = true;
     this.lapDriver = this.driver;
+    this.practice?.use(`${this.key} ${this.lap.power}hp`);
+    this.practice?.placed();
     this.carMoved();
     this.syncLap();
   }
 
   private rollAgain(): void {
-    this.beginRun(this.rollingStart);
+    if (this.practice) this.beginAt(this.practice.target(this.sim.state));
+    else this.beginRun(this.rollingStart);
     this.lap.clip++;
     this.emit({ type: 'restart' });
+    if (this.practice) this.tellPractice(this.practice);
     this.emit({ type: 'cut' });
     this.coreQueue.push({ type: 'reset' });
   }

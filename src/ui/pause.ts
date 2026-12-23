@@ -115,7 +115,10 @@ export function createPause(opts: PauseOptions): PausePanel {
       ? best.sectors.reduce<number>((a, s) => a + (s ?? 0), 0)
       : null;
     const time = (t: number | null) => (t === null ? NO_TIME : clock(t, 2));
-    const blocks: HTMLElement[][] = [
+    const blocks: HTMLElement[][] = game.practice ? [
+      // No laps here: only what the marked bends have been driven in.
+      [chars('Best through the bends'), ...game.practice.bends.map((b) => line(b.name, b.best === null ? '-.--' : b.best.toFixed(2)))],
+    ] : [
       [
         // Medals belong to the standard car. Another engine has times of its own.
         ...(power === POWER.standard ? [] : [chars([`Modified: ${horsepower(power)}`, 'dim'])]),

@@ -8,7 +8,7 @@
 import './style.css';
 import { DEFAULT_BINDINGS, HELD_ACTIONS } from '../input';
 import { createBenchmark } from './benchmark';
-import { bound, createHints, layoutReady } from './controls';
+import { bound, createHints, layoutReady, PRACTICE_NAMES } from './controls';
 import { createCredits, webAddress } from './credits';
 import { button, chars, el } from './dom';
 import { createOsd } from './osd';
@@ -51,7 +51,7 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   const pad = padOf(options.input);
   /** What the player touched last. Not the input module's answer: that does not hear keys pressed in a menu. */
   let padInUse = pad?.getPad()?.active ?? false;
-  const hints = createHints(bindings, pad, () => padInUse);
+  const hints = createHints(bindings, pad, () => padInUse, game.practice ? PRACTICE_NAMES : {});
   const store = createStore(options.storage);
   const { demo } = options;
   const osd = createOsd(game, demo);

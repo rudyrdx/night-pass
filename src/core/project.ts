@@ -25,11 +25,17 @@ export const DEFAULT_MAP = 'mountain';
 export const MAP_IDS = ['mountain', 'city'] as const;
 export type MapId = (typeof MAP_IDS)[number];
 
+/**
+ * Maps for practising: made like the others and offered in the pause screen after them, but without laps, targets,
+ * ghost or demo, and so not on the page where a phone picks a demo.
+ */
+export const PRACTICE_MAP_IDS: readonly string[] = ['yard'];
+
 /** What the pause screen calls each map. The same as `Track.name`, known before a map is built. */
-export const MAP_NAMES: Record<string, string> = { mountain: 'Night Pass', city: 'Glass District' };
+export const MAP_NAMES: Record<string, string> = { mountain: 'Night Pass', city: 'Glass District', yard: 'Practice yard' };
 
 /** Which tape the car stereo plays on each map; the music module owns the tapes. */
-export const MAP_TAPES: Record<string, string> = { mountain: 'trance', city: 'synthwave' };
+export const MAP_TAPES: Record<string, string> = { mountain: 'trance', city: 'synthwave', yard: 'synthwave' };
 
 /**
  * How much the game spends on the picture. Chosen at start (`?quality=` or the

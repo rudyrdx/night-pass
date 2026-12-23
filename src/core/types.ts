@@ -382,6 +382,8 @@ export interface VehicleState {
   /** Continuous contact with a barrier: 0 none .. 1 hard scrape, and what it is. */
   scrape: number;
   scrapeBarrier: BarrierKind;
+  /** How much of the reward for a well held slide the car gets at this moment, 0..1 (`Assists.slot`). Missing means 0. */
+  slot?: number;
 }
 
 export type SimEvent =

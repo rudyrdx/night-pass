@@ -12,6 +12,7 @@ export type UiGame = Pick<
   | 'best'
   | 'standardBest'
   | 'targets'
+  | 'practice'
   | 'start'
   | 'pause'
   | 'resume'

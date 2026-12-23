@@ -17,7 +17,7 @@ import type { SceneModule } from '../core/scene';
 import type { FrameContext, Track, TrackGeometry, VehicleInfo } from '../core/types';
 import { createHaze, type Haze } from './haze';
 import { createHeadlightShadow, SHADOW_MAPS } from './headlight-shadow';
-import { blinkLevel, buildLampField, buildLamps, SIGHT_SPACING, SIGHT_STEPS, type Lamp, type LampField } from './lamps';
+import { blinkLevel, buildLampField, buildLamps, isOpenYard, SIGHT_SPACING, SIGHT_STEPS, type Lamp, type LampField } from './lamps';
 import { MAX_REFLECTED, RigLight, reflected } from './rig-light';
 import { applyHeadlights, CAR_LAMPS, carLamps, headlights, lampTables, NEAR_LAMPS, nearLamps, type UniformVec4Array } from './shared';
 
@@ -77,9 +77,11 @@ export async function createLighting(deps: LightingDeps, options: LightingOption
   const shown = createHeadlightState();
   let highBeam = -1;
 
-  const reflections = createSelector(lamps, MAX_REFLECTED);
-  const nearest = createSelector(lamps, NEAR_LAMPS);
-  const around = createSelector(lamps, CAR_LAMPS);
+  /** On an open yard: how far each lamp is from the car as it stands now, instead of along the road. */
+  const far = isOpenYard(track) ? new Float64Array(lamps.length) : null;
+  const reflections = createSelector(lamps, MAX_REFLECTED, far);
+  const nearest = createSelector(lamps, NEAR_LAMPS, far);
+  const around = createSelector(lamps, CAR_LAMPS, far);
   const toBody = new Quaternion();
   const local = new Vector3();
 
@@ -104,10 +106,11 @@ export async function createLighting(deps: LightingDeps, options: LightingOption
       const { time } = frame.env;
       lampTables.blink.value.set(1, blinkLevel(time, 1), blinkLevel(time, 2));
 
+      if (far) measure(lamps, frame, far);
       const s = frame.vehicle.s;
       const length = track && track.closed ? track.length : 0;
-      reflected.count.value = reflections.select(s, length, 14, 240, frame.dt, reflected.slots, null);
-      nearest.select(s, length, -12, 120, frame.dt, nearLamps.position, nearLamps.color);
+      reflected.count.value = reflections.select(s, length, 14, far ? 420 : 240, frame.dt, reflected.slots, null);
+      nearest.select(s, length, -12, far ? 260 : 120, frame.dt, nearLamps.position, nearLamps.color);
 
       // The same lamps as the driver's mirrors need them: behind as well as ahead, in the body frame.
       around.select(s, length, -CAR_LAMP_REACH, CAR_LAMP_REACH, frame.dt, carLamps.position, carLamps.color);
@@ -150,13 +153,27 @@ export { createSelector as createLampSelector };
 /** Fastest a lamp's weight may change, per second. */
 const HANDOVER_RATE = 3;
 
+/** Metres from the car to every lamp over open ground, negative for those behind it. */
+function measure(lamps: readonly Lamp[], { pose }: FrameContext, out: Float64Array): void {
+  const { position: p, orientation: q } = pose;
+  const nx = -2 * (q[0] * q[2] + q[3] * q[1]);
+  const nz = 2 * (q[0] * q[0] + q[1] * q[1]) - 1;
+  for (let i = 0; i < out.length; i++) {
+    const at = lamps[i]!.position;
+    const dx = at[0] - p[0];
+    const dz = at[2] - p[2];
+    out[i] = Math.hypot(dx, dz) * (dx * nx + dz * nz < 0 ? -1 : 1);
+  }
+}
+
 /**
  * Keeps up to `count` lamps between `from` and `to` metres along the road in
  * fixed slots, nearest first. A lamp keeps its slot until its weight has gone
  * down to 0, a new one starts from 0, and weights change at a limited rate, so
  * nothing can jump however the car moves. After a respawn everything snaps.
+ * `far`, if given, holds the distances instead (see measure).
  */
-function createSelector(lamps: Lamp[], count: number) {
+function createSelector(lamps: Lamp[], count: number, far: Float64Array | null = null) {
   const slotLamp = new Int32Array(count).fill(-1);
   const weight = new Float64Array(count);
   const chosen = new Int32Array(count);
@@ -165,6 +182,7 @@ function createSelector(lamps: Lamp[], count: number) {
   return {
     select(s: number, length: number, from: number, to: number, dt: number, slots: UniformVec4Array, colors: UniformVec4Array | null): number {
       const along = (i: number): number => {
+        if (far) return far[i]!;
         const d = lamps[i]!.s - s;
         return length > 0 ? d - Math.round(d / length) * length : d;
       };

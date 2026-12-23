@@ -43,6 +43,14 @@ export interface LampProfile {
 export const STREET: LampProfile = { range: 46, cut: [0.03, 0.5], down: 0.55, up: 0.012, ceiling: 30 };
 /** Tunnel luminaire: broad, washes the walls and a little of the ceiling. */
 export const TUNNEL: LampProfile = { range: 28, cut: [-0.25, 0.45], down: 0.8, up: 0.1, ceiling: 1.6 };
+/**
+ * A ring of floodlights on a mast some 25 m high: aimed outwards, little straight down, a clean cut near the
+ * horizontal. Its intensity is given for the brightest direction.
+ */
+export const FLOOD: LampProfile = { range: 200, cut: [0.03, 0.2], down: 0.45, up: 0, ceiling: 40 };
+/** A ring of lamps is metres wide: its glow in the mist has no hot core. */
+const FLOOD_CORE = 1.4;
+const isFlood = (kind: string): boolean => /flood/i.test(kind);
 
 /** A light of any other kind shines all round, until it gives only this many lux. */
 const LAST_LUX = 1.2;
@@ -63,6 +71,8 @@ export interface Lamp {
   blink: number;
   /** Open-air lamp close to a tunnel mouth, where mist gathers. */
   mouth: boolean;
+  /** Size of the core of its glow in mist, metres. */
+  core: number;
   s: number;
   /** Line of sight from points on the road i * SIGHT_SPACING metres before the lamp, 0..1. */
   sight: Float32Array;
@@ -102,7 +112,7 @@ function hash(n: number): number {
  */
 export function shapeOf(kind: string): LampShape {
   if (/tunnel|gallery|underpass/i.test(kind)) return 'tunnel';
-  if (/street|portal|bridge|pole|mast/i.test(kind)) return 'pole';
+  if (/street|portal|bridge|pole|mast|flood/i.test(kind)) return 'pole';
   return 'open';
 }
 
@@ -146,6 +156,7 @@ export function buildLamps(lights: readonly LightInstance[], track?: Track | nul
   for (const light of chosen) {
     const shape = shapeOf(light.kind);
     const lantern = shape !== 'open';
+    const flood = isFlood(light.kind);
     const sodium = lantern && /sodium/i.test(light.kind);
     const [r, g, b] = sodium ? SODIUM : light.color;
     // Candela measure brightness to the eye, whatever the colour. The floor keeps pure blue from exploding.
@@ -158,24 +169,26 @@ export function buildLamps(lights: readonly LightInstance[], track?: Track | nul
     const level = lantern ? (0.85 + 0.25 * hash(n + 40.5)) * (worn ? 0.62 : 1) : 1;
     // The course gives a sodium street lamp's intensity straight down (visual spec: 2,200 cd);
     // its brightest direction, 60 degrees up the road, is 1 / STREET.down times that.
-    const peak = sodium && shape === 'pole' ? light.intensity / STREET.down : light.intensity;
+    const peak = sodium && shape === 'pole' && !flood ? light.intensity / STREET.down : light.intensity;
     const k = (peak / lum) * level;
     out.push({
       position: [light.position[0], light.position[1], light.position[2]],
       rgb: lantern
         ? [r * k, g * k * (0.92 + 0.14 * age) * (worn ? 0.82 : 1), b * k * (0.7 + 0.7 * age) * (worn ? 5 : 1)]
         : [r * k, g * k, b * k],
-      profile: shape === 'pole' ? { ...STREET } : shape === 'tunnel' ? { ...TUNNEL } : openProfile(light.intensity),
+      profile: flood ? { ...FLOOD } : shape === 'pole' ? { ...STREET } : shape === 'tunnel' ? { ...TUNNEL } : openProfile(light.intensity),
       shape,
       tunnel: shape === 'tunnel',
       blink: /signal|flash|blink/i.test(light.kind) ? 1 + (signals++ % 2) : 0,
       mouth: shape === 'pole' && nearMouth(light.s, track),
+      core: flood ? FLOOD_CORE : shape === 'open' ? 1.8 : 0.12,
       s: light.s,
       sight: new Float32Array(SIGHT_STEPS).fill(1),
       sightBack: new Float32Array(SIGHT_STEPS).fill(1),
     });
   }
-  if (track) {
+  // On an open yard nothing stands between the car and a lamp.
+  if (track && !isOpenYard(track)) {
     for (const lamp of out) {
       fillSight(lamp, track, lamp.sight, 1);
       fillSight(lamp, track, lamp.sightBack, -1);
@@ -183,6 +196,9 @@ export function buildLamps(lights: readonly LightInstance[], track?: Track | nul
   }
   return out;
 }
+
+/** True for a map without a road to follow (src/track-yard): there lamps are near or far as the crow flies, not along `s`. */
+export const isOpenYard = (track: object | null | undefined): boolean => !!track && 'yard' in track;
 
 /**
  * A lamp round the corner must not shine in the wet road through a hillside.
@@ -278,7 +294,7 @@ export function buildLampField(lamps: Lamp[]): LampField {
     field.data.set([p[0], p[1], p[2], f.range], i * 4);
     field.data.set([rgb[0], rgb[1], rgb[2], f.up + lamp.blink], (MAX_LAMPS + i) * 4);
     field.data.set([f.cut[0], f.cut[1], f.down, f.ceiling], (MAX_LAMPS * 2 + i) * 4);
-    field.data.set([lamp.tunnel ? 1 : 0, lamp.mouth ? 1 : 0, lamp.shape === 'open' ? 1.8 : 0.12, 0], (MAX_LAMPS * 3 + i) * 4);
+    field.data.set([lamp.tunnel ? 1 : 0, lamp.mouth ? 1 : 0, lamp.core, 0], (MAX_LAMPS * 3 + i) * 4);
   });
   cells.forEach((c, i) => {
     if (!c) return;
