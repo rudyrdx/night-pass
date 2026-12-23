@@ -254,7 +254,7 @@ export class Vehicle implements VehicleSim {
   /** Arcade only: the slide the player steers, what it is told, and the forces it asks for in this step. */
   private readonly slide = new Slide();
   private readonly told: SlideInput = {
-    speed: 0, nose: 0, yaw: 0, grip: 0, use: 0, pull: 0, front: 0, throttle: 0, brake: 0, handbrake: 0, touching: false,
+    speed: 0, nose: 0, yaw: 0, grip: 0, use: 0, pull: 0, climb: 0, front: 0, throttle: 0, brake: 0, handbrake: 0, touching: false,
   };
   /** Share of the forces on the car that is the slide's. Always 0 in the realistic car. */
   private sliding = 0;
@@ -672,6 +672,7 @@ export class Vehicle implements VehicleSim {
     t.grip = (frontGrip + rearGrip) / p.mass;
     t.use = frontGrip > 1 ? Math.abs(w[0].fy + w[1].fy) / frontGrip : 0;
     t.pull = Math.min(this.drive.pull(ground, this.assists.autoShift), SLIDE.pull * rearGrip) / p.mass;
+    t.climb = (GRAVITY * this.vy) / Math.max(5, ground);
     t.front = Math.atan2(side + p.cgToFront * yaw, Math.max(forward, 3));
     t.throttle = d.throttle;
     t.brake = d.brake;

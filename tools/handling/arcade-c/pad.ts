@@ -2,6 +2,7 @@
  * The Arcade car on an open wet pad: getting in, holding, ending, changing direction, driving straight, letting go.
  *   node --import tsx tools/handling/arcade-c/pad.ts [n=100] [hp=130] [ordinary|practised|perfect] [stick]
  */
+import './set.ts';
 import { createVehicleSim } from '../../../src/sim/index.ts';
 import { straight } from '../../../tests/sim/tracks.ts';
 import type { VehicleSim } from '../../../src/core/types.ts';

@@ -4,6 +4,7 @@
  * keys: `time:letters` parted by spaces, from that time on: r right, l left, w throttle, s brake, h handbrake, - nothing.
  *   e.g. 70 "0:r 0.2:rwh 0.4:rw 0.8:w 3:-"
  */
+import './set.ts';
 import { createVehicleSim } from '../../../src/sim/index.ts';
 import { DEG } from '../../../tests/sim/measure.ts';
 import { keys, slideAngle, yawRate } from '../../../tests/sim/probe.ts';
