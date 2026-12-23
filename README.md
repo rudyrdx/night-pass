@@ -37,7 +37,10 @@ If it runs slowly, try https://rudyrdx.github.io/night-pass/?quality=low, which 
 | Camera text on or off | H | D-pad up |
 | Horn | B | Left stick press |
 
-The gearbox is automatic until you shift yourself. The pause screen has settings for the controller, the volume, the driving aids and how worn the tape looks.
+The gearbox is automatic until you shift yourself. The pause screen has settings for the controller, the volume, how worn the tape looks, and these two for the car:
+
+- **Driving aids.** "Full" keeps the car from sliding and is where to start. "Drift" lets it slide, from the handbrake, a lift or the throttle alone, and steers against it and eases the throttle only when it is about to spin; it adds no grip, and it does not save a car that comes in too fast. "Off" leaves everything to you.
+- **Engine power.** From 80 to 400 hp, 130 as standard, from the next restart of the lap. The times to beat belong to the standard car: with any other engine the lap is marked as modified, wins no medal, and has a best lap of its own.
 
 ## Maps
 

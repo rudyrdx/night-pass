@@ -95,6 +95,8 @@ export interface GameDeps extends Partial<Omit<CoreGameDeps, 'input' | 'camera' 
 export interface GameSettings extends CoreGameSettings {
   /** 0 clear .. 1 thick. */
   mist: number;
+  /** Horsepower, see POWER in ./car. A change takes effect at the next restart: `LapStatus.power` is what is being driven. */
+  enginePower: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -124,6 +126,8 @@ export interface LapStatus {
   delta: number | null;
   /** Number of the "recording" on the camera text: 1, then one more at every restart or respawn. */
   clip: number;
+  /** Engine power of the car on the road, horsepower. */
+  power: number;
 }
 
 export interface LapResult {
@@ -142,6 +146,8 @@ export interface LapResult {
   isBest: boolean;
   /** Against the best lap that stood before this one; null if there was none. */
   deltaToBest: number | null;
+  /** Engine power it was driven with. Every power has a best lap of its own; only the standard car wins medals. */
+  power: number;
 }
 
 export interface BestTimes {
@@ -179,6 +185,8 @@ export interface ControlRecording {
   driver: Driver;
   start: StartPose;
   assists: Assists;
+  /** Engine power, horsepower. Missing: the standard car. */
+  power?: number;
   /** Number of simulation steps. */
   steps: number;
   /** [count, steer, throttle, brake, handbrake, flags]; flags: 1 up, 2 down, 4 analog. */
@@ -307,7 +315,10 @@ export interface Game extends CoreGame {
   readonly info: VehicleInfo;
   readonly settings: Readonly<GameSettings>;
   readonly lap: LapStatus;
+  /** With the engine power now on the road. */
   readonly best: BestTimes;
+  /** Of the standard car, whatever is being driven: the targets are held against this one. */
+  readonly standardBest: BestTimes;
   readonly lastLap: LapResult | null;
   /** Slowest first. The last one is to be kept secret until the one before it is beaten. */
   readonly targets: readonly Target[];
@@ -353,7 +364,7 @@ export interface Game extends CoreGame {
   setCamera(mount: CameraMount): void;
   setSettings(change: Partial<GameSettings>): void;
   setAssists(change: Partial<Assists>): void;
-  /** Forget the saved best lap and sectors. */
+  /** Forget the saved best lap and sectors, with this engine power. */
   clearBest(): void;
   /**
    * Pause, restart, respawn or camera, by the name in `src/input` or core's

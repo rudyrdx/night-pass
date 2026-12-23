@@ -2,8 +2,10 @@
 //   pnpm exec tsx tools/handling/lap.ts                 beginner and skilled, current sim
 //   pnpm exec tsx tools/handling/lap.ts city            the same on the city map
 //   pnpm exec tsx tools/handling/lap.ts muRearScale=1.06 help=0.6 ...   same with overrides
+//   pnpm exec tsx tools/handling/lap.ts mode=drift hp=250   driving aids as in the settings (full, drift, off; or offabs), engine power
 // Owner: handling director (T4).
-import { createVehicleSim } from '../../src/sim/index.ts';
+import { createVehicleSim, STANDARD_POWER } from '../../src/sim/index.ts';
+import { AIDS, type DrivingAids } from '../../src/game/car.ts';
 import { createTrack } from '../../src/track/index.ts';
 import { createCityTrack } from '../../src/track-city/index.ts';
 import type { Assists, SimEvent, SurfaceSample, Track, TrackFrame, Vec3 } from '../../src/core/types';
@@ -11,6 +13,7 @@ import { DEG, DT, G, KMH, KeyTapper, PathCursor, bodySlip, clamp, controls, grou
 
 const car: Record<string, number> = {};
 const assists: Partial<Assists> = {};
+let power = STANDARD_POWER;
 /** `trace=12` prints the first 12 seconds of the driver whose name starts with `who=...` (default beginner). */
 let TRACE = 0;
 let TRACE_FROM = -1;
@@ -34,8 +37,14 @@ for (const a of process.argv.slice(2)) {
     TRACE_NAME = w[1];
     continue;
   }
+  const aids = /^mode=(\w+)$/.exec(a)?.[1];
+  if (aids) Object.assign(assists, aids === 'offabs' ? { ...AIDS.off, abs: true } : AIDS[aids as DrivingAids]);
   const m = /^(\w+)=(-?[\d.]+)$/.exec(a);
   if (!m) continue;
+  if (m[1] === 'hp') {
+    power = Number(m[2]);
+    continue;
+  }
   if (m[1] === 'help') assists.steeringHelp = Number(m[2]);
   else car[m[1]] = Number(m[2]);
 }
@@ -168,7 +177,7 @@ interface LapOut {
 
 function drive(cfg: DriverCfg): LapOut {
   const line = buildLine(cfg.swing, cfg.lat, cfg.brake, cfg.vTop);
-  const sim = createVehicleSim(track, { car: car as never, assists });
+  const sim = createVehicleSim(track, { car: car as never, assists, power });
   sim.reset({ s: track.gridS, d: 0 });
   const c = controls();
   const cur = new PathCursor(line.path);

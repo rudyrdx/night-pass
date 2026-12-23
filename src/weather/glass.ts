@@ -169,6 +169,7 @@ export class Glass {
    *   ab       pane coordinates of the hit, metres
    *   atlas    where that is in the water map
    *   front    1 on the windscreen, 0 on a side window
+   *   slip     how far the view ray moves along the pane for every metre it has gone beyond it (windscreen)
    *   axisA/B  view-space x, y of the pane's two axes (to turn slopes into image offsets)
    */
   hit(uv: Node<'vec2'>) {
@@ -228,6 +229,7 @@ export class Glass {
       ab,
       atlas: off.add(ab.mul(scale)).toVar(),
       front: select(front, float(1), float(0)).toVar(),
+      slip: vec2(dir.x, dir.dot(up)).div(safe),
       inside: select(inside, float(1), float(0)).toVar(),
       axisA: axisA.toVar(),
       axisB: axisB.toVar(),

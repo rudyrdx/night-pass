@@ -45,6 +45,7 @@ import type {
   StateRecording,
 } from './api';
 import { Autopilot } from './autopilot';
+import { POWER, powerOf } from './car';
 import { Environment } from './env';
 import { FixedClock, FrameTimes } from './loop';
 import { copyPose, hashState, lerpPose, mod, newPose, newTrackFrame } from './maths';
@@ -74,6 +75,7 @@ const DEFAULT_SETTINGS: Omit<GameSettings, 'assists'> = {
   ghost: true,
   rain: 0.5,
   mist: 0.3,
+  enginePower: POWER.standard,
 };
 
 const CAMERA_KEY = 'night-pass.camera';
@@ -133,7 +135,9 @@ class NightPass implements Game {
   private readonly frameTimes = new FrameTimes();
   private readonly env: Environment;
   private readonly timer: LapTimer;
-  private readonly records: Records;
+  /** By engine power. `records` are those of the car on the road. */
+  private readonly recordsByPower = new Map<number, Records>();
+  private records: Records;
   private readonly key: string;
   private readonly recorder = new ControlRecorder();
   private readonly path = new PathRecorder();
@@ -203,14 +207,10 @@ class NightPass implements Game {
       onSplit: (index, time, sectorTime) => this.splitCrossed(index, time, sectorTime),
       onFinish: (time, sectors) => this.lapFinished(time, sectors),
     });
+    sim.setPower?.(POWER.standard);
     this.key = versionKey(track, sim);
     this.store = deps.storage === undefined ? browserStorage(this.window) : deps.storage;
-    this.records = new Records(
-      this.store,
-      track,
-      this.key,
-      this.timer.splitDistance.length + 1,
-    );
+    this.records = this.recordsOf(POWER.standard);
     this.rollingStart = findRollingStart(track);
 
     this.lap = {
@@ -223,6 +223,7 @@ class NightPass implements Game {
       valid: true,
       delta: null,
       clip: 1,
+      power: POWER.standard,
     };
     this.race = {
       phase: 'ready',
@@ -258,6 +259,19 @@ class NightPass implements Game {
 
   get best(): BestTimes {
     return this.records.best;
+  }
+
+  get standardBest(): BestTimes {
+    return this.recordsOf(POWER.standard).best;
+  }
+
+  private recordsOf(power: number): Records {
+    let records = this.recordsByPower.get(power);
+    if (!records) {
+      records = new Records(this.store, this.track, this.key, this.timer.splitDistance.length + 1, power);
+      this.recordsByPower.set(power, records);
+    }
+    return records;
   }
 
   get bestPath(): PathRecording | null {
@@ -320,6 +334,7 @@ class NightPass implements Game {
     const { audio, renderer, camera } = this.deps;
     const { assists, ...rest } = change;
     Object.assign(settings, rest);
+    if (rest.enginePower !== undefined) settings.enginePower = powerOf(rest.enginePower);
     if (assists) this.setAssists(assists);
     if (rest.renderScale !== undefined) renderer?.setScale(settings.renderScale);
     if (rest.masterVolume !== undefined) audio?.setVolume(settings.masterVolume);
@@ -405,11 +420,11 @@ class NightPass implements Game {
     this.start();
     this.endReplay();
     this.ownAssists = this.sim.getAssists();
-    this.sim.setAssists(recording.assists);
+    this.sim.setAssists({ driftAssist: false, ...recording.assists });
     this.replay = new ControlPlayer(recording);
     this.replayExact = null;
     this.setDriver('replay');
-    this.beginRun(recording.start);
+    this.beginRun(recording.start, recording.power ?? POWER.standard);
     this.emit({ type: 'cut' });
     this.resume();
     this.flush();
@@ -422,7 +437,7 @@ class NightPass implements Game {
     const from = Math.max(0, recording.lineAt + (recording.lineAt < STATES_LEAD ? recording.duration : 0) - STATES_LEAD);
     const { state } = this.sim;
     recording.sample(from, state);
-    this.beginRun({ s: state.s, d: state.d, speed: state.speed });
+    this.beginRun({ s: state.s, d: state.d, speed: state.speed }, POWER.standard);
     recording.sample(from, state);
     this.carMoved();
     this.states = recording;
@@ -686,7 +701,13 @@ class NightPass implements Game {
   }
 
   /** A new run: the recording, the clock and the counters start again from this pose. */
-  private beginRun(start: StartPose): void {
+  private beginRun(start: StartPose, power = this.settings.enginePower): void {
+    this.sim.setPower?.(power);
+    this.lap.power = this.sim.setPower ? power : POWER.standard;
+    const records = this.recordsOf(this.lap.power);
+    // A best lap may still be waiting to be written.
+    if (this.saveWaiting && records !== this.records) this.records.save();
+    this.records = records;
     this.sim.reset(start);
     if (this.phase === 'driving') this.turnKey('running');
     this.recorder.begin(start, this.sim.getAssists());
@@ -849,11 +870,11 @@ class NightPass implements Game {
         clip: this.lap.clip,
         trace: finishedTrace(timer, time),
         path: this.path.snapshot(time),
-        replay: this.record('player', {
-          startStep: this.lapStartStep,
-          endStep: this.recorder.steps,
-          time,
-        }),
+        // The controls take the most room in the browser, and nothing in the game plays them: only for the standard car.
+        replay:
+          this.lap.power === POWER.standard
+            ? this.record('player', { startStep: this.lapStartStep, endStep: this.recorder.steps, time })
+            : null,
       });
     }
     this.lastLap = {
@@ -865,6 +886,7 @@ class NightPass implements Game {
       rating: isBest ? 'best' : counts && time - old! <= CLOSE ? 'close' : 'other',
       isBest,
       deltaToBest: old === null ? null : time - old,
+      power: this.lap.power,
     };
     this.race.lastLap = { time, sectors, valid };
     this.emit({ type: 'lapEnd', result: this.lastLap });
@@ -882,7 +904,9 @@ class NightPass implements Game {
   }
 
   private record(driver: Driver, lap: ControlRecording['lap']): ControlRecording {
-    return this.recorder.snapshot(this.track.id, this.key, driver, hashState(this.sim.state), lap);
+    const recording = this.recorder.snapshot(this.track.id, this.key, driver, hashState(this.sim.state), lap);
+    if (this.lap.power !== POWER.standard) recording.power = this.lap.power;
+    return recording;
   }
 
   private recordPath(time: number): void {

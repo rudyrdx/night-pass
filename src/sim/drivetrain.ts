@@ -33,7 +33,11 @@ export class Drivetrain {
   omegaR = 0;
 
   private readonly p: CarParams;
+  /** Full-throttle torque of the standard engine, and of this one. */
+  private readonly standard: Float64Array;
   private readonly wot: Float64Array;
+  /** Engine power against the standard car's. */
+  private power = 1;
   private target = 1;
   private shiftT = 0;
   private shiftLen = 0.3;
@@ -55,7 +59,7 @@ export class Drivetrain {
   constructor(p: CarParams) {
     this.p = p;
     const n = Math.ceil(p.torqueRpm[p.torqueRpm.length - 1]! / TABLE_STEP) + 1;
-    this.wot = new Float64Array(n);
+    this.standard = new Float64Array(n);
     let k = 0;
     for (let i = 0; i < n; i++) {
       const rpm = i * TABLE_STEP;
@@ -63,8 +67,15 @@ export class Drivetrain {
       const x0 = p.torqueRpm[k]!;
       const x1 = p.torqueRpm[k + 1]!;
       const f = clamp((rpm - x0) / (x1 - x0), 0, 1);
-      this.wot[i] = p.torqueNm[k]! + (p.torqueNm[k + 1]! - p.torqueNm[k]!) * f;
+      this.standard[i] = p.torqueNm[k]! + (p.torqueNm[k + 1]! - p.torqueNm[k]!) * f;
     }
+    this.wot = this.standard.slice();
+  }
+
+  /** Times the standard torque at every speed. The clutch grows with it, or it would only slip. */
+  setPower(times: number): void {
+    this.power = times;
+    for (let i = 0; i < this.wot.length; i++) this.wot[i] = this.standard[i]! * times;
   }
 
   get rpm(): number {
@@ -283,7 +294,7 @@ export class Drivetrain {
       else if (inRpm < p.idleRpm + 130) this.lock = Math.max(0, this.lock - dt * 12);
       const slipIn = clamp((rpm - p.idleRpm - 280) / 3300, 0, 1);
       const bite = Math.max(this.lock, slipIn);
-      cap = p.clutchTorque * bite * this.engage;
+      cap = p.clutchTorque * Math.max(1, this.power) * bite * this.engage;
       this.clutch = bite * this.engage;
       const eff = p.driveEfficiency;
       tc =

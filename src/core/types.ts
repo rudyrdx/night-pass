@@ -69,6 +69,11 @@ export interface Assists {
   autoClutch: boolean;
   /** 0..1: how much counter-steer / spin-prevention help keyboard steering gets. */
   steeringHelp: number;
+  /**
+   * Leaves a slide alone until it is about to go past what can be caught, then steers into it and eases
+   * the throttle. Made for driving with traction control off and no steering help. Missing means off.
+   */
+  driftAssist?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -408,6 +413,8 @@ export interface VehicleSim {
   drainEvents(out: SimEvent[]): void;
   getAssists(): Assists;
   setAssists(assists: Partial<Assists>): void;
+  /** Engine power in horsepower; the standard car has 130. Call it before reset(), not while driving. */
+  setPower?(hp: number): void;
 }
 
 /** A pose for drawing, interpolated between two sim steps by the main loop. */

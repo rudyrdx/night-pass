@@ -36,8 +36,9 @@ export function createDemoGame(): DemoGame {
     musicVolume: 0.5,
     cameraShake: 0.5,
     assists: { abs: true, tractionControl: true, stability: false, autoShift: true, autoClutch: true, steeringHelp: 0.7 },
+    enginePower: 130,
   };
-  const lap: LapStatus = { phase: 'waiting', number: 1, time: 0, distance: -40, sector: 0, splits: [null, null], valid: true, delta: null, clip: 1 };
+  const lap: LapStatus = { phase: 'waiting', number: 1, time: 0, distance: -40, sector: 0, splits: [null, null], valid: true, delta: null, clip: 1, power: 130 };
   const best: BestTimes = { lap: null, sectors: [null, null, null], lapSectors: null, clip: null };
   let phase: 'title' | 'driving' = 'title';
   let paused = false;
@@ -74,7 +75,7 @@ export function createDemoGame(): DemoGame {
         best.clip = lap.clip;
       }
       best.sectors = best.sectors.map((s, i) => Math.min(sectors[i]!, s ?? Infinity));
-      emit({ type: 'lapEnd', result: { driver: 'player', number: lap.number, time: script.time, sectors, valid: lap.valid, rating: isBest ? 'best' : 'other', isBest, deltaToBest } });
+      emit({ type: 'lapEnd', result: { driver: 'player', number: lap.number, time: script.time, sectors, valid: lap.valid, rating: isBest ? 'best' : 'other', isBest, deltaToBest, power: lap.power } });
       begin(lap.number + 1);
       emit({ type: 'lapStart', number: lap.number });
     }
@@ -94,6 +95,7 @@ export function createDemoGame(): DemoGame {
     targets: TARGETS,
     lap,
     best,
+    standardBest: best,
     settings,
     frame: { env },
     start() {
@@ -103,6 +105,7 @@ export function createDemoGame(): DemoGame {
     },
     restart() {
       begin(1);
+      lap.power = settings.enginePower;
       lap.phase = 'waiting';
       wait = 2;
       lap.clip++;

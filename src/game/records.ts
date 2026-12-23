@@ -1,6 +1,7 @@
 import { SIM_DT, type Assists, type Controls, type Track, type VehicleSim } from '../core/types';
 import type { BestTimes, ControlRecording, KeyValueStore, PathRecording } from './api';
 import { newSurfaceSample } from './autopilot';
+import { POWER } from './car';
 import { hashNumbers, hashState, newTrackFrame } from './maths';
 
 /**
@@ -44,6 +45,7 @@ const PROBE_ASSISTS: Assists = {
   autoShift: true,
   autoClutch: true,
   steeringHelp: 0.7,
+  driftAssist: false,
 };
 
 function shapeOf(track: Track): string {
@@ -95,8 +97,10 @@ export class Records {
     track: Track,
     private readonly key: string,
     sectorCount: number,
+    /** Engine power, horsepower: every one has records of its own. */
+    power: number = POWER.standard,
   ) {
-    this.name = `night-pass.best.${track.id}`;
+    this.name = `night-pass.best.${track.id}` + (power === POWER.standard ? '' : `.${power}hp`);
     this.best = {
       lap: null,
       sectors: new Array(sectorCount).fill(null),

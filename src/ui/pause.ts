@@ -5,12 +5,13 @@
  * A controller moves the same cursor.
  */
 import type { LapResult } from '../game/api';
+import { POWER } from '../game/car';
 import type { PadLevels } from '../input';
 import { CharLine, EMPTY, FULL } from './chargen';
 import { createController } from './controller';
 import { controlLines, type Hints } from './controls';
 import { chars, el } from './dom';
-import { clock } from './format';
+import { clock, horsepower } from './format';
 import type { Direction, UiPad } from './pad';
 import type { UiGame, UiOptions } from './ports';
 import type { Row } from './settings';
@@ -80,6 +81,12 @@ export function createPause(opts: PauseOptions): PausePanel {
     settingRows.splice(at + 1, 0, el('div', 'np-track', track.element));
   }
 
+  // A new engine goes in at the next restart only. The line is always there, so that nothing moves when it speaks.
+  const waiting = new CharLine();
+  const power = settings[opts.rows.findIndex((r) => r.id === 'enginePower')];
+  if (power) settingRows.splice(settingRows.indexOf(power.element) + 1, 0, el('div', 'np-track', waiting.element));
+  const writeWaiting = () => waiting.set([game.settings.enginePower === game.lap.power ? ' ' : 'From the next restart', 'dim']);
+
   const times = el('div', 'np-times');
   const keys = el('div', 'np-keylist');
   const column = el(
@@ -101,6 +108,7 @@ export function createPause(opts: PauseOptions): PausePanel {
 
   function writeTimes(): void {
     const { best } = game;
+    const { power } = game.lap;
     const line = (name: string, value: string, mark = '') =>
       chars([name.padEnd(14), 'dim'], value, mark && `  ${mark}`);
     const sum = best.sectors.every((s) => s !== null)
@@ -108,11 +116,15 @@ export function createPause(opts: PauseOptions): PausePanel {
       : null;
     const time = (t: number | null) => (t === null ? NO_TIME : clock(t, 2));
     const blocks: HTMLElement[][] = [
-      [line('Best lap', time(best.lap)), line('Best sectors', time(best.sectors.length ? sum : null))],
-      targetRows(best.lap, game.targets).map(({ target, beaten }) =>
+      [
+        // Medals belong to the standard car. Another engine has times of its own.
+        ...(power === POWER.standard ? [] : [chars([`Modified: ${horsepower(power)}`, 'dim'])]),
+        line('Best lap', time(best.lap)), line('Best sectors', time(best.sectors.length ? sum : null)),
+      ],
+      targetRows(game.standardBest.lap, game.targets).map(({ target, beaten }) =>
         line(target?.name ?? '------', time(target?.time ?? null), beaten ? FULL : EMPTY),
       ),
-      laps.map((l) => line(`Lap ${l.number}`, clock(l.time, 2))),
+      laps.map((l) => line(`Lap ${l.number}`, clock(l.time, 2), l.power === POWER.standard ? '' : horsepower(l.power))),
     ];
     times.replaceChildren(
       ...blocks.filter((b) => b.length > 0).flatMap((b, i) => (i ? [el('div', 'np-gap'), ...b] : b)),
@@ -141,6 +153,7 @@ export function createPause(opts: PauseOptions): PausePanel {
 
   const refresh = () => {
     for (const s of stops()) s.refresh?.();
+    writeWaiting();
     if (music) track.set([music.on ? music.trackName : 'Off', 'dim']);
   };
 
@@ -183,6 +196,7 @@ export function createPause(opts: PauseOptions): PausePanel {
       else {
         current()?.nudge?.(direction === 'left' ? -1 : 1);
         writeKeys(); // The other stick may steer now.
+        writeWaiting();
       }
     },
     accept() {

@@ -3,6 +3,8 @@
  * choices are kept here, because the game does not store them. The map is the
  * assembler's: it has to know it before there is an interface.
  */
+import { AIDS, aidsOf, POWER, powerOf, type DrivingAids } from '../game/car';
+import { horsepower } from './format';
 import type { UiGame, UiOptions } from './ports';
 import type { Store } from './store';
 
@@ -19,6 +21,8 @@ export type Row =
       step?: number;
       /** Step of the mouse, if finer. */
       fine?: number;
+      /** The value as text, if it is not a percentage. */
+      format?(value: number): string;
       get(): number;
       set(value: number): void;
     })
@@ -29,6 +33,12 @@ export type Row =
       get(): string;
       set(value: string): void;
     });
+
+const AID_NAMES: readonly { value: DrivingAids; label: string }[] = [
+  { value: 'full', label: 'Full' },
+  { value: 'drift', label: 'Drift' },
+  { value: 'off', label: 'Off' },
+];
 
 export function createSettings(
   game: UiGame,
@@ -59,13 +69,13 @@ export function createSettings(
   const own = (id: 'masterVolume' | 'musicVolume' | 'cameraShake', label: string): Row =>
     level(id, label, () => game.settings[id], (value) => game.setSettings({ [id]: value }));
 
-  // One switch for the three aids. The gearbox is not one of them: pressing a
-  // shift key takes over from the automatic by itself.
-  const usualHelp = game.settings.assists.steeringHelp || 0.7;
-  const setAids = (on: boolean) =>
-    game.setAssists({ abs: on, tractionControl: on, steeringHelp: on ? usualHelp : 0 });
-  const saved = store.get('drivingAids');
-  if (typeof saved === 'boolean') setAids(saved);
+  const setAids = (aids: DrivingAids) => game.setAssists(AIDS[aids]);
+  // It was a switch once, and what it stored still counts.
+  const old = store.get('drivingAids');
+  const saved = old === true ? 'full' : old === false ? 'off' : AID_NAMES.find((o) => o.value === old)?.value;
+  if (saved) setAids(saved);
+  const power = store.get('enginePower');
+  if (typeof power === 'number') game.setSettings({ enginePower: powerOf(power) });
 
   return [
     own('masterVolume', 'Volume'),
@@ -80,16 +90,28 @@ export function createSettings(
         ]
       : []),
     {
-      kind: 'switch',
+      kind: 'choice',
       id: 'drivingAids',
       label: 'Driving aids',
-      get() {
-        const { abs, tractionControl, steeringHelp } = game.settings.assists;
-        return abs || tractionControl || steeringHelp > 0;
+      options: AID_NAMES,
+      get: () => aidsOf(game.settings.assists),
+      set(aids) {
+        setAids(aids as DrivingAids);
+        store.set('drivingAids', aids);
       },
-      set(on) {
-        setAids(on);
-        store.set('drivingAids', on);
+    },
+    {
+      kind: 'level',
+      id: 'enginePower',
+      label: 'Engine power',
+      min: POWER.min,
+      max: POWER.max,
+      step: POWER.step,
+      format: horsepower,
+      get: () => game.settings.enginePower,
+      set(value) {
+        game.setSettings({ enginePower: powerOf(value) });
+        store.set('enginePower', powerOf(value));
       },
     },
     ...mapRow(map),

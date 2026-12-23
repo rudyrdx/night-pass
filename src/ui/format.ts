@@ -18,6 +18,8 @@ export function difference(seconds: number, digits: 1 | 2): string {
   return (seconds < 0 ? '-' : '+') + text;
 }
 
+export const horsepower = (power: number): string => `${power} hp`;
+
 /** The camera's name for a clip: "REC 0014". */
 export const clipName = (clip: number): string => `REC ${String(clip).padStart(4, '0')}`;
 

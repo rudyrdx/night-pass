@@ -29,6 +29,12 @@ export class DriverShaper {
   limit = 0.6;
   /** 0..1: the player is steering against a slide. */
   counter = 0;
+  /** 0..1, with the drift assist on: how near the slide is to going round. */
+  guard = 0;
+  /** The same for the throttle: how far to trim it, 0..1. */
+  trim = 0;
+  /** Seconds the rear wheels need to stop spinning, from the vehicle: they hold nothing until then. */
+  spinning = 0;
 
   private held = 0;
   private lastKey = 0;
@@ -46,6 +52,8 @@ export class DriverShaper {
   /** Angle between the nose and the way the car is going, and its rate of change. */
   private travel = 0;
   private swing = 0;
+  /** With the drift assist on: seconds since the slide a key was held against has ended. */
+  private sinceCaught = 0;
   private readonly p: CarParams;
 
   constructor(p: CarParams) {
@@ -54,7 +62,7 @@ export class DriverShaper {
 
   reset(): void {
     this.angle = this.throttle = this.brake = this.handbrake = 0;
-    this.held = this.lastKey = this.counter = this.travel = this.swing = 0;
+    this.held = this.lastKey = this.counter = this.travel = this.swing = this.guard = this.trim = this.sinceCaught = 0;
     this.flick = this.catching = false;
     this.dropCourse();
     this.straight = true;
@@ -112,6 +120,7 @@ export class DriverShaper {
    * @param grip   surface grip under the front wheels
    * @param peak   front slip angle at the grip peak on this surface
    * @param help   Assists.steeringHelp: how fully the released wheel follows the travel direction
+   * @param drift  Assists.driftAssist
    */
   steer(
     dt: number,
@@ -123,6 +132,7 @@ export class DriverShaper {
     grip: number,
     peak: number,
     help: number,
+    drift: boolean,
   ): void {
     const p = this.p;
     const lock = p.maxRoadAngle;
@@ -135,6 +145,12 @@ export class DriverShaper {
     const travel = vf > 1 ? Math.atan2(vr, den) : 0;
     this.swing += ((travel - this.travel) / dt - this.swing) * 0.3;
     this.travel = travel;
+
+    /** Which way the car slides: + = to the right of its nose. */
+    const slide = travel < 0 ? -1 : 1;
+    this.guard = this.trim = 0;
+    // At walking pace a car may be turned round as anyone likes.
+    const guarded = drift ? smooth(Math.hypot(vf, vr), 3, 6) : 0;
 
     this.sinceHandbrake = this.handbrake > 0.2 ? 0 : this.sinceHandbrake + dt;
 
@@ -163,8 +179,21 @@ export class DriverShaper {
       this.limit = clamp(Math.max(steady, against), 0.01, lock);
       this.dropCourse();
       this.lastKey = key;
-      const step = ((clamp(input, -1, 1) * this.limit - this.angle) * dt) / (p.stickLag + dt);
-      this.angle += clamp(step, -1.5 * dt, 1.5 * dt);
+      let ask = clamp(input, -1, 1) * this.limit;
+      if (guarded > 0) {
+        // A stick can follow a slide by itself: only hands that are behind it get help, or behind the one that
+        // follows on the other side when the car comes back too fast.
+        const next = travel + this.swing * p.driftAhead < 0 ? -1 : 1;
+        const behind = Math.min(lock, front * next) - ask * next;
+        this.guard = guarded * this.watch(next, behind);
+        // With the wheel at full opposite lock the foot is all there is left.
+        const deep = travel * slide + this.swing * slide * p.driftBack;
+        this.trim = Math.max(this.guard, guarded * smooth(deep, p.driftTrim, p.driftTrimFull));
+        ask = this.catchSlide(ask, front, peak, next);
+      }
+      const step = ((ask - this.angle) * dt) / (p.stickLag + dt);
+      const most = 1.5 + (p.crossRate - 1.5) * this.guard;
+      this.angle += clamp(step, -most * dt, most * dt);
       return;
     }
 
@@ -228,6 +257,7 @@ export class DriverShaper {
         const done = clamp(((yaw * key) / holds - 0.2) / 0.6, 0, 1);
         reach += (Math.max(0.01, side) - reach) * done * p.catchEase * aid;
       }
+      if (drift && this.catching) reach = this.measured(dt, reach, base, side, peak, travel * key, this.swing * key);
       // A handbrake turn is thrown in and stays in.
       if (settled < 1) reach = Math.max(reach, base);
       this.limit = clamp(reach, 0.01, lock);
@@ -261,10 +291,66 @@ export class DriverShaper {
       if (this.counter > 0) rate += Math.max(0, 1.5 - rate) * this.counter;
       else if (this.catching) rate = Math.max(rate, 1.2);
     }
+    if (guarded > 0) this.guard = this.trim = guarded * this.watch(slide, null);
+    if (this.guard > 0) {
+      want = this.catchSlide(want, front, peak, slide);
+      rate += Math.max(0, p.crossRate - rate) * this.guard;
+    }
     rate = Math.min(Math.max(1.5, p.crossRate), rate);
     this.lastKey = key;
     want = clamp(want, -lock, lock);
     this.angle = approach(this.angle, want, dt * rate, dt * rate);
+  }
+
+  /**
+   * Drift assist: how near the slide is to going round, 0..1. `behind`: how far a stick is behind the way the
+   * front wheels travel, radians; null for keys, which cannot follow a slide.
+   */
+  private watch(slide: number, behind: number | null): number {
+    const p = this.p;
+    const angle = this.travel * slide;
+    const growth = this.swing * slide;
+    // Coming back it is let go early, so that the car is not snapped straight.
+    const deep = smooth(angle + Math.min(0, growth) * p.driftBack - (behind === null ? 0 : p.driftStick), p.driftAngle, p.driftAngleFull);
+    const soon = angle + growth * (p.driftAhead + this.spinning);
+    let hands: number;
+    if (behind === null) hands = smooth(angle, 0.03, 0.14);
+    // Swinging back through straight ahead: a good hand has let the wheel go past the way the car travels by now.
+    else if (angle < 0) hands = smooth(behind, 0, 0.05);
+    else hands = smooth(soon + behind * p.driftHands, p.driftHandsFrom, p.driftHandsFull);
+    return Math.max(deep, smooth(soon, p.driftFrom, p.driftFull) * hands);
+  }
+
+  /**
+   * Drift assist, any input: with the slide on its way out of reach, turn the front wheels the way the car is
+   * going and a little past it. Only ever more opposite lock than the player has, never less.
+   */
+  private catchSlide(want: number, front: number, peak: number, slide: number): number {
+    if (this.guard === 0) return want;
+    const past = Math.min(this.p.maxRoadAngle, front * slide + 0.8 * peak) * slide;
+    const more = want + (past - want) * this.guard;
+    return slide > 0 ? Math.max(want, more) : Math.min(want, more);
+  }
+
+  /**
+   * Drift assist, keys: a held counter-steer key gives as much lock as the slide needs. All of it against a big
+   * one; as the car comes back the wheel comes back with it, and once it runs straight the key slowly becomes an
+   * ordinary turn the other way. `angle`, `growth`: the slide toward the key's side and how fast it grows.
+   */
+  private measured(
+    dt: number,
+    reach: number,
+    base: number,
+    side: number,
+    peak: number,
+    angle: number,
+    growth: number,
+  ): number {
+    const p = this.p;
+    const need = clamp((angle + growth * p.driftKeyAhead) / p.driftKey, -1, 1);
+    this.sinceCaught = angle > 0.6 * peak ? 0 : this.sinceCaught + dt;
+    const lock = side + peak * p.steerPeak * need;
+    return lock + (Math.min(reach, base) - lock) * smooth(this.sinceCaught, 0.1, 0.8);
   }
 }
 

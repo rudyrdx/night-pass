@@ -106,6 +106,7 @@
   height: calc(var(--char) * 1.45);
   opacity: 0.72;
 }
+.np-longer { grid-template-columns: var(--label) 1fr calc(var(--char) * 3.9); }
 .np-row:focus-within { opacity: 1; }
 .np-row > .np-cursor { position: absolute; left: calc(var(--char) * -0.75); display: none; }
 .np-row:focus-within > .np-cursor { display: block; }
@@ -152,8 +153,8 @@
 .np-centred::after { content: ''; position: absolute; left: calc(50% - 1px); top: 0; width: 2px; height: 100%; background: var(--ink); }
 .np-centred > i { left: 50%; width: 50%; }
 
-/* Many rows: a little closer together, so that the way back to the car stays on the screen. */
-.np-controller > .np-row { height: calc(var(--char) * 1.15); }
+/* Many rows with a controller: a little closer together, so that the way back to the car stays on the screen. */
+.np-wide .np-row { height: calc(var(--char) * 1.15); }
 
 /* What the browser reports, as text that can be marked and copied. */
 .np-readout:focus { outline: 0; }

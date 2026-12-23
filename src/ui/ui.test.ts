@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Game, Target } from '../game/api';
+import { AIDS } from '../game/car';
 import {
   ACTION_LABELS,
   BOUND_ACTIONS,
@@ -233,6 +234,55 @@ describe('tape look', () => {
     value = 1; // The next visit starts at the default.
     createSettings(g, store, { look });
     expect(value).toBe(0.4);
+  });
+});
+
+describe('driving aids and engine power', () => {
+  const setUp = (stored: Record<string, unknown> = {}) => {
+    const saved = new Map(Object.entries(stored));
+    const store = { get: (k: string) => saved.get(k), set: (k: string, v: unknown) => void saved.set(k, v) };
+    const settings = { assists: { ...AIDS.full }, enginePower: 130 };
+    const game = {
+      settings,
+      setAssists: (a: object) => void Object.assign(settings.assists, a),
+      setSettings: (s: object) => void Object.assign(settings, s),
+    } as unknown as UiGame;
+    const rows = createSettings(game, store);
+    const find = (id: string) => rows.find((r) => r.id === id)!;
+    return { saved, settings, aids: find('drivingAids'), power: find('enginePower') };
+  };
+
+  it('has three positions, and remembers the one chosen', () => {
+    const { aids, settings, saved } = setUp();
+    if (aids.kind !== 'choice') throw new Error('not a choice');
+    expect(aids.options.map((o) => o.label)).toEqual(['Full', 'Drift', 'Off']);
+    expect(aids.get()).toBe('full');
+    for (const id of ['drift', 'off', 'full'] as const) {
+      aids.set(id);
+      expect([aids.get(), saved.get('drivingAids')]).toEqual([id, id]);
+      expect(settings.assists).toMatchObject(AIDS[id]);
+    }
+    expect(setUp({ drivingAids: 'drift' }).aids.get()).toBe('drift');
+  });
+  it('understands what the switch of the first version stored, and no nonsense', () => {
+    for (const [stored, id] of [[true, 'full'], [false, 'off'], ['sideways', 'full'], [3, 'full']] as const) {
+      expect(setUp({ drivingAids: stored }).aids.get(), String(stored)).toBe(id);
+    }
+  });
+  it('sets the engine from 80 to 400 hp in tens, and remembers it', () => {
+    const { power, saved } = setUp();
+    if (power.kind !== 'level') throw new Error('not a level');
+    expect([power.min, power.max, power.step, power.get()]).toEqual([80, 400, 10, 130]);
+    expect(power.format!(power.get())).toBe('130 hp');
+    power.set(250);
+    expect([power.get(), saved.get('enginePower')]).toEqual([250, 250]);
+    const stored = (value: unknown) => setUp({ enginePower: value }).settings.enginePower;
+    expect([stored(320), stored(5000), stored(1), stored('fast'), stored(NaN)]).toEqual([320, 400, 80, 130, 130]);
+  });
+  it('steps on whole tens', () => {
+    expect(stepped(130, 1, 80, 400, 10)).toBe(140);
+    expect(stepped(80, -1, 80, 400, 10)).toBe(80);
+    expect(stepped(400, 1, 80, 400, 10)).toBe(400);
   });
 });
 

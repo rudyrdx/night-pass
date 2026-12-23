@@ -51,6 +51,8 @@ export interface Weather {
   reset(): void;
   /** Dry glass. */
   dry(): void;
+  /** Throws a sheet of water over the glass, as if the front wheels had hit a puddle; strength per side, 0..1. For tests. */
+  splash(left: number, right: number): void;
   /** Look controls, for the settings screen and tuning. */
   readonly tune: {
     rainGain: Air['gain'];
@@ -113,6 +115,8 @@ export async function createWeather(deps: WeatherDeps): Promise<Weather> {
       flow = (flow + frame.dt * (2 + 0.09 * vehicle.speed)) % 256;
       screen.sheet.value.set(left, right, age, flow);
       screen.soaked.value = water.soaked;
+      const { blades } = water;
+      screen.blade.value.set(blades.position, blades.direction, blades.rate, 0);
       screen.slant.value = Math.max(-1, Math.min(1, (-1.5 * input.sideways) / Math.max(8, input.speed)));
       // The glass wets quickly and dries slowly.
       const rate = rain > wet ? 1.2 : 0.12;
@@ -159,6 +163,7 @@ export async function createWeather(deps: WeatherDeps): Promise<Weather> {
       wet = 0;
       water.reset();
     },
+    splash: (left, right) => water.splash(left, right),
     tune: { rainGain: air.gain, bend: screen.bend, veil: screen.veil, glint: screen.glint },
     stats: () => ({ stamps: water.stamps, runningDrops: water.running, wetness: wet }),
   };

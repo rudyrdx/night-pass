@@ -28,7 +28,7 @@ const row = (...children: Node[]): HTMLElement => {
 };
 
 function levelStop(setting: Row & { kind: 'level' }): Stop {
-  const { min = 0, max = 1, step = 0.05, fine = step } = setting;
+  const { min = 0, max = 1, step = 0.05, fine = step, format = percent } = setting;
   const input = el('input');
   input.type = 'range';
   input.min = String(min);
@@ -39,16 +39,18 @@ function levelStop(setting: Row & { kind: 'level' }): Stop {
   const refresh = () => {
     const v = setting.get();
     input.value = String(v);
-    input.setAttribute('aria-valuetext', percent(v));
+    input.setAttribute('aria-valuetext', format(v));
     input.style.setProperty('--fill', percent((v - min) / (max - min)));
-    value.set(percent(v).padStart(4));
+    value.set(format(v).padStart(4));
   };
   input.addEventListener('input', () => {
     setting.set(Number(input.value));
     refresh();
   });
+  const element = row(chars(setting.label), input, value.element);
+  if (setting.format) element.classList.add('np-longer');
   return {
-    element: row(chars(setting.label), input, value.element),
+    element,
     focus: () => input.focus(),
     nudge(direction) {
       setting.set(stepped(setting.get(), direction, min, max, step));

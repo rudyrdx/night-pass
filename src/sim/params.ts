@@ -175,6 +175,43 @@ export interface CarParams {
   holdEase: number;
   /** Smoothing of an analog stick, seconds. */
   stickLag: number;
+
+  // --- drift assist: does nothing until the slide is on its way out of reach
+  /**
+   * It judges a slide by its angle plus `driftAhead` seconds of its growth: from `driftFrom` on it begins to act,
+   * at `driftFull` it does all it can. `tools/handling/drift-limits.ts` shows what can still be caught: with
+   * perfect hands and 0.8 s, up to about 85 degrees at 60 to 80 km/h and 75 at 130.
+   */
+  driftAhead: number;
+  driftFrom: number;
+  driftFull: number;
+  /** The same for the angle alone, however slowly it got there. */
+  driftAngle: number;
+  driftAngleFull: number;
+  /** A stick can follow a slide, and may hold this much more. */
+  driftStick: number;
+  /** While the angle comes back, seconds of that taken off it: the assist lets go before the car is straight. */
+  driftBack: number;
+  /**
+   * A stick can follow a slide by itself, and is helped only when it does not: that slide plus `driftHands` times
+   * the angle the stick is behind the way the front wheels travel has to pass this mark, and the second for all the
+   * help there is. Set just beyond what the demo laps need, which are driven on a stick without aids.
+   */
+  driftHands: number;
+  driftHandsFrom: number;
+  driftHandsFull: number;
+  /** On a stick, the throttle is trimmed from this angle on, `driftBack` seconds of growth included. */
+  driftTrim: number;
+  driftTrimFull: number;
+  /** Share of the rear grip it leaves for drive when it does all it can. Less while the wheels spin fast. */
+  driftDrive: number;
+  /** Looks up to this much further ahead, seconds, while the rear wheels still have to stop spinning. */
+  driftSpin: number;
+  /** A held counter-steer key gives full opposite lock against a slide of this angle, and less for less. */
+  driftKey: number;
+  /** The seconds it looks ahead while the car comes back, so that the wheel is unwound in time. */
+  driftKeyAhead: number;
+
   /** With no key held on a straight, how firmly the wheel holds the car's line. 0 = off. */
   courseHold: number;
   /**
@@ -312,6 +349,22 @@ export const CAR: CarParams = {
   catchEase: 1,
   holdEase: 1,
   stickLag: 0.04,
+  driftAhead: 1,
+  driftFrom: 46 * DEG,
+  driftFull: 64 * DEG,
+  driftAngle: 42 * DEG,
+  driftAngleFull: 54 * DEG,
+  driftStick: 7 * DEG,
+  driftBack: 0.3,
+  driftHands: 7,
+  driftHandsFrom: 121 * DEG,
+  driftHandsFull: 135 * DEG,
+  driftTrim: 50 * DEG,
+  driftTrimFull: 56 * DEG,
+  driftDrive: 0.1,
+  driftSpin: 0.6,
+  driftKey: 25 * DEG,
+  driftKeyAhead: 0.4,
   courseHold: 1,
   steerPeak: 1.05,
   steerPeakFast: 0.25,

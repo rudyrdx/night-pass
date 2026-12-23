@@ -10,7 +10,7 @@ import type { Track, VehicleSim } from '../core/types.ts';
 import { Vehicle, type SimOptions } from './vehicle.ts';
 
 export type { SimOptions } from './vehicle.ts';
-export { DEFAULT_ASSISTS } from './vehicle.ts';
+export { DEFAULT_ASSISTS, STANDARD_POWER } from './vehicle.ts';
 export { CAR, type CarParams } from './params.ts';
 
 export function createVehicleSim(track: Track, opts?: SimOptions): VehicleSim {

@@ -8,6 +8,12 @@
  * sector the wiper blades crossed. So thousands of resting beads cost nothing,
  * and every bead stays exactly where it fell until something touches it.
  *
+ * Beads from 2 mm across are also remembered one by one: when two touch they
+ * become one bigger bead, a bead that has grown too heavy starts to run, and a
+ * running drop takes along the beads in its path. Finer specks only count
+ * towards the water in their cell of the glass. The water the wipers push in
+ * front of them, and leave where they turn, is in blades.ts.
+ *
  * Map contents: RG = surface slope (0.5 = flat), B = water present.
  */
 import {
@@ -33,15 +39,25 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import { Discard, Fn, If, attribute, float, hash, varying, vec2, vec4 } from 'three/tsl';
+import { BladeWater, type Push } from './blades';
 import { ATLAS_HEIGHT, ATLAS_WIDTH, type GlassSpec, type PaneRect } from './glass';
 
-const MAX_STAMPS = 1536;
+const MAX_STAMPS = 3072;
 const FLOATS = 8;
-const MAX_RUNNERS = 110;
+/** Drops that beads turn into by themselves, and room on top of that for those that leave the wipers. */
+const MAX_LOOSE = 110;
+const MAX_RUNNERS = 170;
+/** Beads remembered one by one, and the smallest of them, mm. */
+const MAX_BEADS = 4000;
+const TRACKED = 1;
+/** No bead or drop gets bigger than this, mm. */
+const LARGEST = 3.4;
 const SOAK_BEADS = 9000;
 const CELL = 0.02;
 /** Impacts that leave a bead, as a multiple of the drops big enough to count as rain: most are fine specks. */
 const BEADS = 18;
+/** mm^3 of water pushed along by a blade for every unit of bead it meets (a unit is a bead of 1 mm radius). */
+const GATHER = 5;
 /** Water a cell of the glass can hold as separate beads before it starts to run, in units of a 1 mm bead. */
 const FULL = 26;
 
@@ -51,6 +67,9 @@ const FULL = 26;
  */
 const SOFT = 0.0009;
 
+/** A stamp that was taken back. */
+const NOTHING = 9;
+
 const enum Kind {
   Fade = 0,
   Wedge = 1,
@@ -59,6 +78,8 @@ const enum Kind {
   Runner = 4,
   Mist = 5,
 }
+
+const toHalf = DataUtils.toHalfFloat;
 
 /** Bins of "seconds since the blade passed" per wiper, across its sweep. */
 export const AGE_BINS = 256;
@@ -88,10 +109,12 @@ interface PaneState {
   rect: PaneRect;
   cols: number;
   rows: number;
-  /** Water lying in each cell, in units of "a 1 mm radius bead" (radius cubed). */
+  /** Water lying in each cell as specks too small to be remembered, in units of "a 1 mm radius bead" (radius cubed). */
   mass: Float32Array;
   /** How well beads hold on each cell, 0..1: old wax and grease make water gather in patches. */
   hold: Float32Array;
+  /** First remembered bead of each cell, -1 = none; the rest follow through `bnext`. */
+  first: Int32Array;
 }
 
 /** Smooth random patches of a few centimetres, spread over 0..1. */
@@ -153,6 +176,16 @@ const SHEET_SPEED = 19.4;
 /** The sheet is whole for a moment, then tears and streams off, seconds. */
 const SHEET_HOLD = 0.24;
 const SHEET_END = 0.55;
+/** What does not stream off at once stays as a thin, uneven film until a blade takes it, or for about this long. */
+const SHEET_REST = 0.5;
+const SHEET_DRAIN = 0.9;
+/** Thickness of the sheet that a blade meets, mm. */
+const SHEET_DEPTH = 0.3;
+
+/** The shares of a blade's length where its rubber is nicked: it leaves a line of water there on every stroke. */
+export const NICKS: readonly [readonly number[], readonly number[]] = [[0.34, 0.735], [0.58]];
+/** Radii, as shares of the blade, where the film it leaves is thickest and beads up first. */
+const STREAKS = [0.06, 0.17, 0.25, 0.43, 0.49, 0.62, 0.68, 0.81, 0.9, 0.96];
 
 export class GlassWater {
   readonly target: RenderTarget;
@@ -185,8 +218,27 @@ export class GlassWater {
   private readonly ploughed = [0, 0];
   /** Sheet of water on the glass right now, left and right half, 0..1. Read by the shader. */
   readonly sheet = { left: 0, right: 0, age: 60 };
-  /** Water the blades are pushing ahead of them, per wiper. */
-  private readonly pushed = [0, 0];
+  /** Water the blades push in front of them and leave behind. */
+  readonly blades: BladeWater;
+
+  // Beads remembered one by one. Radius 0 = free place.
+  private beads = 0;
+  private readonly free = new Int32Array(MAX_BEADS);
+  private freeCount = 0;
+  private readonly bp = new Uint8Array(MAX_BEADS);
+  private readonly bx = new Float32Array(MAX_BEADS);
+  private readonly by = new Float32Array(MAX_BEADS);
+  private readonly br = new Float32Array(MAX_BEADS);
+  private readonly bseed = new Float32Array(MAX_BEADS);
+  private readonly bnext = new Int32Array(MAX_BEADS);
+  /** The stamp that drew the bead, if that was in this very frame; else -1. */
+  private readonly bstamp = new Int32Array(MAX_BEADS).fill(-1);
+  private turn = 0;
+  /** Beads the tip of a blade has just cut: place and radius of what is left of each. */
+  private readonly trimmed = new Float32Array(192);
+  private trims = 0;
+  /** Beads that went into the one being laid: place and radius of each. */
+  private readonly joins = new Float32Array(15);
 
   // Running drops.
   private n = 0;
@@ -210,9 +262,10 @@ export class GlassWater {
     const make = (rect: PaneRect): PaneState => {
       const cols = Math.ceil((rect.a1 - rect.a0) / CELL);
       const rows = Math.ceil((rect.b1 - rect.b0) / CELL);
-      return { rect, cols, rows, mass: new Float32Array(cols * rows), hold: patches(cols, rows) };
+      return { rect, cols, rows, mass: new Float32Array(cols * rows), hold: patches(cols, rows), first: new Int32Array(cols * rows).fill(-1) };
     };
     this.panes = [make(rects[0]), make(rects[1]), make(rects[2])];
+    this.blades = new BladeWater(spec, rnd);
 
     this.target = new RenderTarget(ATLAS_WIDTH, ATLAS_HEIGHT, { depthBuffer: false, type: UnsignedByteType });
     this.target.texture.name = 'glass water';
@@ -266,12 +319,111 @@ export class GlassWater {
     return c < 0 || r < 0 || c >= p.cols || r >= p.rows ? -1 : r * p.cols + c;
   }
 
-  private bead(paneIndex: number, a: number, b: number, radiusMm: number, stretch = 0): void {
+  /** Lays a bead on the glass. Whatever it touches becomes part of it; too heavy, it starts to run. */
+  private bead(paneIndex: number, a: number, b: number, radiusMm: number): void {
     const p = this.panes[paneIndex]!;
+    if (this.cell(p, a, b) < 0) return;
+    let seed = rnd();
+    let biggest = 0;
+    let volume = radiusMm * radiusMm * radiusMm;
+    let r = radiusMm;
+    let joined = 0;
+    const { joins } = this;
+    for (let round = 0; round < 5; round++) {
+      const k = this.touching(paneIndex, a, b, r);
+      if (k < 0) break;
+      const v = this.br[k]! ** 3;
+      if (this.bstamp[k]! < 0) {
+        joins[joined++] = this.bx[k]!;
+        joins[joined++] = this.by[k]!;
+        joins[joined++] = this.br[k]!;
+      }
+      a = (a * volume + this.bx[k]! * v) / (volume + v);
+      b = (b * volume + this.by[k]! * v) / (volume + v);
+      // The joined bead keeps the outline of the bigger one, so a bead that takes in a speck does not jump.
+      if (v > biggest) {
+        biggest = v;
+        seed = this.bseed[k]!;
+      }
+      volume += v;
+      r = Math.cbrt(volume);
+      this.lift(k, true);
+    }
     const i = this.cell(p, a, b);
+    const runs = this.tooHeavy(paneIndex, r, seed) && this.n < MAX_LOOSE;
+    for (let q = 0; q < joined; q += 3) {
+      // The new bead hides an old one that it covers; erasing that would also nibble at the neighbours.
+      const covered = Math.hypot(joins[q]! - a, joins[q + 1]! - b) * 1e3 + joins[q + 2]! < r + 0.25;
+      if (runs || i < 0 || !covered) this.push(Kind.Erase, paneIndex, joins[q]!, joins[q + 1]!, 0, 0, joins[q + 2]! * 1.18e-3 + SOFT, 1);
+    }
     if (i < 0) return;
-    p.mass[i]! += radiusMm * radiusMm * radiusMm;
-    this.push(Kind.Bead, paneIndex, a, b, stretch, 0, radiusMm * 1e-3, 1);
+    if (runs) {
+      this.spawnRunner(paneIndex, a, b, Math.min(LARGEST, r));
+      return;
+    }
+    r = Math.min(LARGEST, r);
+    const stamp = this.count < MAX_STAMPS ? this.count : -1;
+    this.push(Kind.Bead, paneIndex, a, b, 0, 0, r * 1e-3, 1, seed);
+    const k = r < TRACKED || stamp < 0 ? -1 : this.freeCount > 0 ? this.free[--this.freeCount]! : this.beads < MAX_BEADS ? this.beads++ : -1;
+    if (k < 0) {
+      p.mass[i]! += r * r * r;
+      return;
+    }
+    this.bp[k] = paneIndex;
+    this.bx[k] = a;
+    this.by[k] = b;
+    this.br[k] = r;
+    this.bseed[k] = seed;
+    this.bstamp[k] = stamp;
+    this.bnext[k] = p.first[i]!;
+    p.first[i] = k;
+  }
+
+  /** Small drops hang on; the seed says how well this one does. */
+  private tooHeavy(paneIndex: number, r: number, seed: number): boolean {
+    const force = paneIndex === 0 ? Math.hypot(this.pushA, this.pushB) : 9.81;
+    return r > 1.1 && force * r * r > 11 + 12 * seed;
+  }
+
+  /** A remembered bead that a drop of `r` mm at this place touches, or -1. */
+  private touching(paneIndex: number, a: number, b: number, r: number): number {
+    const p = this.panes[paneIndex]!;
+    const reach = (r + LARGEST) * 1e-3;
+    const c0 = Math.max(0, Math.floor((a - reach - p.rect.a0) / CELL));
+    const c1 = Math.min(p.cols - 1, Math.floor((a + reach - p.rect.a0) / CELL));
+    const r0 = Math.max(0, Math.floor((b - reach - p.rect.b0) / CELL));
+    const r1 = Math.min(p.rows - 1, Math.floor((b + reach - p.rect.b0) / CELL));
+    for (let row = r0; row <= r1; row++) {
+      for (let c = c0; c <= c1; c++) {
+        for (let k = p.first[row * p.cols + c]!; k >= 0; k = this.bnext[k]!) {
+          const x = this.bx[k]! - a;
+          const y = this.by[k]! - b;
+          const d = (r + this.br[k]!) * 0.95e-3;
+          if (x * x + y * y < d * d) return k;
+        }
+      }
+    }
+    return -1;
+  }
+
+  /** Takes a remembered bead off the glass. `wiped` = its place on the map is being cleared anyway. */
+  private lift(k: number, wiped = false): void {
+    const pi = this.bp[k]!;
+    const p = this.panes[pi]!;
+    const r = this.br[k]!;
+    const i = this.cell(p, this.bx[k]!, this.by[k]!);
+    if (p.first[i] === k) p.first[i] = this.bnext[k]!;
+    else for (let q = p.first[i]!; q >= 0; q = this.bnext[q]!) {
+      if (this.bnext[q] !== k) continue;
+      this.bnext[q] = this.bnext[k]!;
+      break;
+    }
+    // Drawn this very frame: take the stamp back. Erasing would not help, erasers are drawn first.
+    if (this.bstamp[k]! >= 0) this.data[this.bstamp[k]! * FLOATS + 5] = NOTHING;
+    else if (!wiped) this.push(Kind.Erase, pi, this.bx[k]!, this.by[k]!, 0, 0, r * 1.18e-3 + SOFT, 1);
+    this.br[k] = 0;
+    this.bstamp[k] = -1;
+    this.free[this.freeCount++] = k;
   }
 
   private spawnRunner(paneIndex: number, a: number, b: number, radiusMm: number): void {
@@ -314,13 +466,14 @@ export class GlassWater {
   update(input: WaterInput): void {
     const dt = Math.min(input.dt, 0.05);
     this.count = 0;
+    this.bstamp.fill(-1, 0, this.beads);
     const rain = Math.max(0, Math.min(1, input.rain));
     const v = Math.max(0, input.speed);
     this.wind(v, input);
 
     this.dry(dt, rain, v);
     this.puddles(dt, v, input);
-    this.wipe(dt, input.wiper);
+    this.wipe(dt, rain, v, input.wiper);
     this.runners(dt, v);
     this.layDown(v, dt);
     this.impacts(dt, rain, v);
@@ -329,6 +482,7 @@ export class GlassWater {
       const extra = poisson(rain * (80 + 3.6 * v) * dt);
       for (let k = 0; k < extra; k++) this.bead(0, input.closeA + gaussian() * 0.055, input.closeB - 0.03 + gaussian() * 0.04, 0.6 + 1.7 * rnd() * rnd());
     }
+    this.film(dt, rain);
     this.release(dt);
     this.upload();
   }
@@ -343,6 +497,8 @@ export class GlassWater {
     this.fadeClock = 0;
     this.push(Kind.Fade, 0, 0, 0, 0, 0, 0, w);
     for (const p of this.panes) for (let i = 0; i < p.mass.length; i++) p.mass[i]! *= 1 - w;
+    const shrink = Math.cbrt(1 - w);
+    for (let k = 0; k < this.beads; k++) this.br[k]! *= shrink;
   }
 
   /**
@@ -371,7 +527,8 @@ export class GlassWater {
     }
     const t = this.hitAge;
     const tear = Math.min(1, Math.max(0, (SHEET_END - t) / (SHEET_END - SHEET_HOLD)));
-    const level = Math.min(1, t / 0.045) * tear * tear * (3 - 2 * tear);
+    const rest = t < 3.5 ? SHEET_REST * Math.exp(-Math.max(0, t - SHEET_HOLD) / SHEET_DRAIN) : 0;
+    const level = Math.min(1, t / 0.045) * Math.max(tear * tear * (3 - 2 * tear), rest);
     this.sheet.left = this.hit[0]! * level;
     this.sheet.right = this.hit[1]! * level;
     this.sheet.age = t;
@@ -390,99 +547,159 @@ export class GlassWater {
     }
   }
 
-  private wipe(dt: number, wiper: number): void {
+  private wipe(dt: number, rain: number, v: number, wiper: number): void {
     const age = this.ageSeconds;
     for (let i = 0; i < age.length; i++) if (age[i] !== NEVER) age[i] = Math.min(60, age[i]! + dt);
+    const { blades } = this;
     const from = this.lastWiper;
     const to = Math.max(0, Math.min(1, wiper));
     this.lastWiper = to;
-    if (Math.abs(to - from) < 1e-5) return;
-    const p = this.panes[0];
     // A jump (first frame, respawn) must not wipe the whole screen in one go.
-    const jump = Math.abs(to - from) > 0.5;
-    for (let j = 0; j < 2; j++) {
-      if (jump) break;
+    if (Math.abs(to - from) > 0.5) blades.drop(to);
+    else {
+      blades.move(from, to, dt);
+      if (Math.abs(to - from) >= 1e-5) for (let j = 0; j < 2; j++) this.stroke(j, from, to, rain, v);
+    }
+    this.force.a = this.pushA;
+    this.force.b = this.pushB;
+    this.force.spread = this.spread;
+    blades.update(dt, this.force, this.leaveBlade);
+  }
+
+  private readonly force: Push = { a: 0, b: 0, spread: 0 };
+  private readonly leaveBlade = (a: number, b: number, r: number, run: boolean): void => {
+    if (run) {
+      this.spawnRunner(0, a, b, r);
+      return;
+    }
+    const p = this.panes[0];
+    const c = this.cell(p, a, b);
+    if (c >= 0 && p.mass[c]! < FULL) this.bead(0, a, b, r);
+  };
+
+  /** One blade crossed the glass from `from` to `to`: all water there is now in front of it. */
+  private stroke(j: number, from: number, to: number, rain: number, v: number): void {
+    const p = this.panes[0];
+    const { blades, ageSeconds: age } = this;
+    const w = this.spec.wipers[j]!;
+    const span = w.endAngle - w.parkAngle;
+    const lo = w.parkAngle + span * Math.min(from, to) - 0.004;
+    const hi = w.parkAngle + span * Math.max(from, to) + 0.004;
+    this.push(Kind.Wedge, 0, w.pivot[0], w.pivot[1], lo, hi, w.outer, w.inner);
+
+    // The film of rain too fine to show, and a sheet from a puddle that no blade has met yet.
+    const b0 = Math.max(0, Math.floor(Math.min(from, to) * AGE_BINS));
+    const b1 = Math.min(AGE_BINS - 1, Math.floor(Math.max(from, to) * AGE_BINS));
+    let since = 0;
+    for (let b = b0; b <= b1; b++) {
+      since = Math.max(since, age[j * AGE_BINS + b]!);
+      age[j * AGE_BINS + b] = 0;
+    }
+    const area = Math.abs(to - from) * span * (w.outer - w.inner);
+    const depth = Math.min(1.5, since) * rain * (0.02 + 0.0009 * v);
+    const parts = 16;
+    for (let i = 0; i < parts; i++) {
+      const r = w.inner + ((w.outer - w.inner) * (i + 0.5)) / parts;
+      let mm = depth;
+      if (since > this.hitAge) {
+        const a = w.pivot[0] + Math.cos(lo) * r;
+        mm += SHEET_DEPTH * (a < 0 ? this.sheet.left : this.sheet.right);
+      }
+      blades.collect(j, r, (mm * 1e6 * area * r) / parts);
+    }
+
+    // Beads and running drops. `inside` gives the distance from the pivot, 0 outside the sector.
+    const loX = Math.cos(lo);
+    const loY = Math.sin(lo);
+    const hiX = Math.cos(hi);
+    const hiY = Math.sin(hi);
+    const inside = (a: number, b: number): number => {
+      const x = a - w.pivot[0];
+      const y = b - w.pivot[1];
+      if (loX * y - loY * x < 0 || hiX * y - hiY * x > 0) return 0;
+      const d = Math.sqrt(x * x + y * y);
+      return d > w.inner && d < w.outer ? d : 0;
+    };
+    // Only the cells round the sector: the box round its four corners, and its outer arc where that bulges past them.
+    let a0 = Infinity;
+    let a1 = -Infinity;
+    let c0 = Infinity;
+    let c1 = -Infinity;
+    for (let q = 0; q < 6; q++) {
+      const angle = lo + ((hi - lo) * (q >> 1)) / 2;
+      const r = q & 1 ? w.inner : w.outer + 0.004;
+      a0 = Math.min(a0, w.pivot[0] + Math.cos(angle) * r);
+      a1 = Math.max(a1, w.pivot[0] + Math.cos(angle) * r);
+      c0 = Math.min(c0, w.pivot[1] + Math.sin(angle) * r);
+      c1 = Math.max(c1, w.pivot[1] + Math.sin(angle) * r);
+    }
+    const colFrom = Math.max(0, Math.floor((a0 - p.rect.a0) / CELL) - 1);
+    const colTo = Math.min(p.cols - 1, Math.floor((a1 - p.rect.a0) / CELL) + 1);
+    const rowFrom = Math.max(0, Math.floor((c0 - p.rect.b0) / CELL) - 1);
+    const rowTo = Math.min(p.rows - 1, Math.floor((c1 - p.rect.b0) / CELL) + 1);
+    for (let row = rowFrom; row <= rowTo; row++) {
+      for (let c = colFrom; c <= colTo; c++) {
+        const cell = row * p.cols + c;
+        if (p.mass[cell]! <= 0 && p.first[cell]! < 0) continue;
+        for (let k = p.first[cell]!, next = -1; k >= 0; k = next) {
+          next = this.bnext[k]!;
+          const r = this.br[k]!;
+          const x = this.bx[k]!;
+          const y = this.by[k]!;
+          const d = inside(x, y);
+          if (d > 0) {
+            blades.collect(j, d, r * r * r * GATHER);
+            this.lift(k, true);
+            continue;
+          }
+          // The tip of the blade cuts into a bead on the edge: what is left of it pulls itself together outside.
+          const dx = x - w.pivot[0];
+          const dy = y - w.pivot[1];
+          const far = Math.hypot(dx, dy);
+          if (far < w.outer || far > w.outer + r * 1e-3 || loX * dy - loY * dx < 0 || hiX * dy - hiY * dx > 0) continue;
+          this.lift(k);
+          this.trimmed[this.trims++] = w.pivot[0] + (dx * (w.outer + r * 0.95e-3)) / far;
+          this.trimmed[this.trims++] = w.pivot[1] + (dy * (w.outer + r * 0.95e-3)) / far;
+          this.trimmed[this.trims++] = r * 0.85;
+          if (this.trims >= this.trimmed.length) this.trims = 0;
+        }
+        const d = inside(p.rect.a0 + (c + 0.5) * CELL, p.rect.b0 + (row + 0.5) * CELL);
+        if (d <= 0) continue;
+        blades.collect(j, d, p.mass[cell]! * GATHER);
+        p.mass[cell] = 0;
+      }
+    }
+    for (let q = 0; q < this.trims; q += 3) this.bead(0, this.trimmed[q]!, this.trimmed[q + 1]!, this.trimmed[q + 2]!);
+    this.trims = 0;
+    for (let i = this.n - 1; i >= 0; i--) {
+      if (this.rp[i] !== 0) continue;
+      const d = inside(this.rx[i]!, this.ry[i]!);
+      if (d <= 0) continue;
+      blades.collect(j, d, this.rr[i]! ** 3 * GATHER);
+      this.killRunner(i);
+    }
+    blades.crossed(j, inside);
+  }
+
+  /**
+   * The glass behind a blade is not dry. The film it leaves lies in arcs and breaks up into small beads, sooner
+   * and more of them the harder it rains; most where the rubber is nicked.
+   */
+  private film(dt: number, rain: number): void {
+    const tries = poisson((250 + 1500 * rain) * dt);
+    const from = 0.32 - 0.2 * rain;
+    for (let i = 0; i < tries; i++) {
+      const j = rnd() < 0.5 ? 0 : 1;
+      const share = rnd();
+      const age = this.ageSeconds[j * AGE_BINS + Math.min(AGE_BINS - 1, Math.floor(share * AGE_BINS))]!;
+      if (age < from || age > from + 0.8) continue;
       const w = this.spec.wipers[j]!;
-      const span = w.endAngle - w.parkAngle;
-      const t0 = w.parkAngle + span * from;
-      const t1 = w.parkAngle + span * to;
-      const lo = Math.min(t0, t1) - 0.004;
-      const hi = Math.max(t0, t1) + 0.004;
-      this.push(Kind.Wedge, 0, w.pivot[0], w.pivot[1], lo, hi, w.outer, w.inner);
-
-      const b0 = Math.max(0, Math.floor(Math.min(from, to) * AGE_BINS));
-      const b1 = Math.min(AGE_BINS - 1, Math.floor(Math.max(from, to) * AGE_BINS));
-      for (let b = b0; b <= b1; b++) age[j * AGE_BINS + b] = 0;
-
-      // Take the water out of the simulation and carry it along the blade.
-      let taken = 0;
-      for (let r = 0; r < p.rows; r++) {
-        for (let c = 0; c < p.cols; c++) {
-          const k = r * p.cols + c;
-          if (p.mass[k]! <= 0) continue;
-          const x = p.rect.a0 + (c + 0.5) * CELL - w.pivot[0];
-          const y = p.rect.b0 + (r + 0.5) * CELL - w.pivot[1];
-          const d2 = x * x + y * y;
-          if (d2 < w.inner * w.inner || d2 > w.outer * w.outer) continue;
-          const th = Math.atan2(y, x);
-          if (th < lo - 0.02 || th > hi + 0.02) continue;
-          taken += p.mass[k]!;
-          p.mass[k] = 0;
-        }
-      }
-      for (let i = this.n - 1; i >= 0; i--) {
-        if (this.rp[i] !== 0) continue;
-        const x = this.rx[i]! - w.pivot[0];
-        const y = this.ry[i]! - w.pivot[1];
-        const d2 = x * x + y * y;
-        const th = Math.atan2(y, x);
-        if (d2 > w.inner * w.inner && d2 < w.outer * w.outer && th > lo - 0.02 && th < hi + 0.02) {
-          taken += this.rr[i]! ** 3;
-          this.killRunner(i);
-        }
-      }
-      this.pushed[j]! += taken;
-
-      const cos = Math.cos(t1);
-      const sin = Math.sin(t1);
-      // Water squeezed out past the tip of the blade: a broken line of drops along the outer arc.
-      let spill = this.pushed[j]! * 0.05;
-      this.pushed[j]! -= spill;
-      while (spill > 0.8 && rnd() < 0.9) {
-        const r = Math.min(1.5, 0.5 + rnd() * rnd() * Math.cbrt(spill));
-        const away = 0.002 + 0.034 * rnd() * rnd();
-        const back = t1 + (rnd() - 0.5) * Math.abs(t1 - t0);
-        const x = w.pivot[0] + Math.cos(back) * (w.outer + away);
-        const y = w.pivot[1] + Math.sin(back) * (w.outer + away);
-        // Uneven, with gaps: a string of equal drops along the arc looks like fairy lights. The rest runs off.
-        const c = this.cell(p, x, y);
-        if (c >= 0 && p.mass[c]! < FULL * 0.5 && rnd() < p.hold[c]!) this.bead(0, x, y, r);
-        spill -= 1.5;
-      }
-      // The rubber never cleans perfectly: a few specks are left behind.
-      if (rnd() < 0.5) {
-        const at = w.inner + rnd() * (w.outer - w.inner);
-        this.bead(0, w.pivot[0] + Math.cos(t0) * at, w.pivot[1] + Math.sin(t0) * at, 0.45 + rnd() * 0.3);
-      }
-      // End of the stroke: the ridge of water stays where the blade turned round.
-      const turned = to >= 0.985 || to <= 0.015;
-      if (turned && this.pushed[j]! > 1) {
-        let left = this.pushed[j]!;
-        this.pushed[j] = 0;
-        const beyond = to > 0.5 ? 0.012 : -0.012;
-        for (let k = 0; k < 90 && left > 0; k++) {
-          const at = w.inner + rnd() * (w.outer - w.inner);
-          const r = Math.min(2.3, 0.7 + 0.9 * rnd() + Math.cbrt(left / 90) * 0.5);
-          // The same bow as in the shader, so the ridge lies along the edge that is drawn.
-          const u = (at - w.inner) / (w.outer - w.inner);
-          const o = to > 0.5 ? -(u * (1 - u) * 0.07) + beyond * (rnd() - 0.2) : beyond * (0.3 + rnd());
-          const x = w.pivot[0] + cos * at - sin * o;
-          const y = w.pivot[1] + sin * at + cos * o;
-          if (r > 1.7 && rnd() < 0.5) this.spawnRunner(0, x, y, r);
-          else this.bead(0, x, y, r);
-          left -= r * r * r;
-        }
-      }
+      const nick = rnd() < 0.42;
+      const lines = nick ? NICKS[j]! : STREAKS;
+      const at = lines[Math.floor(rnd() * lines.length)]! + gaussian() * (nick ? 0.0015 : 0.008);
+      const r = w.inner + (w.outer - w.inner) * at;
+      const angle = w.parkAngle + (w.endAngle - w.parkAngle) * share;
+      this.bead(0, w.pivot[0] + Math.cos(angle) * r, w.pivot[1] + Math.sin(angle) * r, nick ? 0.5 + 0.45 * rnd() : 0.4 + 0.35 * rnd());
     }
   }
 
@@ -549,9 +766,16 @@ export class GlassWater {
         p.mass[ci]! -= gain;
         r = Math.cbrt(r * r * r + gain);
       }
+      // Beads it touches become part of it.
+      for (let hits = 0; hits < 4; hits++) {
+        const k = this.touching(pi, x1, y1, r);
+        if (k < 0) break;
+        r = Math.cbrt(r * r * r + this.br[k]! ** 3 * 0.85);
+        this.lift(k);
+      }
       // Leave some behind.
       r = Math.cbrt(Math.max(0.05, r * r * r - step * 55 * (0.4 + r * r * 0.25)));
-      r = Math.min(r, 3.1);
+      r = Math.min(r, LARGEST);
 
       // Erase the previous outline, then the ground covered since.
       const pad = r * 1.18e-3 + SOFT;
@@ -607,10 +831,8 @@ export class GlassWater {
         const r = this.impactRadius();
         // A cell that is full lets go of its water instead of filling up with overlapping circles.
         const full = p.mass[c]! / FULL;
-        if (full > 1 && rnd() < 0.15 / BEADS) {
-          this.spawnRunner(pi, a, b, Math.min(2.8, 1.5 + r * 0.6));
-          p.mass[c]! *= 0.6;
-        } else if (full < 1.3) {
+        if (full > 1 && rnd() < 0.15 / BEADS) this.loosen(pi, c);
+        else if (full < 1.3) {
           this.bead(pi, a, b, r);
           // A big drop bursts: a loose family of specks round it, thrown up the glass by the wind.
           if (r > 1.05) {
@@ -630,24 +852,33 @@ export class GlassWater {
     }
   }
 
-  /** Resting water that has become too heavy, or that the wind now pushes hard enough, starts to run. */
+  /** Resting beads that have become too heavy, or that the wind now pushes hard enough, start to run. */
   private release(dt: number): void {
-    const net = Math.hypot(this.pushA, this.pushB);
-    for (let pi = 0; pi < 3; pi++) {
-      const p = this.panes[pi]!;
-      const force = pi === 0 ? net : 9.81;
-      const tries = poisson(p.mass.length * dt * (pi === 0 ? 0.14 : 0.1));
-      for (let k = 0; k < tries; k++) {
-        const i = Math.floor(rnd() * p.mass.length);
-        const m = p.mass[i]!;
-        const r = Math.cbrt(m * 0.45);
-        if (r < 1.1 || force * r * r < 11 + rnd() * 12) continue;
-        const a = p.rect.a0 + ((i % p.cols) + rnd()) * CELL;
-        const b = p.rect.b0 + (Math.floor(i / p.cols) + rnd()) * CELL;
-        this.spawnRunner(pi, a, b, Math.min(2.6, r));
-        p.mass[i] = m * 0.5;
-      }
+    const tries = Math.min(this.beads, Math.ceil(this.beads * dt * 4));
+    for (let i = 0; i < tries && this.n < MAX_LOOSE; i++) {
+      const k = this.turn++ % this.beads;
+      if (this.br[k]! > 0 && this.tooHeavy(this.bp[k]!, this.br[k]!, this.bseed[k]!)) this.letGo(k);
     }
+  }
+
+  /** The biggest bead in a cell that is full of water starts to run. */
+  private loosen(paneIndex: number, cell: number): void {
+    const p = this.panes[paneIndex]!;
+    let most = -1;
+    for (let k = p.first[cell]!; k >= 0; k = this.bnext[k]!) if (most < 0 || this.br[k]! > this.br[most]!) most = k;
+    if (most < 0 || this.n >= MAX_LOOSE) return;
+    this.br[most] = Math.max(this.br[most]!, 1.6);
+    this.letGo(most);
+    p.mass[cell]! *= 0.6;
+  }
+
+  private letGo(k: number): void {
+    const r = this.br[k]!;
+    const x = this.bx[k]!;
+    const y = this.by[k]!;
+    const pi = this.bp[k]!;
+    this.lift(k);
+    this.spawnRunner(pi, x, y, r);
   }
 
   private upload(): void {
@@ -672,7 +903,7 @@ export class GlassWater {
         b[q + 3] = d[s + 7]!;
       }
     }
-    this.geometry.instanceCount = this.count;
+    this.geometry.instanceCount = o;
     if (this.count > 0) {
       this.buffer0.clearUpdateRanges();
       this.buffer0.addUpdateRange(0, this.count * 4);
@@ -682,8 +913,9 @@ export class GlassWater {
       this.buffer1.needsUpdate = true;
     }
     const half = this.age.image.data as Uint16Array;
-    for (let i = 0; i < half.length; i++) half[i] = DataUtils.toHalfFloat(this.ageSeconds[i]!);
+    for (let i = 0; i < half.length; i++) half[i] = toHalf(this.ageSeconds[i]!);
     this.age.needsUpdate = true;
+    this.blades.upload();
   }
 
   /** Glass that has stood in the rain with the wipers off: every part of it covered. */
@@ -731,7 +963,20 @@ export class GlassWater {
     this.hit.fill(0);
     this.cleared = false;
     this.ageSeconds.fill(NEVER);
-    for (const p of this.panes) p.mass.fill(0);
+    for (const p of this.panes) {
+      p.mass.fill(0);
+      p.first.fill(-1);
+    }
+    this.beads = this.freeCount = 0;
+    this.br.fill(0);
+    this.blades.clear();
+  }
+
+  /** Throws a sheet of water over the glass, as if the front wheels had hit a puddle; strength per side, 0..1. */
+  splash(left: number, right: number): void {
+    this.hitAge = 0;
+    this.hit[0] = left;
+    this.hit[1] = right;
   }
 
   // -------------------------------------------------------------------------
@@ -760,9 +1005,15 @@ export class GlassWater {
     return this.n;
   }
 
+  /** Beads remembered one by one. */
+  get resting(): number {
+    return this.beads - this.freeCount;
+  }
+
   dispose(): void {
     this.target.dispose();
     this.age.dispose();
+    this.blades.dispose();
     this.geometry.dispose();
     (this.mesh.material as NodeMaterial).dispose();
   }

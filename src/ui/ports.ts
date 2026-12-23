@@ -10,6 +10,7 @@ export type UiGame = Pick<
   | 'paused'
   | 'lap'
   | 'best'
+  | 'standardBest'
   | 'targets'
   | 'start'
   | 'pause'
@@ -18,7 +19,7 @@ export type UiGame = Pick<
   | 'setAssists'
   | 'onEvent'
 > & {
-  readonly settings: Pick<Game['settings'], 'masterVolume' | 'musicVolume' | 'cameraShake' | 'assists'>;
+  readonly settings: Pick<Game['settings'], 'masterVolume' | 'musicVolume' | 'cameraShake' | 'assists' | 'enginePower'>;
   readonly frame: { readonly env: { readonly time: number } };
   onFrame(listener: () => void): () => void;
 };

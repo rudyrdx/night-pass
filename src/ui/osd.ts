@@ -6,9 +6,10 @@
  * times a second while a lap runs.
  */
 import type { GameEvent, LapResult } from '../game/api';
+import { POWER } from '../game/car';
 import { CharLine } from './chargen';
 import { chars, el } from './dom';
-import { clipName, clock, difference, stamp } from './format';
+import { clipName, clock, difference, horsepower, stamp } from './format';
 import type { UiGame, UiOptions } from './ports';
 import { earned, targetRows } from './targets';
 
@@ -24,6 +25,9 @@ const CLOCK_START = { hours: 1, minutes: 12 };
 /** Label, time and difference, in columns. */
 const row = (label: string, time: string, diff: string): string =>
   label.padEnd(7) + time + (diff && `  ${diff}`);
+
+/** Says next to a time that it was not driven with the standard car. */
+const modified = (power: number): string => (power === POWER.standard ? '' : `  Modified ${horsepower(power)}`);
 
 export interface Osd {
   readonly element: HTMLElement;
@@ -91,8 +95,8 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   remember();
 
   /** Put a result on the lap line. The running clock comes back when its time is up. */
-  function hold(seconds: number, text: string): void {
-    lap.set(text);
+  function hold(seconds: number, text: string, power: number = POWER.standard): void {
+    lap.set(text, [modified(power), 'dim']);
     afterwards = '';
     resultUntil = game.frame.env.time + seconds;
     shownLap = NaN;
@@ -105,14 +109,17 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   function lapResult(r: LapResult): void {
     // A lap the car drove by itself is no achievement: only its time.
     if (r.driver !== 'player') return hold(LAP_SECONDS, row(`LAP ${r.number}`, clock(r.time, 2), ''));
+    const text = row(`LAP ${r.number}`, clock(r.time, 2), r.deltaToBest === null ? '' : difference(r.deltaToBest, 2));
+    // Nor does another engine earn anything: the targets were set with the standard one.
+    const standard = r.power === POWER.standard;
     const had = before.lap === null ? null : earned(before.lap, game.targets);
     const won = earned(r.time, game.targets);
     const next = targetRows(game.best.lap, game.targets).find((row) => row.target && !row.beaten)?.target;
     const isNew = won !== null && (had === null || won.time < had.time);
     hold(
       LAP_SECONDS,
-      row(`LAP ${r.number}`, clock(r.time, 2), r.deltaToBest === null ? '' : difference(r.deltaToBest, 2)) +
-        (isNew ? `  ${won.name}` : next ? `  ${next.name} is ${clock(next.time, 2)}` : ''),
+      text + (!standard ? '' : isNew ? `  ${won.name}` : next ? `  ${next.name} is ${clock(next.time, 2)}` : ''),
+      r.power,
     );
     // Afterwards, where the time was won and lost. A star marks the best that sector has ever been.
     const old = before.lapSectors;
@@ -150,7 +157,7 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
     writeNote();
 
     if (t < resultUntil) return;
-    if (afterwards) return hold(LAP_SECONDS, afterwards);
+    if (afterwards) return hold(LAP_SECONDS, afterwards, l.power);
     if (state === 'standby' || l.phase === 'waiting') {
       lap.set('');
       shownLap = NaN;
@@ -170,6 +177,7 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
         l.valid ? clock(l.time, 1) : 'PRACTICE',
         delta === null ? '' : difference(delta / 10, 1),
       ),
+      [modified(l.power), 'dim'],
     );
   }
 
@@ -184,6 +192,7 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
             clock(e.sectorTime, 2),
             best === null ? '' : difference(e.sectorTime - best, 2),
           ),
+          game.lap.power,
         );
         break;
       }
@@ -197,6 +206,10 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
         break;
       case 'respawn':
         dropResult();
+        break;
+      case 'lapStart':
+        // The first start may have put another engine in, which has best times of its own.
+        remember();
         break;
     }
   }

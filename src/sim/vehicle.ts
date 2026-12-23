@@ -32,7 +32,12 @@ export interface SimOptions {
   assists?: Partial<Assists>;
   /** Override any physical constant. */
   car?: Partial<CarParams>;
+  /** Engine power, horsepower. */
+  power?: number;
 }
+
+/** Power of the engine in `params.ts`, horsepower. */
+export const STANDARD_POWER = 130;
 
 export const DEFAULT_ASSISTS: Assists = {
   abs: true,
@@ -41,6 +46,7 @@ export const DEFAULT_ASSISTS: Assists = {
   autoShift: true,
   autoClutch: true,
   steeringHelp: 0.6,
+  driftAssist: false,
 };
 
 function makeSample(): SurfaceSample {
@@ -326,6 +332,7 @@ export class Vehicle implements VehicleSim {
     this.track = track;
     this.assists = { ...DEFAULT_ASSISTS, ...opts.assists };
     this.drive = new Drivetrain(p);
+    this.setPower(opts.power ?? STANDARD_POWER);
     this.driver = new DriverShaper(p);
     this.w = [new Wheel(0, p), new Wheel(1, p), new Wheel(2, p), new Wheel(3, p)];
     const at = (i: 0 | 1 | 2 | 3): Vec3 => [this.w[i].px, this.w[i].py, this.w[i].pz];
@@ -383,6 +390,10 @@ export class Vehicle implements VehicleSim {
 
   setAssists(a: Partial<Assists>): void {
     Object.assign(this.assists, a);
+  }
+
+  setPower(hp: number): void {
+    this.drive.setPower(hp / STANDARD_POWER);
   }
 
   drainEvents(out: SimEvent[]): void {
@@ -533,7 +544,12 @@ export class Vehicle implements VehicleSim {
     const grip = 0.5 * (w[0].sample.grip + w[1].sample.grip);
     const peak = this.peakScale(grip) * p.peakSlipAngle;
     const angle0 = d.angle;
-    d.steer(SIM_DT, c.steer, c.analog, forward, side, yaw, grip, peak, a.steeringHelp);
+    const drift = a.driftAssist === true;
+    /** How much faster the rear tyres turn than the road goes by, m/s. */
+    const excess = drift ? Math.max(0, Math.max(w[2].omega, w[3].omega) * p.wheelRadius - speed) : 0;
+    // Without drive they lose some 25 m/s every second.
+    d.spinning = Math.min(p.driftSpin, excess / 25);
+    d.steer(SIM_DT, c.steer, c.analog, forward, side, yaw, grip, peak, a.steeringHelp, drift);
     const angle1 = d.angle;
 
     // --- traction control: follows the rear tyres' grip budget. What cornering
@@ -566,6 +582,13 @@ export class Vehicle implements VehicleSim {
     this.trim += (trim - this.trim) * (trim < this.trim ? 0.5 : p.tcBack);
     if (!a.tractionControl) this.tc = this.trim = 1;
     if (throttle > this.trim) throttle = this.trim;
+    // Drift assist: spinning wheels cannot hold the tail. Down to what they can put on the road and still do so.
+    if (d.trim > 0 && throttle > 0.05) {
+      const rearGrip = Math.max(1, w[2].grip + w[3].grip);
+      const share = p.driftDrive * clamp(1.6 - excess / (0.35 * ground), 0, 1);
+      const keep = clamp(drv.throttleFor(rearGrip * share), 0.03, 1);
+      throttle = Math.min(throttle, keep ** d.trim);
+    }
 
     // --- stability (off by default): nothing below about 12 degrees of slide,
     // then the throttle eases and one front brake drags.
