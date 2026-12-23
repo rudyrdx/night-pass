@@ -1,0 +1,66 @@
+/** Every measurement by name, for the workers. */
+import { calm, contract } from './calm.ts';
+import { bendCell, findStretch, onRails, yardStretch, type Aim, type BendWho, type Work } from './bends.ts';
+import { openLab, type Lab, type MapName, type Mode } from './load.ts';
+import { asking, changing, edge, ending, flatOut, gettingIn, holding, settling, type Effort, type Who } from './onpad.ts';
+import type { How } from './slide.ts';
+import { unchanged } from './unchanged.ts';
+
+export interface Job {
+  /** Which figure this is; the verdict looks results up by it. */
+  id: string;
+  kind: string;
+  args: Record<string, unknown>;
+  /** Roughly how long it takes against the others: the long ones go first. */
+  weight: number;
+}
+export interface Setting {
+  root: string;
+  /** Sources of the car of before, for the check that Realistic is unchanged. */
+  before: string;
+  mode: Mode;
+  power: number;
+}
+
+let lab: Lab | null = null;
+
+export async function work(s: Setting, job: Job): Promise<unknown> {
+  lab ??= await openLab(s.root, s.mode, s.power);
+  const a = job.args as {
+    who: Who & BendWho; effort: Effort; quick: boolean; kmh: number; how: How; hp?: number; goal: number; seeds: number; stick: boolean;
+    map: MapName; at: number; lane?: string; aim: Aim; work: Work; index: number; mode?: Mode;
+  };
+  switch (job.kind) {
+    case 'in':
+      return gettingIn(lab, a.who, a.how, a.kmh, a.effort, a.quick, a.hp);
+    case 'hold':
+      return holding(lab, a.who, a.kmh, a.effort, a.quick, a.hp);
+    case 'ask':
+      return asking(lab, a.who, a.kmh, a.goal, a.effort, a.quick);
+    case 'edge':
+      return edge(lab, a.who, a.seeds);
+    case 'flat':
+      return flatOut(lab, a.stick);
+    case 'settle':
+      return settling(lab, a.stick);
+    case 'end':
+      return ending(lab, a.stick, a.hp);
+    case 'change':
+      return changing(lab, a.who, a.kmh, a.effort, a.quick);
+    case 'calm':
+      return calm(lab, a.stick);
+    case 'contract':
+      return contract(lab);
+    case 'rails':
+      return onRails(lab, a.map, a.stick);
+    case 'bend': {
+      const from = a.mode ? await openLab(s.root, a.mode, s.power) : lab;
+      const x = a.lane ? await yardStretch(lab, a.lane) : await findStretch(lab, a.map, a.at);
+      return bendCell(from.car(x.road.track), x, a.aim, a.who, a.work, a.map);
+    }
+    case 'same':
+      return unchanged(s.before, s.root, a.index);
+    default:
+      throw new Error(`no measurement called ${job.kind}`);
+  }
+}
