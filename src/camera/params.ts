@@ -125,6 +125,39 @@ export const CAMERA = {
     speedTo: 9,
   },
 
+  /**
+   * Arcade only, and only for the head: in a slide the driver looks where the car is going, not where the
+   * bonnet points. It takes the place of `gaze.slideGain`, and the camera shake setting does not touch it.
+   *
+   * The head answers the car's rotation without any delay. A head that follows late lets the picture swing
+   * past and come back, by 9 degrees at the start of a quick slide. Only the direction of travel is smoothed,
+   * which nothing but a wall changes suddenly.
+   */
+  drift: {
+    /**
+     * Slide angle at which the head begins to turn, and from which every further degree counts in full.
+     * The car driven tidily at its limit slips 5.6 degrees at most: the start of a slide is shown in full.
+     */
+    from: 6 * DEG,
+    full: 18 * DEG,
+    /** Share of the slide beyond that. Below 1, so the picture always turns with the car, only slower. */
+    share: 0.7,
+    /**
+     * The head never turns further than this. To the left it is less: the driver sits beside that pillar, and
+     * past it there is only the side window, which is black on the mountain and would fill half the picture.
+     */
+    limitLeft: 26 * DEG,
+    limitRight: 45 * DEG,
+    /** rad/s: how fast a new direction of travel, or a change of drive mode, is taken in. */
+    omega: 16,
+    /** m/s over the ground: at walking pace the direction of travel says nothing. */
+    speedFrom: 3,
+    speedTo: 8,
+    /** A car this far round is spinning: the head comes back to the front before the car goes backwards. */
+    spinFrom: 80 * DEG,
+    spinTo: 170 * DEG,
+  },
+
   /** Mouse look. */
   look: {
     yawLimit: 110 * DEG,

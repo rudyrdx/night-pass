@@ -6,7 +6,7 @@ import {
   createVehicleState,
   type DriveScript,
 } from '../../src/camera/scripted';
-import type { CameraMount, CameraState, Controls, Pose, Quat, Track, Vec3 } from '../../src/core/types';
+import type { CameraMount, CameraState, Controls, DriveMode, Pose, Quat, Track, Vec3 } from '../../src/core/types';
 
 export const DEG = Math.PI / 180;
 
@@ -106,6 +106,7 @@ export function view(t: number, pose: Pose, camera: CameraState, eye: Readonly<V
 export interface RunOptions extends CameraRigOptions {
   hz?: number;
   mount?: CameraMount;
+  drive?: DriveMode;
   /** Feed the car as the game loop does: 120 Hz steps, with the drawn pose interpolated one step behind. */
   stepped?: boolean;
 }
@@ -130,7 +131,7 @@ export function run(track: Track, script: DriveScript, options: RunOptions = {})
     } else {
       drive.sample(t, vehicle, pose);
     }
-    rig.update(vehicle, pose, IDLE, 1 / hz, camera);
+    rig.update(vehicle, pose, IDLE, 1 / hz, camera, options.drive);
     const v = view(t, pose, camera, rig.eye);
     const last = views[views.length - 1];
     if (last) {

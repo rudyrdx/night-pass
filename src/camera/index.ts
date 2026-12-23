@@ -12,6 +12,7 @@ import type {
   CameraMount,
   CameraState,
   Controls,
+  DriveMode,
   Pose,
   Quat,
   Track,
@@ -55,8 +56,11 @@ export interface CameraRig {
   readonly eye: Readonly<Vec3>;
   /** Of the present mount. May be changed at any time, for tuning against the real cabin. */
   readonly framing: Framing;
-  /** Call once per rendered frame. Fills and returns `out`. */
-  update(vehicle: VehicleState, pose: Pose, controls: Controls, dt: number, out: CameraState): CameraState;
+  /**
+   * Call once per rendered frame. Fills and returns `out`. `drive` is `FrameContext.drive`; missing means
+   * 'realistic'. In 'arcade' the head turns into a slide (CAMERA.drift); nothing else differs.
+   */
+  update(vehicle: VehicleState, pose: Pose, controls: Controls, dt: number, out: CameraState, drive?: DriveMode): CameraState;
   /**
    * Mouse look. Pass movementX and movementY times a sensitivity in radians:
    * dxRad + looks right, dyRad + looks DOWN. The view drifts back by itself.
@@ -107,6 +111,12 @@ class Rig implements CameraRig {
   private readonly gazePitch = new Spring(C.gaze.omega);
   private gazeYawTarget = 0;
   private gazePitchTarget = 0;
+
+  // Arcade: looking into a slide. The course is the velocity over the ground, world x and z.
+  private readonly courseX = new Spring(C.drift.omega);
+  private readonly courseZ = new Spring(C.drift.omega);
+  private readonly arcade = new Spring(C.drift.omega);
+  private driftYaw = 0;
 
   // Mouse look.
   private readonly lookYaw = new Spring(C.look.omega);
@@ -218,25 +228,28 @@ class Rig implements CameraRig {
     this.lookMoved = true;
   }
 
-  update(vehicle: VehicleState, pose: Pose, _controls: Controls, dt: number, out: CameraState): CameraState {
+  update(vehicle: VehicleState, pose: Pose, _controls: Controls, dt: number, out: CameraState, drive?: DriveMode): CameraState {
     const step = Math.min(finite(dt), C.maxDt);
     if (this.started && step <= 0) return this.write(out);
 
     this.readPose(pose);
     this.placeEye();
     const restart = !this.started || this.jumped(vehicle, step);
-    this.aim(vehicle);
+    this.aim(vehicle, drive === 'arcade');
 
     if (restart) {
-      this.snap(vehicle);
+      this.snap(vehicle, drive === 'arcade');
     } else {
       this.time += step;
       this.moveHead(vehicle, step);
+      this.moveCourse(vehicle, drive === 'arcade', step);
       this.moveLook(step);
       this.vibrate(vehicle, step);
       this.knock(vehicle, step);
       this.moveShake(step);
     }
+    this.driftYaw = this.arcade.x === 0 ? 0 : this.arcade.x * this.lookIntoSlide();
+
     const speed = Math.abs(finite(vehicle.speed));
     const wide = smoothstep(C.lens.widenFrom, C.lens.widenTo, speed);
     if (restart) this.widen.snap(wide);
@@ -283,7 +296,7 @@ class Rig implements CameraRig {
    * The angles to the road ahead are measured from the road at the car, never
    * from the car body, so turning the car turns the view by the same amount.
    */
-  private aim(vehicle: VehicleState): void {
+  private aim(vehicle: VehicleState, arcade: boolean): void {
     const G = C.gaze;
     const p = this.bodyPosition;
     const v = this.v;
@@ -325,7 +338,8 @@ class Rig implements CameraRig {
     const lz = finite(vehicle.localVelocity[2]);
     const ground = Math.sqrt(lx * lx + lz * lz);
     let slide = 0;
-    if (ground > 0.5) {
+    // In Arcade, lookIntoSlide() does this part.
+    if (ground > 0.5 && !arcade) {
       const angle = Math.atan2(lx, -lz);
       const share = (angle * angle) / (angle * angle + G.slideFrom * G.slideFrom);
       slide = angle * share * smoothstep(-0.1, 0.4, -lz / ground) * smoothstep(G.speedFrom, G.speedTo, ground);
@@ -369,6 +383,36 @@ class Rig implements CameraRig {
 
     this.gazeYaw.step(this.gazeYawTarget, dt);
     this.gazePitch.step(this.gazePitchTarget, dt);
+  }
+
+  private moveCourse(vehicle: VehicleState, arcade: boolean, dt: number): void {
+    this.courseX.step(finite(vehicle.velocity[0]), dt);
+    this.courseZ.step(finite(vehicle.velocity[2]), dt);
+    this.arcade.step(arcade ? 1 : 0, dt);
+  }
+
+  /**
+   * How far the head turns towards the direction of travel in a slide, + right. A function of the drawn car's
+   * heading and of the course and of nothing else: it cannot swing past, and it cannot come late.
+   */
+  private lookIntoSlide(): number {
+    const D = C.drift;
+    const vx = this.courseX.x;
+    const vz = this.courseZ.x;
+    const ground = Math.sqrt(vx * vx + vz * vz);
+    if (ground <= D.speedFrom) return 0;
+    const q = this.bodyOrientation;
+    // The nose, level: body -Z.
+    const nx = -2 * (q[0] * q[2] + q[3] * q[1]);
+    const nz = 2 * (q[0] * q[0] + q[1] * q[1]) - 1;
+    const angle = Math.atan2(vz * nx - vx * nz, vx * nx + vz * nz);
+    const size = Math.abs(angle);
+    if (size <= D.from) return 0;
+    // Bends into the straight part without a corner, and is never steeper than it.
+    const beyond = size < D.full ? (size - D.from) ** 2 / (2 * (D.full - D.from)) : size - (D.from + D.full) / 2;
+    const limit = angle > 0 ? D.limitRight : D.limitLeft;
+    const turn = softClip(beyond * D.share, limit) * smoothstep(D.speedFrom, D.speedTo, ground) * (1 - smoothstep(D.spinFrom, D.spinTo, size));
+    return angle > 0 ? turn : -turn;
   }
 
   private moveLook(dt: number): void {
@@ -511,7 +555,7 @@ class Rig implements CameraRig {
   }
 
   /** Start at rest for the present situation, with no memory of the past. */
-  private snap(vehicle: VehicleState): void {
+  private snap(vehicle: VehicleState, arcade: boolean): void {
     this.headX.snap(0);
     this.headY.snap(0);
     this.headZ.snap(0);
@@ -520,6 +564,9 @@ class Rig implements CameraRig {
     this.level.snap(this.levelTarget);
     this.gazeYaw.snap(this.gazeYawTarget);
     this.gazePitch.snap(this.gazePitchTarget);
+    this.courseX.snap(finite(vehicle.velocity[0]));
+    this.courseZ.snap(finite(vehicle.velocity[2]));
+    this.arcade.snap(arcade ? 1 : 0);
     this.lookYawTarget = 0;
     this.lookPitchTarget = 0;
     this.lookMoved = false;
@@ -614,7 +661,7 @@ class Rig implements CameraRig {
     roll *= amount;
     if (M.worn) {
       pitch += this.lookPitch.x;
-      yaw += this.lookYaw.x;
+      yaw += this.lookYaw.x + this.driftYaw;
       // Turning the head carries the eye round the neck.
       x += Math.sin(yaw) * H.neckForward;
       z += (1 - Math.cos(yaw)) * H.neckForward;
