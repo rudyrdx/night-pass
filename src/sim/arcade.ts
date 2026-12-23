@@ -36,6 +36,8 @@ export const SLIDE = {
   stick: [0, 14, 24, 37, 51, 62],
   /** Pushed this far the other way it swings over, with or without a lift. */
   stickSwap: 0.55,
+  /** And is this far over when the car is through the middle, or it ends there. */
+  stickThrown: 0.45,
   /** How closely the car follows the thumb, 1/s² and 1/s; and how slowly it closes when the stick is let go and the throttle is not. */
   kStick: 17,
   dampStick: 7.6,
@@ -317,9 +319,9 @@ export class Slide {
 
     this.lean = angle > S.latch ? 0 : Math.max(0, this.lean - dt);
     // Once it has swung through, only a key that is still down makes a slide of it: let go in time, it ends straight.
-    if (angle > S.latch && key > 0.2) this.latched = true;
-    else if (angle < S.loose && this.age > 0.6 && !hand && !(c.analog && key > 0.08)) this.latched = false;
-    if (c.analog && key > 0.08) this.latched = true;
+    // The same for a stick: past the middle it has to be thrown over, not just be a little off its centre.
+    if (c.analog ? key > S.stickThrown : angle > S.latch && key > 0.2) this.latched = true;
+    else if (angle < S.loose && this.age > 0.6 && !hand && !(c.analog && key > 0.12)) this.latched = false;
 
     // --- the angle asked for
     const rest = this.latched ? S.rest * Math.min(1, foot * 1.1) ** 0.7 : 0;
@@ -344,7 +346,7 @@ export class Slide {
       } else {
         const open = table(S.stick, Math.max(0, key), S.stickAt) * DEG;
         // Off the trigger with the stick still over: it stays sideways and slows.
-        goal = open * (0.6 + 0.4 * driven);
+        goal = this.latched ? open * (0.6 + 0.4 * driven) : 0;
         const at = clamp(key / 0.12, 0, 1);
         k = S.kStickShut + (S.kStick - S.kStickShut) * Math.max(at, clamp(-key / 0.3, 0, 1));
         damp = S.dampStickShut + (S.dampStick - S.dampStickShut) * Math.max(at, clamp(-key / 0.3, 0, 1));
@@ -376,7 +378,7 @@ export class Slide {
       this.quiet = 1;
       return;
     }
-    if (!this.swapping && angle < S.end && Math.abs(swings) < S.endSwing && this.age > 0.5 && (goal < S.end || !this.latched) && key <= (c.analog ? 0.08 : 0)) {
+    if (!this.swapping && angle < S.end && Math.abs(swings) < S.endSwing && this.age > 0.5 && (goal < S.end || !this.latched) && (c.analog ? key < S.stickThrown : key <= 0)) {
       this.side = 0;
       this.held = this.both = 0;
       this.quiet = 0.15;
