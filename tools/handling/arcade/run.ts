@@ -7,6 +7,7 @@
  *   --mode m       arcade (default), or the car of before: full, drift, off (its three old aids positions)
  *   --power hp     130 by default
  *   --commit c     the sources of this commit of the copy instead of its working tree
+ *   --seed n       other people with other luck: what changes from one seed to the next is chance (default 0)
  *   --only a,b     only figures whose name starts like this (in, hold, ask, edge, end, change, hp, calm, rails, bend, same ...)
  *   --out file     where the JSON goes (default: the temporary folder of the system)
  *   --workers n    processes (default 6)
@@ -36,8 +37,9 @@ if (!(mode in MODES)) throw new Error(`--mode is one of ${Object.keys(MODES).joi
 const power = Number(option('power', '130'));
 const quick = args.includes('--quick');
 const only = option('only').split(',').filter(Boolean);
+const luck = Number(option('seed', '0'));
 const commit = option('commit');
-const label = `${basename(copy)}${commit ? `-${commit}` : ''}-${mode}-${power}${quick ? '-quick' : ''}`;
+const label = `${basename(copy)}${commit ? `-${commit}` : ''}-${mode}-${power}${luck ? `-seed${luck}` : ''}${quick ? '-quick' : ''}`;
 const out = resolve(option('out', join(tmpdir(), 'arcade-yardstick', `${label}.json`)));
 
 const git = (...a: string[]): string => {
@@ -60,7 +62,7 @@ process.on('SIGINT', () => {
 });
 
 async function main(): Promise<void> {
-  const setting: Setting = { root: join(home, 'now'), before: join(home, 'before'), mode, power };
+  const setting: Setting = { root: join(home, 'now'), before: join(home, 'before'), mode, power, luck };
   if (commit) snapshotOf(copy, commit, setting.root);
   else snapshot(copy, setting.root);
   const car = fingerprint(setting.root);
@@ -103,14 +105,14 @@ async function main(): Promise<void> {
   );
   const seconds = (performance.now() - started) / 1000;
   const rows = verdict(results, mode);
-  console.log(`\nArcade yardstick: ${basename(copy)} at ${version}, simulation ${car}, mode ${mode}, ${power} hp${quick ? ', QUICK' : ''}, ${seconds.toFixed(0)} s`);
+  console.log(`\nArcade yardstick: ${basename(copy)} at ${version}, simulation ${car}, mode ${mode}, ${power} hp${luck ? `, seed ${luck}` : ''}${quick ? ', QUICK' : ''}, ${seconds.toFixed(0)} s`);
   console.log('Rates: mean of the three best ways on fresh runs (each of the three, share of all ways that work). "Ordinary": 0.20 s late, 0.05 s uneven.\n');
   console.log(table(rows));
   console.log(`\n${summary(rows)}`);
   for (const e of errors) console.log(`\nNOT MEASURED ${e}`);
   mkdirSync(dirname(out), { recursive: true });
   const plain = (_k: string, v: unknown): unknown => (typeof v === 'number' && !Number.isFinite(v) ? String(v) : v);
-  writeFileSync(out, JSON.stringify({ copy: basename(copy), version, simulation: car, mode, power, quick, seconds: Math.round(seconds), rows, errors, spent, results }, plain, 1));
+  writeFileSync(out, JSON.stringify({ copy: basename(copy), version, simulation: car, mode, power, luck, quick, seconds: Math.round(seconds), rows, errors, spent, results }, plain, 1));
   console.log(`\nAll figures: ${out}`);
 }
 

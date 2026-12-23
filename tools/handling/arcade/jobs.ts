@@ -3,6 +3,7 @@ import { calm, contract } from './calm.ts';
 import { bendCell, findStretch, onRails, yardStretch, type Aim, type BendWho, type Work } from './bends.ts';
 import { openLab, type Lab, type MapName, type Mode } from './load.ts';
 import { asking, changing, edge, ending, flatOut, gettingIn, holding, settling, type Effort, type Who } from './onpad.ts';
+import { setLuck } from './players.ts';
 import type { How } from './slide.ts';
 import { unchanged } from './unchanged.ts';
 
@@ -20,11 +21,13 @@ export interface Setting {
   before: string;
   mode: Mode;
   power: number;
+  luck: number;
 }
 
 let lab: Lab | null = null;
 
 export async function work(s: Setting, job: Job): Promise<unknown> {
+  setLuck(s.luck);
   lab ??= await openLab(s.root, s.mode, s.power);
   const a = job.args as {
     who: Who & BendWho; effort: Effort; quick: boolean; kmh: number; how: How; hp?: number; goal: number; seeds: number; stick: boolean;

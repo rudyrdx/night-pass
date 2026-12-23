@@ -14,8 +14,11 @@ export const G = 9.81;
 export const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
 export type Rnd = () => number;
+/** Other people, other luck: `--seed` of the command. 0 is the usual run. */
+let luck = 0;
+export const setLuck = (n: number): void => void (luck = n);
 export function random(seed: number): Rnd {
-  let a = (seed * 2654435761) >>> 0;
+  let a = ((seed + luck * 15485863) * 2654435761) >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
