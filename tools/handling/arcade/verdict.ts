@@ -93,10 +93,11 @@ export function verdict(r: Results, mode: Mode): Row[] {
       const width = 0.1 * good.length;
       row('2', 'thumb kept still, throttle down: places of the stick that hold a steady 25 to 45 degrees at 50, 70 and 90 km/h', `${good.length ? `${f(good[0]!.over)} to ${f(good[good.length - 1]!.over)} (+ into the bend)` : 'none'}   ${rest.filter((_, i) => i % 2 === 0).map((q) => `${f(q.over)}: ${q.at.map((o) => (o.round ? 'round' : `${f(o.angle, 0)}${o.range > 10 ? '~' : ''}`)).join('/')}`).join('  ')}`, 'at least 0.2 of its travel (my figure)', width >= 0.2 - 1e-9, width, `${f(width)} wide`);
     }
-    const hands = d === 'stick' ? `thumb still at ${rest ? f(placeOf(rest)) : 'its place'}` : 'no steering key';
+    const hands = d === 'stick' ? 'thumb still where the slide rests nearest 35 degrees' : 'no steering key';
+    const where = d === 'stick' && rest ? `thumb at ${f(placeOf(rest))}  ` : '';
     if (s) {
       const good = s.filter((q) => !q.round && q.angle >= 25 && q.angle <= 45 && q.range <= 10);
-      row('2', `${hands}, throttle down: angle from 3 to 6 s`, s.map((q) => `${q.kmh}: ${q.round ? 'goes round' : `${f(q.angle, 0)} deg (moves ${f(q.range, 0)})`}`).join('  '), '30 to 40 give or take 5, moving 10 at most, 5 of 6 cases', good.length >= 5, avg(s.map((q) => q.angle)), s.some((q) => q.round) ? 'goes round' : `${f(Math.min(...s.map((q) => q.angle)), 0)} to ${f(Math.max(...s.map((q) => q.angle)), 0)} deg`);
+      row('2', `${hands}, throttle down: angle from 3 to 6 s`, where + s.map((q) => `${q.kmh}: ${q.round ? 'goes round' : `${f(q.angle, 0)} deg (moves ${f(q.range, 0)})`}`).join('  '), '30 to 40 give or take 5, moving 10 at most, 5 of 6 cases', good.length >= 5, avg(s.map((q) => q.angle)), s.some((q) => q.round) ? 'goes round' : `${f(Math.min(...s.map((q) => q.angle)), 0)} to ${f(Math.max(...s.map((q) => q.angle)), 0)} deg`);
       row('2', '  speed kept over those 6 s, radius', s.map((q) => `${q.kmh}: ${pc(q.kept)}, ${f(q.radius, 0)} m`).join('  '), '', null, avg(s.map((q) => q.kept)));
       const n = (g: (q: Settled) => boolean): number => s.filter(g).length;
       const [a, b, c] = [n((q) => q.bendKey >= 3), n((q) => q.otherKey <= -3), n((q) => q.lift <= -3 && q.tighter > 0)];
@@ -201,7 +202,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
       if (!costs.length) continue;
       const mid = avg(costs.map((q) => q.cost));
       const fastest = Math.min(...costs.map((q) => q.cost));
-      row('6', `a held slide against the tidy line, ${h}, medium bends`, `${sign(mid)}   ${costs.map((q) => `${q.p.name}: ${f(q.tidy, 2)} > ${f(q.slide, 2)} s (${sign(q.cost)}, ${f(q.angle, 0)} deg, held in ${pc(q.share)})`).join('  ')}`, '0 to +8% in the middle, in no bend faster than -2%', costs.every((q) => Number.isFinite(q.cost)) && mid >= -0.01 && mid <= 0.08 && fastest >= -0.02, mid, sign(mid));
+      row('6', `a held slide against the tidy line, ${h}, medium bends`, `${sign(mid)}   ${costs.map((q) => `${q.p.name}: ${f(q.tidy, 2)} > ${f(q.slide, 2)} s (${sign(q.cost)}, ${f(q.angle, 0)} deg, held in ${pc(q.share)})`).join('  ')}`, '0 to +8% in the middle, in no bend faster than -2%', costs.every((q) => Number.isFinite(q.cost)) && mid >= -0.01 && mid <= 0.08 && fastest >= -0.02, mid, Number.isFinite(mid) ? sign(mid) : 'none held');
     }
     for (const hp of ['', '/250hp']) {
       const wall = PLACES.flatMap((p) => {
