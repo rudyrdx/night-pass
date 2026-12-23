@@ -166,6 +166,7 @@
 .np-wide { padding-top: 13vh; }
 .np-wide .np-row { height: calc(var(--char) * 1.1); }
 .np-wide .np-silent { display: none; }
+.np-wide .np-track { margin-top: calc(var(--char) * -0.15); }
 
 /* What the browser reports, as text that can be marked and copied. */
 .np-readout:focus { outline: 0; }
