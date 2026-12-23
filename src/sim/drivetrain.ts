@@ -133,6 +133,22 @@ export class Drivetrain {
     return ((force * p.wheelRadius) / (g * p.driveEfficiency) + fric) / (this.wotTorque(rpm) + fric);
   }
 
+  /**
+   * What the engine would push the car with at this road speed at full throttle if no wheel were spinning, newtons.
+   * `best`: in the gear that suits it best, which is what an automatic would have; otherwise in the one that is in.
+   */
+  pull(speed: number, best: boolean): number {
+    const p = this.p;
+    let most = 0;
+    for (let gear = best ? 1 : this.gear; gear <= (best ? p.gearRatios.length : this.gear); gear++) {
+      const g = this.ratio(gear);
+      const rpm = Math.max(1500, (speed / p.wheelRadius) * g * RPM);
+      if (g <= 0 || rpm > p.limiterRpm) continue;
+      most = Math.max(most, (this.wotTorque(rpm) * g * p.driveEfficiency) / p.wheelRadius);
+    }
+    return most;
+  }
+
   reset(speed: number): void {
     const p = this.p;
     const w = speed / p.wheelRadius;
