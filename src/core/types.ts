@@ -656,7 +656,11 @@ export type InputAction =
 
 /** What src/camera returns. Pure maths, no three.js. */
 export interface CameraRig {
-  update(vehicle: VehicleState, pose: Pose, controls: Controls, dt: number, out: CameraState): CameraState;
+  /**
+   * Call once per rendered frame. `drive` is `FrameContext.drive`: in 'arcade' the driver's head turns into a
+   * slide. Missing means 'realistic'.
+   */
+  update(vehicle: VehicleState, pose: Pose, controls: Controls, dt: number, out: CameraState, drive?: DriveMode): CameraState;
   /** Free look from the mouse, radians. */
   look(dxRad: number, dyRad: number): void;
   /**
