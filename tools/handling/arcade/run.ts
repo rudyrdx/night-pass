@@ -8,6 +8,7 @@
  *   --power hp     130 by default
  *   --commit c     the sources of this commit of the copy instead of its working tree
  *   --seed n       other people with other luck: what changes from one seed to the next is chance (default 0)
+ *   --device d     only what is done with the stick, or only with keys (and what is neither)
  *   --only a,b     only figures whose name starts like this (in, hold, ask, edge, end, change, hp, calm, rails, bend, same ...)
  *   --out file     where the JSON goes (default: the temporary folder of the system)
  *   --workers n    processes (default 6)
@@ -36,10 +37,11 @@ const mode = option('mode', 'arcade') as Mode;
 if (!(mode in MODES)) throw new Error(`--mode is one of ${Object.keys(MODES).join(', ')}`);
 const power = Number(option('power', '130'));
 const quick = args.includes('--quick');
+const device = option('device');
 const only = option('only').split(',').filter(Boolean);
 const luck = Number(option('seed', '0'));
 const commit = option('commit');
-const label = `${basename(copy)}${commit ? `-${commit}` : ''}-${mode}-${power}${luck ? `-seed${luck}` : ''}${quick ? '-quick' : ''}`;
+const label = `${basename(copy)}${commit ? `-${commit}` : ''}-${mode}-${power}${luck ? `-seed${luck}` : ''}${device ? `-${device}` : ''}${quick ? '-quick' : ''}`;
 const out = resolve(option('out', join(tmpdir(), 'arcade-yardstick', `${label}.json`)));
 
 const git = (...a: string[]): string => {
@@ -68,6 +70,7 @@ async function main(): Promise<void> {
   const car = fingerprint(setting.root);
   const version = commit ? git('rev-parse', '--short', commit) : `${git('rev-parse', '--short', 'HEAD')}${git('status', '--porcelain', '--', 'src/sim') ? ' and uncommitted changes' : ''}`;
   let jobs = plan(quick, mode, mode === 'arcade' ? DRIVE_COUNT : 0).filter((j) => !only.length || only.some((o) => j.id.startsWith(o)));
+  if (device) jobs = jobs.filter((j) => !j.id.split('/').includes(device === 'keys' ? 'stick' : 'keys'));
   if (jobs.some((j) => j.kind === 'same')) snapshotOf(copy, BEFORE, setting.before);
   jobs = jobs.sort((a, b) => b.weight - a.weight);
   const count = Math.max(1, Math.min(jobs.length, Number(option('workers', String(Math.min(6, availableParallelism()))))));

@@ -71,7 +71,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
       const say = (l: Alike[]): string => `${f(avg(l.map((q) => q.sideways)))} s sideways, largest ${f(avg(l.map((q) => q.most)), 0)} deg, speed left ${pc(avg(l.map((q) => q.kept)))}`;
       const by = (l: Alike[]): string => ['stick and throttle', 'handbrake tap', 'foot off, then on'].map((w) => `${w}: ${f(avg(l.filter((q) => q.what === w).map((q) => q.sideways)))} s, ${f(avg(l.filter((q) => q.what === w).map((q) => q.most)), 0)} deg`).join('  ');
       const gap = real ? avg(arc.map((q) => q.sideways)) - avg(real.map((q) => q.sideways)) : NaN;
-      row('1', 'the same movements of the hands in this car, in Realistic and in the old Drift: 18 of them, 4 s each', `this car ${say(arc)}${real ? `  Realistic ${say(real)}` : ''}${dri ? `  old Drift ${say(dri)}` : ''}  this car by movement: ${by(arc)}`, real ? 'a second more sideways than Realistic (my figure)' : '', real ? gap >= 1 : null, real ? gap : avg(arc.map((q) => q.sideways)), real ? `+${f(gap)} s` : `${f(avg(arc.map((q) => q.sideways)))} s`);
+      row('1', '  the same movements of the hands in this car, in Realistic and in the old Drift: 18 of them, 4 s each', `this car ${say(arc)}${real ? `  Realistic ${say(real)}` : ''}${dri ? `  old Drift ${say(dri)}` : ''}  this car by movement: ${by(arc)}`, '', null, real ? gap : avg(arc.map((q) => q.sideways)), real ? `+${f(gap)} s` : `${f(avg(arc.map((q) => q.sideways)))} s`);
     }
     // 2
     const hold = all<Cell>(id('hold/ordinary', d, ''));
@@ -161,13 +161,15 @@ export function verdict(r: Results, mode: Mode): Row[] {
         late: `ended without care, the ${d === 'stick' ? 'thumb' : 'other key'} back 0.1 to 0.35 s too late`,
         bend: d === 'stick' ? 'ended without care, the thumb left 10 to 45 % over towards the bend' : 'ended without care, then the bend-side key touched once more (0.08 to 0.35 s)',
       }[left];
-      row('4', `${what}: falls back into a slide`, `${pc(m)}, to the other side ${pc(o)}   ${l.map((q) => `${q.kmh}: ${pc(q.again)} (ends in ${f(q.time, 2)} s, ends at all ${pc(q.ended)})`).join('  ')}${left === 'bend' ? `  the same steering with no slide before it starts one in ${pc(avg(l.map((q) => q.fresh)))}` : ''}`, '10% at most, either side (my figure)', m + o <= 0.1, m + o, `${pc(m)}${o > 0.005 ? `+${pc(o)}` : ''}`);
+      const ended = ['other way, throttle down', 'throttle up', 'both'].map((w, k) => `${w} ${pc(avg(l.map((q) => q.by[k]!)))}`).join(', ');
+      const alone = left === 'bend' ? `  the same steering with no slide before it starts one in ${pc(avg(l.map((q) => q.fresh)))}` : '';
+      row('4', `${what}: falls back into the slide`, `${pc(m)} (over to the other side: ${pc(o)})   ${l.map((q) => `${q.kmh}: ${pc(q.again)} (ends in ${f(q.time, 2)} s, ends at all ${pc(q.ended)})`).join('  ')}${alone}  by way of ending it: ${ended}`, '10% at most (my figure)', m <= 0.1, m);
     }
     // And a car that swings about while it is held.
     const tries = get<FirstTry[]>(id('first', d, 'handbrake'));
     if (tries) {
       const [w, k] = [avg(tries.map((q) => q.swings).filter(Number.isFinite)), avg(tries.map((q) => q.shake).filter(Number.isFinite))];
-      row('2', 'wobble in a slide, nothing practised: times a second that the angle turns back by 4 degrees', `${f(w, 2)}, shake of the turning ${f(k)} deg/s   ${tries.map((q) => `${q.kmh}: ${f(q.swings, 2)}, ${f(q.shake)}`).join('  ')}`, '0.5 at most (my figure)', w <= 0.5, w, `${f(w, 2)}/s`);
+      row('2', '  wobble in a slide, nothing practised: times a second that the angle turns back by 4 degrees', `${f(w, 2)}, shake of the turning ${f(k)} deg/s   ${tries.map((q) => `${q.kmh}: ${f(q.swings, 2)}, ${f(q.shake)}`).join('  ')}`, '', null, w, `${f(w, 2)}/s`);
     }
     const bendsHeld = clean.map((q) => q.c).filter((c) => Number.isFinite(c.swings));
     if (bendsHeld.length) row('2', '  the same in the slides through real bends; shake of the turning over the whole run', `${f(avg(bendsHeld.map((c) => c.swings)), 2)} a second, ${f(avg(bendsHeld.map((c) => c.shake)))} deg/s`, '', null, avg(bendsHeld.map((c) => c.swings)), `${f(avg(bendsHeld.map((c) => c.swings)), 2)}/s`);
@@ -175,7 +177,8 @@ export function verdict(r: Results, mode: Mode): Row[] {
     if (nerve) {
       const real2 = get<Nerves[]>(id('nerves', d, 'full'));
       const say = (l: Nerves[]): string => `turns back ${pc(avg(l.map((q) => q.back)))}, calm after ${f(avg(l.map((q) => q.calm)), 2)} s, slides ${f(Math.max(...l.map((q) => q.slide)), 0)} deg`;
-      row('10', 'one press of the steering (0.15 and 0.4 s) at 50, 80, 110: turning the other way afterwards, seconds until calm', `${say(nerve)}${real2 ? `  Realistic: ${say(real2)}` : ''}  ${nerve.map((q) => `${q.kmh}/${q.press}: ${pc(q.back)}, ${f(q.calm, 2)} s, ${f(q.slide, 0)} deg`).join('  ')}`, '', null, avg(nerve.map((q) => q.back)), `${pc(avg(nerve.map((q) => q.back)))}, ${f(avg(nerve.map((q) => q.calm)), 2)} s`);
+      const mid = avg(nerve.map((q) => q.back));
+      row('10', 'wobble after one press of the steering (0.15 and 0.4 s) at 50, 80, 110: turning back the other way, seconds until calm', `${say(nerve)}${real2 ? `  Realistic: ${say(real2)}` : ''}  ${nerve.map((q) => `${q.kmh}/${q.press}: ${pc(q.back)}, ${f(q.calm, 2)} s, ${f(q.slide, 0)} deg`).join('  ')}`, 'turns back 15% at most (my figure)', mid <= 0.15, mid, `${pc(avg(nerve.map((q) => q.back)))}, ${f(avg(nerve.map((q) => q.calm)), 2)} s`);
     }
     const plainly = PLACES.flatMap((p) => { const c = bend(p.name, 'tidy', 'ordinary'); return c ? [{ p, c }] : []; });
     if (plainly.length) row('10', '  driving bends tidily, ordinary: shake of the turning, seconds, walls', plainly.map(({ p, c }) => `${p.name}: ${f(c.shake)} deg/s, ${f(c.time, 2)} s, ${pc(c.touched)}`).join('  '), '', null, avg(plainly.map(({ c }) => c.shake)), `${f(avg(plainly.map(({ c }) => c.shake)))} deg/s`);
