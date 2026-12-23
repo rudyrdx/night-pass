@@ -149,6 +149,10 @@ export function buildProps(props: readonly (PropInstance & Partial<CityProp>)[],
     boards[sector(s, boards.length)]!.add(local, { iCell: boardCell(what), iColor: ink, iColor2: paper, iKind: [ra, 0.7, w, h], iPos: [pos.x, pos.y, pos.z] });
   };
 
+  /** Where the course has put columns. It leaves out those that would stand in the road or in the canal. */
+  const pillars = props.filter((p) => p.kind === 'pillar');
+  const pillarAt = (x: number, z: number): boolean => pillars.some((p) => Math.hypot(p.position[0] - x, p.position[2] - z) < 0.5);
+
   const headingAt = (s: number): number => {
     track.frameAt(s, f);
     return Math.atan2(-f.tangent[0], -f.tangent[2]);
@@ -299,7 +303,9 @@ export function buildProps(props: readonly (PropInstance & Partial<CityProp>)[],
       for (const side of [-1, 1]) {
         c.box(0, 7.7, side * (depth / 2 - 0.12), w + 0.05, 1.0, 0.24);
         part.rod(new Vector3(-w / 2, 6.65, side * (depth / 2 + 0.12)), new Vector3(w / 2, 6.65, side * (depth / 2 + 0.12)), 0.09, 0.09, 6, TRUSS);
-        part.box(-w / 2 + 0.6, 3.3, side * (depth * 0.3 + 0.82), 0.12, 6.4, 0.12, TRUSS);
+        // The down-pipe is clamped to the column under this end of the span. No column, no pipe: the road goes through there.
+        const column = new Vector3(-w / 2, 0, side * depth * 0.3).applyMatrix4(base);
+        if (pillarAt(column.x, column.z)) part.box(-w / 2 + 0.6, 3.3, side * (depth * 0.3 + 0.82), 0.12, 6.4, 0.12, TRUSS);
       }
     } else if (k === 'tram_stop') {
       seen();

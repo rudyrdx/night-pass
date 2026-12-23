@@ -67,15 +67,8 @@ export interface CityWorldModule extends SceneModule {
 /** Stretches of the lap that signs and built parts are split into for culling. */
 const SECTORS = 8;
 
-export async function createCityWorld(deps: CityWorldDeps): Promise<CityWorldModule> {
-  const { track, geometry } = deps;
-  const textures = await loadCityTextures();
-  const noise = createNoiseTexture();
-  const atlas = createSignAtlas();
-  const rooms = createRoomTexture();
-  const skyline = createSkyline();
-
-  // Parts first: they say where the signs shine, and that is baked into every material.
+/** Everything this module makes itself, before materials: needs no graphics card, so tests/scenery can look at it. */
+export function buildParts(track: Track, geometry: TrackGeometry) {
   const glow = new GlowBuilder();
   const parts = Array.from({ length: SECTORS * 2 }, () => new PartBuilder());
   const casts = Array.from({ length: SECTORS * 2 }, () => new ConcreteBuilder());
@@ -94,6 +87,19 @@ export async function createCityWorld(deps: CityWorldDeps): Promise<CityWorldMod
   });
   const lamps: Record<string, number> = {};
   buildLamps(geometry.lights, geometry.props, track, glow, (s) => parts[sector(s)]!, lamps);
+  return { glow, parts, casts, props, lamps };
+}
+
+export async function createCityWorld(deps: CityWorldDeps): Promise<CityWorldModule> {
+  const { track, geometry } = deps;
+  const textures = await loadCityTextures();
+  const noise = createNoiseTexture();
+  const atlas = createSignAtlas();
+  const rooms = createRoomTexture();
+  const skyline = createSkyline();
+
+  // Parts first: they say where the signs shine, and that is baked into every material.
+  const { glow, parts, casts, props, lamps } = buildParts(track, geometry);
 
   const signLight = bakeSignLight(props.sources);
   const shading = createShading(noise, signLight);
