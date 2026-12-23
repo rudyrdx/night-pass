@@ -20,11 +20,6 @@ export const AIDS: Readonly<Record<DrivingAids, Aids>> = {
   off: { abs: false, tractionControl: false, steeringHelp: 0, driftAssist: false },
 };
 
-export function aidsOf(a: Assists): DrivingAids {
-  if (a.driftAssist) return 'drift';
-  return a.abs || a.tractionControl || a.steeringHelp > 0 ? 'full' : 'off';
-}
-
 /** Horsepower. The target times, the medals and the saved best lap belong to the standard car. */
 export const POWER = { standard: 130, min: 80, max: 400, step: 10 } as const;
 

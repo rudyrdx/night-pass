@@ -19,19 +19,22 @@ import { SLIDE, SlideWatch } from './slides';
 const DEG = Math.PI / 180;
 
 export const SCORE = {
-  /** Points for a metre at `fullAngle` and `fullSpeed`. */
+  /** Points for a metre at `fullAngle` and `usualSpeed`. */
   perMetre: 10,
   /** Pays nothing at SLIDE.from, one share at this angle, and goes on rising in a straight line up to `mostAngle` shares. Radians. */
   fullAngle: 40 * DEG,
   mostAngle: 1.5,
-  /** One share at this speed, in proportion below and above it, up to `mostSpeed` shares; nothing under `leastSpeed`. m/s. */
-  fullSpeed: 60 / 3.6,
-  mostSpeed: 2,
+  /**
+   * One share at this speed. Half of that is for the speed, so twice as fast pays one and a half: a hairpin is worth
+   * a slide too. Nothing under `leastSpeed`. m/s.
+   */
+  usualSpeed: 60 / 3.6,
+  forSpeed: 0.5,
   leastSpeed: 18 / 3.6,
   /** A slide to one side is worth something from here, points before the multiplier. Less scores nothing and links nothing. */
   least: 60,
   /** The next slide has to begin this soon after the car has come straight to be linked, seconds. */
-  linkTime: 1.5,
+  linkTime: 2,
   mostChain: 5,
   /** This long after the last touch of a wall, and straight, the car can score again, seconds. */
   wallRest: 0.5,
@@ -46,7 +49,8 @@ export const newDriftStatus = (): DriftStatus => ({ active: false, angle: 0, poi
 export function payPerMetre(angle: number, speed: number): number {
   if (speed < SCORE.leastSpeed) return 0;
   const sideways = clamp((angle - SLIDE.from) / (SCORE.fullAngle - SLIDE.from), 0, SCORE.mostAngle);
-  return SCORE.perMetre * sideways * Math.min(SCORE.mostSpeed, speed / SCORE.fullSpeed);
+  const fast = 1 + SCORE.forSpeed * (speed / SCORE.usualSpeed - 1);
+  return SCORE.perMetre * sideways * fast;
 }
 
 /** Metres of the course reached for the first time. */

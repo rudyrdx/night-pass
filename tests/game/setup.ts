@@ -2,8 +2,9 @@
 import { createStubCameraRig } from '../../src/core/stubs/camera';
 import { createStubSim } from '../../src/core/stubs/sim';
 import { createStubTrack } from '../../src/core/stubs/track';
-import type { Controls, Track, VehicleInfo, VehicleSim } from '../../src/core/types';
+import { SIM_DT, type Controls, type SimEvent, type Track, type VehicleInfo, type VehicleSim } from '../../src/core/types';
 import { createGame, type CameraRig, type Game, type GameDeps, type KeyValueStore } from '../../src/game';
+import { newTrackFrame } from '../../src/game/maths';
 
 const loaders = import.meta.glob([
   '../../src/track/index.ts',
@@ -57,6 +58,57 @@ export const keyMash: Script = (i, out) => {
   out.shiftUp = i % 411 === 410;
   out.shiftDown = i % 733 === 732;
 };
+
+/**
+ * A car on a rail: it goes round the middle of the road at `go` m/s (or as it was put down), turned by `angle` degrees
+ * from its way, + = tail out to the left, and touches a wall while `wall` is on. For everything the game does with the
+ * car whatever its handling is like.
+ */
+export interface Puppet extends VehicleSim {
+  go: number | null;
+  angle: number;
+  wall: boolean;
+}
+export function puppetSim(track: Track): Puppet {
+  const sim = createStubSim(track);
+  const { state } = sim;
+  const frame = newTrackFrame();
+  const events: SimEvent[] = [];
+  let speed = 0;
+  const place = () => {
+    track.frameAt(state.s, frame);
+    const turn = (puppet.angle * Math.PI) / 180;
+    state.position = [...frame.position];
+    state.velocity = frame.tangent.map((t) => t * speed) as typeof state.velocity;
+    state.localVelocity = [-Math.sin(turn) * speed, 0, -Math.cos(turn) * speed];
+    state.speed = Math.cos(turn) * speed;
+    state.d = 0;
+  };
+  const puppet: Puppet = {
+    ...sim,
+    info: sim.info,
+    state,
+    go: null,
+    angle: 0,
+    wall: false,
+    reset(pose) {
+      state.s = pose.s;
+      speed = pose.speed ?? 0;
+      state.scrape = 0;
+      events.length = 0;
+      place();
+    },
+    step() {
+      speed = puppet.go ?? speed;
+      state.s = (state.s + speed * SIM_DT) % track.length;
+      if (puppet.wall && state.scrape === 0) events.push({ type: 'impact', speed: 2, position: [0, 0, 0], normal: [1, 0, 0], barrier: 'wall' });
+      state.scrape = puppet.wall ? 0.5 : 0;
+      place();
+    },
+    drainEvents: (out) => void out.push(...events.splice(0)),
+  };
+  return puppet;
+}
 
 export function memoryStore(): KeyValueStore & { data: Map<string, string> } {
   const data = new Map<string, string>();

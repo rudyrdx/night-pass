@@ -34,6 +34,8 @@ function drive(pace: number, brakeIntoBends: boolean): { time: number; clean: bo
     camera: { update: (_vehicle, _pose, _controls, _dt, out) => out, look() {} },
     storage: null,
     window: null,
+    // The targets are for the Realistic car.
+    settings: { assists: { ...sim.getAssists(), drive: 'realistic' } },
   });
   key = game.getReplay('current')!.key;
   const times: number[] = [];
