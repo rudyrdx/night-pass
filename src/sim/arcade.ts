@@ -147,8 +147,8 @@ export const STICK = {
   keep: 0.4,
   /** Thrown across: with a lift from here on, with the trigger down from `across` on after `thrown` seconds. */
   swap: 0.5,
-  across: 0.72,
-  thrown: 0.06,
+  across: 0.8,
+  thrown: 0.14,
   /** Against the slide the front wheels begin to turn the car below this angle, degrees. */
   front: 12,
   /** A slide that has closed, or come through the middle, begins again only with the stick this far over: nobody finds the middle at once. */
