@@ -26,18 +26,22 @@ if (process.argv.includes('--long')) {
   files.forEach((f, i) => console.log(`${f.copy} at ${f.version}, mode ${f.mode}, ${f.power} hp${f.quick ? ', QUICK' : ''}\n\n${table(rows[i]!)}\n\n${summary(rows[i]!)}\n`));
   process.exit(0);
 }
-const key = (r: Row): string => `${r.target}|${r.what}`;
+const key = (r: Row): string => `${r.device}|${r.target}|${r.what}`;
 const keys: string[] = [];
 for (const l of rows) for (const r of l) if (!keys.includes(key(r)) && (r.pass !== null || process.argv.includes('--all'))) keys.push(key(r));
-keys.sort((a, b) => Number(a.split('|')[0]) - Number(b.split('|')[0]));
+const order = (k: string): number => ['stick', '', 'keys'].indexOf(k.split('|')[0]!) * 100 + Number(k.split('|')[1]);
+keys.sort((a, b) => order(a) - order(b));
 const cell = (r: Row | undefined): string => (r ? `${r.pass === null ? '' : r.pass ? 'ok ' : 'NO '}${r.short}` : '-');
 const heads = files.map((f) => `${f.copy.replace('browser-game-', '')} ${f.mode}${f.power === 130 ? '' : ` ${f.power} hp`}${f.quick ? ' quick' : ''}`);
-console.log(`| | | ${heads.join(' | ')} |\n|---|---|${heads.map(() => '---|').join('')}`);
-console.log(`| | version | ${files.map((f) => f.version).join(' | ')} |`);
+console.log(`| hands | target | | ${heads.join(' | ')} |\n|---|---|---|${heads.map(() => '---|').join('')}`);
+console.log(`| | | version | ${files.map((f) => f.version).join(' | ')} |`);
 for (const k of keys) {
   const found = rows.map((l) => l.find((r) => key(r) === k));
-  console.log(`| ${k.split('|')[0]} | ${k.slice(k.indexOf('|') + 1).trim()} | ${found.map(cell).join(' | ')} |`);
+  const [device, target, ...what] = k.split('|');
+  console.log(`| ${device} | ${target} | ${what.join('|').trim()} | ${found.map(cell).join(' | ')} |`);
 }
-const asked = rows.map((l) => l.filter((r) => r.pass !== null));
-console.log(`| | **checks passed** | ${asked.map((l) => `${l.filter((r) => r.pass).length} of ${l.length}`).join(' | ')} |`);
-console.log(`| | not measured (errors) | ${files.map((f) => f.errors.length).join(' | ')} |`);
+for (const d of ['stick', 'keys', '', null]) {
+  const asked = rows.map((l) => l.filter((r) => r.pass !== null && (d === null || r.device === d)));
+  console.log(`| ${d ?? ''} | | **${d === null ? 'all checks' : d === '' ? 'checks, either' : `checks, ${d}`}** | ${asked.map((l) => `${l.filter((r) => r.pass).length} of ${l.length}`).join(' | ')} |`);
+}
+console.log(`| | | not measured (errors) | ${files.map((f) => f.errors.length).join(' | ')} |`);

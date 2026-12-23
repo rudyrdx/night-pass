@@ -7,6 +7,7 @@ import type { Controls, SimEvent, Track, VehicleSim, VehicleState } from '../../
 import { newFrame } from './calm.ts';
 import type { Lab, MapName } from './load.ts';
 import { bell, clamp, DEG, DT, G, HANDS, Player, random, ride, slideOf, type Ride, type Skill } from './players.ts';
+import { shake, swings } from './recover.ts';
 import { ROUND, SLIDE } from './slide.ts';
 
 export interface RoadBend {
@@ -178,7 +179,7 @@ const KNOBS = [
   ['pace', 0.75, 1.5], ['brake', 0.6, 1.8], ['power', -0.8, 1.8], ['lineIn', -2.4, 0.8], ['lineMid', -0.6, 2.4], ['lineOut', -2.4, 1],
   // how far ahead he looks (s), what error he lets pass (share of the hardest turning), how strongly a stick answers,
   // and how much tighter than the road allows he has to turn before he lifts.
-  ['look', 0.25, 1], ['slack', 0.05, 0.5], ['answer', 0.4, 1.4], ['ease', 0.7, 1.6],
+  ['look', 0.25, 1], ['slack', 0.05, 0.5], ['answer', 0.5, 2.5], ['ease', 0.7, 1.6],
   // Slide: how it is started (handbrake, handbrake, lift, power), when (s after the bend's start), pull after turning in, its length,
   ['how', 0, 4], ['at', -1.2, 0.7], ['wait', 0, 0.4], ['pull', 0.1, 0.5],
   // the angle wanted, what error he lets pass, how far he looks ahead, how many degrees more to turn as hard again,
@@ -187,7 +188,7 @@ const KNOBS = [
   // both), and whether he lifts for an angle that is too large.
   ['wide', 0.05, 0.7], ['out', -0.4, 1.2], ['close', 0, 3], ['lifts', 0, 2],
   // and where a stick rests and how much it moves.
-  ['bias', 0, 0.8], ['gain', 0.5, 3],
+  ['bias', -0.7, 0.9], ['gain', 0.5, 3],
 ] as const;
 export const TIDY_KNOBS = 10;
 export const ALL_KNOBS = KNOBS.length;
@@ -439,6 +440,9 @@ export interface Through {
   exit: number;
   /** How far along the bend the car got before it touched something, went round or stopped (0 start, 1 end). */
   got: number;
+  /** In slides over 10 degrees: how often the angle turns back by 4 degrees, a second. Over the whole run: the shake of the car's turning, degrees a second. */
+  swings: number;
+  shake: number;
   /** How far along the bend the slide was there (first seen by the player); NaN if it never was. */
   began: number;
 }
@@ -477,7 +481,11 @@ export function through(car: VehicleSim, x: Stretch, plan: Plan, skill: Skill, s
       p.steer(o.fixed.steer * bend.side);
     }
   }
-  const out: Through = { time: 0, done: false, touched: false, touchAt: NaN, hit: 0, spun: false, share: 0, deep: 0, most: 0, angle: 0, score: 0, lost: 0, exit: 0, got: -9, began: NaN };
+  const out: Through = { time: 0, done: false, touched: false, touchAt: NaN, hit: 0, spun: false, share: 0, deep: 0, most: 0, angle: 0, score: 0, lost: 0, exit: 0, got: -9, began: NaN, swings: NaN, shake: NaN };
+  const angles = new Float32Array(35 / DT);
+  const yaws = new Float32Array(35 / DT);
+  let sliding = 0;
+  let all = 0;
   let u = x.from;
   let turning = 0;
   let side15 = 0;
@@ -502,6 +510,8 @@ export function through(car: VehicleSim, x: Stretch, plan: Plan, skill: Skill, s
     const v = Math.hypot(s.velocity[0], s.velocity[2]);
     const a = Math.abs(slideOf(s));
     o.trace?.(i * DT, s, p.c, u, d);
+    yaws[all++] = s.angularVelocity[1] * DEG;
+    if (a > 10) angles[sliding++] = a;
     // --- walls
     let touch = s.scrape > 0;
     events.length = 0;
@@ -570,6 +580,8 @@ export function through(car: VehicleSim, x: Stretch, plan: Plan, skill: Skill, s
   out.share = side15 / Math.max(0.05, turning);
   out.deep = side20 / Math.max(0.05, turning);
   out.angle = n15 ? sum / n15 : 0;
+  if (sliding > 1 / DT) out.swings = swings(angles, 0, sliding, 4);
+  out.shake = shake(yaws, 0, all);
   const s = car.state;
   out.exit = Math.hypot(s.velocity[0], s.velocity[2]) * 3.6;
   return out;
@@ -580,7 +592,7 @@ export function lapDriver(track: Track, stick: boolean): (s: VehicleState) => Co
   const road = roadOf(track);
   const L = road.length;
   const more = [0, 1, 2].flatMap((k) => road.bends.map((b) => ({ ...b, start: b.start + k * L, end: b.end + k * L }))).filter((b) => b.end > track.gridS);
-  const plan = { ...planOf(MID), pace: 0.92, brake: 1.4, lineIn: -1, lineMid: 0.8, lineOut: -1, look: 0.5, slack: 0.15, answer: 0.8, ease: 1 };
+  const plan = { ...planOf(MID), pace: 0.92, brake: 1.4, lineIn: -1, lineMid: 0.8, lineOut: -1, look: 0.5, slack: 0.15, answer: 1.4, ease: 1 };
   const p = new Player(HANDS.practised, stick, random(4));
   const driver = new Driver(p, road, more, plan, -1);
   let u = track.gridS;

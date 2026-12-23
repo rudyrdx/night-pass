@@ -2,8 +2,9 @@
 import { calm, contract } from './calm.ts';
 import { bendCell, findStretch, onRails, yardStretch, type Aim, type BendWho, type Work } from './bends.ts';
 import { openLab, type Lab, type MapName, type Mode } from './load.ts';
-import { asking, changing, edge, ending, flatOut, gettingIn, holding, settling, type Effort, type Who } from './onpad.ts';
+import { alike, asking, changing, edge, ending, firstTries, flatOut, gettingIn, holding, resting, settling, type Effort, type Who } from './onpad.ts';
 import { setLuck } from './players.ts';
+import { nerves, sloppy, type Left } from './recover.ts';
 import type { How } from './slide.ts';
 import { unchanged } from './unchanged.ts';
 
@@ -31,8 +32,10 @@ export async function work(s: Setting, job: Job): Promise<unknown> {
   lab ??= await openLab(s.root, s.mode, s.power);
   const a = job.args as {
     who: Who & BendWho; effort: Effort; quick: boolean; kmh: number; how: How; hp?: number; goal: number; seeds: number; stick: boolean;
-    map: MapName; at: number; lane?: string; aim: Aim; work: Work; index: number; mode?: Mode;
+    map: MapName; at: number; lane?: string; aim: Aim; work: Work; index: number; mode?: Mode; speeds: number[]; runs: number; first: 'handbrake' | 'lift' | 'stick'; left: Left;
   };
+  /** The same sources in another position of the setting. */
+  const as = async (mode?: Mode): Promise<Lab> => (mode && mode !== s.mode ? openLab(s.root, mode, s.power) : lab!);
   switch (job.kind) {
     case 'in':
       return gettingIn(lab, a.who, a.how, a.kmh, a.effort, a.quick, a.hp);
@@ -46,8 +49,18 @@ export async function work(s: Setting, job: Job): Promise<unknown> {
       return flatOut(lab, a.stick);
     case 'settle':
       return settling(lab, a.stick);
+    case 'sloppy':
+      return sloppy(lab, a.who, a.left, a.speeds, a.runs);
+    case 'nerves':
+      return nerves(await as(a.mode), a.stick);
+    case 'rest':
+      return resting(lab);
     case 'end':
       return ending(lab, a.stick, a.hp);
+    case 'first':
+      return firstTries(await as(a.mode), a.who, a.first, a.speeds, a.runs);
+    case 'alike':
+      return alike(await as(a.mode), a.stick);
     case 'change':
       return changing(lab, a.who, a.kmh, a.effort, a.quick);
     case 'calm':
@@ -57,7 +70,7 @@ export async function work(s: Setting, job: Job): Promise<unknown> {
     case 'rails':
       return onRails(lab, a.map, a.stick);
     case 'bend': {
-      const from = a.mode ? await openLab(s.root, a.mode, s.power) : lab;
+      const from = await as(a.mode);
       const x = a.lane ? await yardStretch(lab, a.lane) : await findStretch(lab, a.map, a.at);
       return bendCell(from.car(x.road.track, a.hp), x, a.aim, a.who, a.work, a.map);
     }

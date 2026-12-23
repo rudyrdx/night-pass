@@ -31,6 +31,8 @@ export interface Run {
   angle: Float32Array;
   speed: Float32Array;
   course: Float32Array;
+  /** How fast the car itself turns, degrees a second, + to the first side. */
+  yaw: Float32Array;
   steps: number;
   /** Step in which each part ended. */
   marks: number[];
@@ -66,7 +68,7 @@ export function drive(car: VehicleSim, o: Setup, parts: MakePart[]): Run {
   const p = new Player(hands, o.stick, r);
   car.reset({ s: 0, d: 0, speed: (o.kmh / 3.6) * (1 + 0.5 * hands.pace * (r() * 2 - 1)) });
   const n = Math.round(o.seconds / DT);
-  const out: Run = { angle: new Float32Array(n), speed: new Float32Array(n), course: new Float32Array(n), steps: 0, marks: [], round: -1, presses: 0, ups: 0, throttled: 0 };
+  const out: Run = { angle: new Float32Array(n), speed: new Float32Array(n), course: new Float32Array(n), yaw: new Float32Array(n), steps: 0, marks: [], round: -1, presses: 0, ups: 0, throttled: 0 };
   const now: Now = { p, side, since: 0, angle: 0, swing: 0 };
   let part = 0;
   let doing = parts[0]!(p);
@@ -96,6 +98,7 @@ export function drive(car: VehicleSim, o: Setup, parts: MakePart[]): Run {
     out.angle[i] = -side * a;
     const speed = Math.hypot(s.velocity[0], s.velocity[2]);
     out.speed[i] = speed;
+    out.yaw[i] = -side * s.angularVelocity[1] * DEG;
     const way = speed > 1 ? Math.atan2(s.velocity[0], -s.velocity[2]) : last;
     if (i > 0) sum += turned(way - last) * DEG;
     last = way;
@@ -138,6 +141,9 @@ export interface Entry {
   foot: boolean;
   /** Seen angle at which he stops starting the slide and rides it. */
   take: number;
+  /** Stick: how far over the thumb goes, and how far the trigger, 0..1. Full on keys and when left out. */
+  over?: number;
+  gas?: number;
 }
 
 /** Turn in and make the car slide. Ends when he sees that it does, or gives up after `patience` seconds. */
@@ -145,34 +151,36 @@ export const enter = (e: Entry, patience = 3): MakePart => (p) => {
   const a = Math.max(0, e.wait + p.slip());
   const b = a + Math.max(0.04, e.hold + 0.5 * p.slip());
   let pulled = false;
+  const gas = e.gas ?? 1;
   return (n) => {
-    const { since: t, side } = n;
+    const t = n.since;
+    const side = n.side * (e.over ?? 1);
     const seen = n.angle > e.take;
     if (e.how === 'handbrake') {
       p.steer(side, true);
       const pull = t >= a && t < b;
       p.act('handbrake', pull ? 1 : 0);
-      p.throttle(e.foot || t >= b ? 1 : 0, true);
+      p.throttle(e.foot || t >= b ? gas : 0, true);
       if (t >= b) pulled = true;
       return t > patience || (pulled && seen);
     }
     if (e.how === 'lift') {
       p.steer(t >= a ? side : 0, true);
-      p.throttle(t < a + e.hold && !seen ? 0 : 1, true);
+      p.throttle(t < a + e.hold && !seen ? 0 : gas, true);
       return t > patience || (t >= a && seen);
     }
     // Out of a bend: he drives round it tidily for a while, at about three quarters of what the road allows and with
     // the throttle lightly on or off; then the key and the throttle go down and stay down.
     if (t < a) {
       const v = p.view();
-      const share = (side * v.turn * v.speed) / 6.6;
-      if (p.stick) p.steer(side * clamp(0.75 + (0.75 - share), 0, 1));
-      else p.answer('steer', share < 0.7 ? side : share > 0.8 ? 0 : p.wanted('steer'));
+      const share = (n.side * v.turn * v.speed) / 6.6;
+      if (p.stick) p.steer(n.side * clamp(0.85 + (0.75 - share), 0, 1));
+      else p.answer('steer', share < 0.7 ? n.side : share > 0.8 ? 0 : p.wanted('steer'));
       p.throttle(e.foot ? (p.stick ? 0.4 : t % 0.4 < 0.16 ? 1 : 0) : 0, true);
       return false;
     }
     p.steer(side, true);
-    p.throttle(1, true);
+    p.throttle(gas, true);
     return t > a + patience || seen;
   };
 };
@@ -188,6 +196,14 @@ export const riding = (w: Ride, seconds: number): MakePart => (p) => (n) => {
 export const letGo = (seconds: number, foot: boolean): MakePart => (p) => (n) => {
   p.act('handbrake', 0);
   p.steer(0, true);
+  p.throttle(foot ? 1 : 0, true);
+  return n.since >= seconds;
+};
+
+/** The thumb kept still, this far over (+ into the bend). */
+export const still = (over: number, foot: boolean, seconds: number): MakePart => (p) => (n) => {
+  p.act('handbrake', 0);
+  p.steer(over * n.side, true);
   p.throttle(foot ? 1 : 0, true);
   return n.since >= seconds;
 };

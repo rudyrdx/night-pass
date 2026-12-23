@@ -7,6 +7,7 @@
  * read there, or anywhere else on behalf of a player.
  */
 import { SIM_DT, type Controls, type VehicleState } from '../../../src/core/types.ts';
+import { applyCurve, DEFAULT_PAD_SETTINGS } from '../../../src/input/pad.ts';
 
 export const DT = SIM_DT;
 export const DEG = 180 / Math.PI;
@@ -28,6 +29,12 @@ export function random(seed: number): Rnd {
 }
 /** Bell-shaped, standard deviation 1, never beyond 3. */
 export const bell = (r: Rnd): number => (r() + r() + r() - 1.5) * 2;
+
+/**
+ * What the simulation gets when a thumb holds the stick this far over (-1..1, dead zone taken off): the game's own
+ * curve at its default. Three quarters of the way is only half of the steering.
+ */
+export const thumb = (travel: number): number => applyCurve(DEFAULT_PAD_SETTINGS.steeringCurve, clamp(travel, -1, 1));
 
 export type Skill = 'ordinary' | 'practised' | 'perfect';
 export interface Hands {
@@ -189,7 +196,7 @@ export class Player {
     return this.fingers.steer.presses;
   }
 
-  /** Steering and pedals, whichever device: -1..1 and 0..1. On keys anything but 0 is a full press. */
+  /** Steering and pedals, whichever device: travel of the thumb -1..1, of the trigger 0..1. On keys anything but 0 is a full press. */
   steer(x: number, planned = false): void {
     if (this.stick) this.aim.steer = x;
     else if (planned) this.act('steer', Math.sign(x));
@@ -216,8 +223,9 @@ export class Player {
         const goal = this.aim[k] === 0 ? 0 : this.aim[k] + off;
         return (this.at[k] = clamp(this.at[k] + clamp(goal - this.at[k], -most * DT, most * DT), k === 'steer' ? -1 : 0, 1));
       };
-      // A thumb crosses the whole stick in about a quarter of a second.
-      c.steer = to('steer', 8, this.wrong.stick);
+      // A thumb takes about a quarter of a second from one side to the other. All of this is thumb travel; the
+      // simulation gets what the game makes of it.
+      c.steer = thumb(to('steer', 8, this.wrong.stick));
       c.throttle = to('throttle', 8, this.wrong.foot);
       c.brake = to('brake', 8, 0);
     } else {

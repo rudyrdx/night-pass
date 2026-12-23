@@ -1,8 +1,9 @@
 /** Targets 1 to 5 on the open pad: getting in, holding, angle, ending, changing direction. */
 import type { Lab } from './load.ts';
 import { learn, mix, quantile, type Cell, type Try } from './learn.ts';
-import { DT, type Ride, type Skill } from './players.ts';
-import { along, change, drive, enter, letGo, padCar, push, rescue, riding, SLIDE, type Entry, type How, type MakePart, type Run, type Setup, type Swap } from './slide.ts';
+import { DT, random, type Ride, type Skill } from './players.ts';
+import { shake, swings } from './recover.ts';
+import { along, change, drive, enter, letGo, padCar, push, rescue, riding, SLIDE, still, type Entry, type How, type MakePart, type Run, type Setup, type Swap } from './slide.ts';
 
 export interface Who {
   hands: Skill;
@@ -36,12 +37,16 @@ const meanOf = (a: Float32Array, from: number, to: number): number => {
 const CATCH: Ride[] = [
   { goal: 35, band: 8, lead: 0.1, lifts: true, opens: false, bias: 0.4, gain: 1.5 },
   { goal: 35, band: 8, lead: 0.1, lifts: true, opens: true, bias: 0, gain: 1.5 },
-  { goal: 27, band: 4, lead: 0.2, lifts: true, opens: false, bias: 0.7, gain: 1.5 },
+  { goal: 27, band: 4, lead: 0.2, lifts: true, opens: false, bias: 0.8, gain: 1.5 },
 ];
+/** For a stick that has to be held into the bend to keep the slide. */
+const PUSH: Ride = { goal: 35, band: 8, lead: 0.1, lifts: true, opens: true, bias: -0.45, gain: 1.5 };
+const catches = (stick: boolean): Ride[] => (stick ? [...CATCH, PUSH] : CATCH);
 /** Half of a family, every other way, for the short run. */
 const half = <T>(l: T[], quick: boolean): T[] => (quick ? l.filter((_, i) => (i * 7 + (i >> 2)) % 2 === 0) : l);
 
-function entries(how: How): Entry[] {
+function entries(how: How, stick: boolean): Entry[] {
+  if (stick) return entries(how, false).flatMap((e) => [0.75, 1].map((over) => ({ ...e, over })));
   if (how === 'handbrake') return mix({ how: ['handbrake'], wait: [0.1, 0.3, 0.5], hold: [0.15, 0.3, 0.5], foot: [true, false], take: [10] } as const).map((e) => ({ ...e }));
   if (how === 'lift') return mix({ how: ['lift'], wait: [0, 0.25], hold: [0.3, 0.7, 1.2], foot: [true], take: [10] } as const).map((e) => ({ ...e }));
   return mix({ how: ['power'], wait: [0.6, 1.2, 2], hold: [0], foot: [true, false], take: [10] } as const).map((e) => ({ ...e }));
@@ -50,7 +55,7 @@ function entries(how: How): Entry[] {
 /** Target 1. From the moment of turning in (of the throttle going down, for `power`) to a slide that lasts a second. */
 export async function gettingIn(lab: Lab, who: Who, how: How, kmh: number, effort: Effort, quick: boolean, hp?: number): Promise<Cell> {
   const car = await padCar(lab, hp);
-  const ways = half(entries(how).flatMap((e) => CATCH.map((w) => ({ e, w }))), quick);
+  const ways = half(entries(how, who.stick).flatMap((e) => catches(who.stick).map((w) => ({ e, w }))), quick);
   return learn(ways, ({ e, w }, seed): Try => {
     const run = drive(car, { kmh, ...who, seed, seconds: 0.3 + 2.6 + 2.5 + (how === 'power' ? e.wait : 0) }, [along(0.3), enter(e, 2.6), riding(w, 9)]);
     const from = run.marks[0]! + (how === 'power' ? steps(e.wait) : 0);
@@ -69,7 +74,7 @@ interface Holding {
 }
 function holdings(stick: boolean, goals: readonly number[], pulls: readonly number[] = [0.15, 0.3, 0.5]): Holding[] {
   return stick
-    ? mix({ pull: pulls.slice(0, 2), goal: goals, band: [6], lead: [0, 0.15], lifts: [true, false], opens: [true], bias: [0, 0.4, 0.7], gain: [0.7, 1.5, 3] } as const).map(({ pull, ...w }) => ({ pull, w }))
+    ? mix({ pull: pulls.slice(0, 2), goal: goals, band: [6], lead: [0, 0.15], lifts: [true, false], opens: [true], bias: [-0.9, -0.45, 0, 0.4, 0.8], gain: [0.7, 1.5, 3] } as const).map(({ pull, ...w }) => ({ pull, w }))
     : mix({ pull: pulls, goal: goals, band: [4, 10], lead: [0, 0.15], lifts: [true, false], opens: [true, false], bias: [0], gain: [0] } as const).map(({ pull, ...w }) => ({ pull, w }));
 }
 const pullIn = (pull: number): MakePart => enter({ how: 'handbrake', wait: 0.2, hold: pull, foot: true, take: 10 }, 2);
@@ -89,7 +94,7 @@ export async function holding(lab: Lab, who: Who, kmh: number, effort: Effort, q
     if (ok) for (let i = at + steps(1); i < to; i++) sq += (run.angle[i]! - angle) ** 2;
     return {
       ok, worth: Math.min(1, time / 4), round: run.round >= 0,
-      more: { angle, wobble: Math.sqrt(sq / steps(3)), 'speed kept': ok ? run.speed[to - 1]! / run.speed[run.marks[0]!]! : NaN, 'presses/s': run.presses / (run.steps * DT), 'upshifts': run.ups },
+      more: { angle, wobble: Math.sqrt(sq / steps(3)), swings: ok ? swings(run.angle, at + steps(0.5), to, 4) : NaN, shake: ok ? shake(run.yaw, at + steps(0.5), to) : NaN, 'speed kept': ok ? run.speed[to - 1]! / run.speed[run.marks[0]!]! : NaN, 'presses/s': run.presses / (run.steps * DT), 'upshifts': run.ups },
     };
   }, effort);
 }
@@ -144,6 +149,46 @@ export async function flatOut(lab: Lab, stick: boolean): Promise<{ kmh: number; 
   });
 }
 
+export interface Resting {
+  /** Thumb, -1..1, + into the bend; per speed the mean angle from 3 to 6 s, how far it moves, and whether the car went round. */
+  over: number;
+  at: { kmh: number; angle: number; range: number; round: boolean }[];
+}
+/** Stick kept still and throttle down after the start of a slide: which angle belongs to which place of the thumb. */
+export async function resting(lab: Lab): Promise<Resting[]> {
+  const car = await padCar(lab);
+  return Array.from({ length: 17 }, (_, i) => (i - 6) / 10).map((over) => ({
+    over,
+    at: [50, 70, 90].map((kmh) => {
+      const run = drive(car, { kmh, hands: 'perfect', stick: true, seed: 1, seconds: 8 }, [along(0.3), pullIn(0.2), still(over, true, 9)]);
+      const t0 = run.marks[1] ?? run.steps;
+      const l = run.angle.subarray(Math.min(run.steps, t0 + steps(3)), Math.min(run.steps, t0 + steps(6)));
+      return { kmh, angle: l.length ? meanOf(l, 0, l.length) : NaN, range: l.length ? Math.max(...l) - Math.min(...l) : NaN, round: run.round >= 0 };
+    }),
+  }));
+}
+/** The place of the thumb whose slide is nearest to 35 degrees; the middle if none is steady. */
+export function placeOf(list: Resting[]): number {
+  let best = 0;
+  let miss = 10;
+  for (const { over, at } of list) {
+    if (at.some((q) => q.round || !(q.range <= 10))) continue;
+    const off = Math.abs(at.reduce((s, q) => s + q.angle, 0) / at.length - 35) + 0.1 * Math.abs(over);
+    if (off < miss) {
+      miss = off;
+      best = over;
+    }
+  }
+  return best;
+}
+const places = new Map<string, number>();
+export async function placeFor(lab: Lab, stick: boolean): Promise<number> {
+  if (!stick) return 0;
+  let p = places.get(lab.mode);
+  if (p === undefined) places.set(lab.mode, (p = placeOf(await resting(lab))));
+  return p;
+}
+
 export interface Settled {
   kmh: number;
   pull: number;
@@ -164,15 +209,21 @@ export interface Settled {
   lift: number;
   tighter: number;
 }
-/** Target 2, the first two sentences: throttle down and no steering; then one thing changed for 0.8 s. */
+/**
+ * Target 2, the first two sentences: throttle down and no steering (on a stick: the thumb still where the slide rests at
+ * 35 degrees); then one thing changed for 0.8 s: more into the bend, less, or the throttle up.
+ */
 export async function settling(lab: Lab, stick: boolean): Promise<Settled[]> {
   const car = await padCar(lab);
+  const rest = await placeFor(lab, stick);
+  const more = stick ? Math.min(1, rest + 0.5) : 1;
+  const less = stick ? Math.max(-1, rest - 0.5) : -1;
   const out: Settled[] = [];
   for (const kmh of [50, 70, 90]) {
     for (const pull of [0.15, 0.3]) {
       const o: Setup = { kmh, hands: 'perfect', stick, seed: 1, seconds: 9 };
       const start = [along(0.3), pullIn(pull)];
-      const run = drive(car, o, [...start, letGo(9, true)]);
+      const run = drive(car, o, [...start, still(rest, true, 9)]);
       const t0 = run.marks[1] ?? run.steps;
       const at = [1, 2, 3, 4, 5, 6].map((s) => (t0 + steps(s) < run.steps ? run.angle[t0 + steps(s)]! : NaN));
       const from = t0 + steps(3);
@@ -180,10 +231,10 @@ export async function settling(lab: Lab, stick: boolean): Promise<Settled[]> {
       const on = drive(car, o, [along(20)]);
       const span = to > from ? run.angle.subarray(from, to) : new Float32Array([NaN]);
       const turning = to > from ? ((run.course[to - 1]! - run.course[from]!) / 57.2958 / ((to - from) * DT)) : NaN;
-      const other = (part: MakePart): Run => drive(car, o, [...start, letGo(2, true), part, letGo(9, true)]);
+      const other = (part: MakePart): Run => drive(car, o, [...start, still(rest, true, 2), part, still(rest, true, 9)]);
       const m = t0 + steps(2);
       const e = m + steps(0.8);
-      const [a, b, c] = [other(push(1, true, 0.8)), other(push(-1, true, 0.8)), other(letGo(0.8, false))];
+      const [a, b, c] = [other(still(more, true, 0.8)), other(still(less, true, 0.8)), other(still(rest, false, 0.8))];
       const turn = (r: Run): number => (r.steps > e ? (r.course[e]! - r.course[m]!) / meanOf(r.speed, m, e) : NaN);
       const by = (r: Run): number => (r.steps > e && run.steps > e ? r.angle[e]! - run.angle[e]! : r.round >= 0 ? Infinity : NaN);
       out.push({
@@ -207,11 +258,12 @@ export interface Ended {
 /** Target 4. A slide of about 35 degrees, and one of 50, then nothing pressed at all. */
 export async function ending(lab: Lab, stick: boolean, hp?: number): Promise<Ended[]> {
   const car = await padCar(lab, hp);
+  const rest = await placeFor(lab, stick);
   const out: Ended[] = [];
   for (const kmh of [50, 70, 90]) {
     for (const deep of [false, true]) {
       for (const after of [0.8, 1.1, 1.4]) {
-        const run = drive(car, { kmh, hands: 'perfect', stick, seed: 1, seconds: 7.5 }, [along(0.3), pullIn(0.2), riding(WISE, after), ...(deep ? [push(1, true, 1.5, 50)] : []), letGo(9, false)]);
+        const run = drive(car, { kmh, hands: 'perfect', stick, seed: 1, seconds: 7.5 }, [along(0.3), pullIn(0.2), stick ? still(rest, true, after) : riding(WISE, after), ...(deep ? [push(1, true, 1.5, 50)] : []), letGo(9, false)]);
         const t0 = run.marks[deep ? 3 : 2] ?? run.steps - 1;
         const from = run.angle[t0]!;
         if (run.round >= 0 || !(from > SLIDE)) {
@@ -235,7 +287,7 @@ export async function ending(lab: Lab, stick: boolean, hp?: number): Promise<End
 /** Target 5. Clock from the press of the other key to 15 degrees on the other side. */
 export async function changing(lab: Lab, who: Who, kmh: number, effort: Effort, quick: boolean): Promise<Cell> {
   const car = await padCar(lab);
-  const ways = half(mix({ pull: [0.15, 0.3], lift: [0, 0.15, 0.3, 0.5], until: [-12, 3, 14, 25], w: CATCH } as const), quick);
+  const ways = half(mix({ pull: [0.15, 0.3], lift: [0, 0.15, 0.3, 0.5], until: [-12, 3, 14, 25], w: catches(who.stick) } as const), quick);
   return learn(ways, ({ pull, lift, until, w }, seed): Try => {
     const swap: Swap = { lift, until };
     const once = (s: number): Run => drive(car, { kmh, ...who, seed: s, seconds: 6.6 }, [along(0.3), pullIn(pull), riding(w, 1.2), change(swap), riding(w, 9)]);
@@ -252,4 +304,99 @@ export async function changing(lab: Lab, who: Who, kmh: number, effort: Effort, 
   }, effort);
 }
 
-export const spread = (l: number[]): { mid: number; low: number; high: number } => ({ mid: quantile(l, 0.5), low: Math.min(...l), high: Math.max(...l) });
+export interface FirstTry {
+  kmh: number;
+  runs: number;
+  /** Share that got sideways (15 degrees within 2.5 s, for a second, not round); seconds that took, median. */
+  rate: number;
+  time: number;
+  /** Mean seconds at 15 degrees or more in the 4 s after turning in; median of the largest angle; share gone round. */
+  sideways: number;
+  most: number;
+  round: number;
+  /** While sideways: how often the angle turns back on itself by 4 degrees or more, a second; and the shake of the car's turning, degrees a second. */
+  swings: number;
+  shake: number;
+}
+/**
+ * Somebody who has just picked up the controller: nothing is practised and nothing is chosen for being good. Every try
+ * is another plain way: thumb 60 to 100 % over, trigger 70 to 100 %, a tap of the handbrake of 0.1 to 0.4 s or none,
+ * or the foot off for a moment first; and then one of several ways of keeping a slide.
+ */
+export async function firstTries(lab: Lab, who: Who, how: 'handbrake' | 'lift' | 'stick', speeds: readonly number[], runs: number): Promise<FirstTry[]> {
+  const car = await padCar(lab);
+  return speeds.map((kmh) => {
+    const times: number[] = [];
+    const most: number[] = [];
+    const swing: number[] = [];
+    const shook: number[] = [];
+    let sideways = 0;
+    let round = 0;
+    for (let i = 0; i < runs; i++) {
+      const r = random(i * 31 + kmh);
+      const over = who.stick ? 0.6 + 0.4 * r() : 1;
+      const gas = who.stick ? 0.7 + 0.3 * r() : 1;
+      const e: Entry =
+        how === 'handbrake' ? { how: 'handbrake', wait: 0.5 * r(), hold: 0.1 + 0.3 * r(), foot: r() < 0.7, take: 12, over, gas }
+        : how === 'lift' ? { how: 'lift', wait: 0.3 * r(), hold: 0.2 + 0.6 * r(), foot: true, take: 12, over, gas }
+        : { how: 'lift', wait: 0, hold: -1, foot: true, take: 12, over, gas };
+      const w: Ride = { goal: 25 + 20 * r(), band: 4 + 6 * r(), lead: 0.2 * r(), lifts: r() < 0.5, opens: r() < 0.5, bias: 1.4 * r() - 0.6, gain: 0.5 + 2 * r() };
+      const run = drive(car, { kmh, ...who, seed: 5000 + i, seconds: 4.8 }, [along(0.3), enter(e, 3), riding(w, 9)]);
+      const from = run.marks[0]!;
+      const at = first(run, from, (q) => run.angle[q]! >= SLIDE);
+      const time = at < 0 ? Infinity : (at - from) * DT;
+      if (time <= 2.5 && stays(run, at, 1, 10, 90)) times.push(time);
+      const to = Math.min(run.steps, from + steps(4));
+      for (let q = from; q < to; q++) if (run.angle[q]! >= SLIDE) sideways += DT;
+      most.push(Math.max(...run.angle.subarray(from, to)));
+      if (run.round >= 0) round++;
+      // From the first top of the slide on, as long as it lasts.
+      if (at >= 0) {
+        let end = at;
+        while (end < run.steps && run.angle[end]! >= 10) end++;
+        const start = at + steps(0.4);
+        if (end - start > steps(1)) {
+          swing.push(swings(run.angle, start, end, 4));
+          shook.push(shake(run.yaw, start, end));
+        }
+      }
+    }
+    return { kmh, runs, rate: times.length / runs, time: quantile(times, 0.5), sideways: sideways / runs, most: quantile(most, 0.5), round: round / runs, swings: mean(swing), shake: mean(shook) };
+  });
+}
+
+const mean = (l: number[]): number => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : NaN);
+
+export interface Alike {
+  what: string;
+  kmh: number;
+  /** Largest angle, seconds at 15 degrees or more within 4 s, speed left after 4 s (share). */
+  most: number;
+  sideways: number;
+  kept: number;
+}
+/** The same movements of thumb and finger, whatever the car does: how much of what a player notices is the car's. */
+export async function alike(lab: Lab, stick: boolean): Promise<Alike[]> {
+  const car = await padCar(lab);
+  const out: Alike[] = [];
+  for (const kmh of [50, 70, 90]) {
+    for (const over of [0.75, 1]) {
+      for (const what of ['stick and throttle', 'handbrake tap', 'foot off, then on'] as const) {
+        const blind: MakePart = (p) => (n) => {
+          const t = n.since;
+          p.steer(t < 1.2 ? n.side * over : t < 3 ? n.side * over * 0.4 : 0, true);
+          p.throttle(what === 'foot off, then on' && t < 0.5 ? 0 : 1, true);
+          p.act('handbrake', what === 'handbrake tap' && t > 0.25 && t < 0.5 ? 1 : 0);
+          return t > 4;
+        };
+        const run = drive(car, { kmh, hands: 'perfect', stick, seed: 1, seconds: 4.5 }, [along(0.3), blind]);
+        const from = run.marks[0]!;
+        let sideways = 0;
+        for (let q = from; q < run.steps; q++) if (run.angle[q]! >= SLIDE) sideways += DT;
+        out.push({ what, kmh, most: Math.max(...run.angle.subarray(from, run.steps)), sideways, kept: run.speed[run.steps - 1]! / run.speed[from]! });
+      }
+    }
+  }
+  return out;
+}
+

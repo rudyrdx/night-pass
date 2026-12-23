@@ -131,6 +131,9 @@ export interface BendCell {
   angle: number;
   most: number;
   touchTime: number;
+  /** Means over the exam runs, see Through. */
+  swings: number;
+  shake: number;
   /** Aim `clean`, best way: the hands leave everything (or all but the throttle) once the slide is there. How many still get round the bend, of how many that let go with two thirds of it ahead. */
   aloneNothing: [number, number];
   aloneThrottle: [number, number];
@@ -185,6 +188,7 @@ export function bendCell(car: VehicleSim, x: Stretch, aim: Aim, who: BendWho, w:
     time: avg(all.map((o) => o.time)), best: avg(exams[0]!.map((o) => o.time)), clean: avg(bestClean.map((o) => o.time)), held: quantile(held.map((o) => o.time), 0.5), heldRuns: held.length,
     score: avg(exams[0]!.map((o) => o.score)), scoreEach: exams.map((l) => avg(l.map((o) => o.score))),
     angle: avg(all.filter(shown).map((o) => o.angle)), most: quantile(all.map((o) => o.most), 0.5), touchTime: avg(all.filter((o) => o.touched && o.done).map((o) => o.time)),
+    swings: avg(all.map((o) => o.swings).filter(Number.isFinite)), shake: avg(all.map((o) => o.shake)),
     aloneNothing: alone('nothing'), aloneThrottle: alone('throttle'),
     plans: people.map((p) => p.z.map((v) => Math.round(v * 1000) / 1000)),
   };
