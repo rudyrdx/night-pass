@@ -12,6 +12,10 @@ import { createCityTrack } from '../../../src/track-city/index.ts';
 import { straight } from '../../../tests/sim/tracks.ts';
 import { random } from '../../../tests/sim/measure.ts';
 import { keys } from '../../../tests/sim/probe.ts';
+import { recordingOf } from '../../../src/game/demo-laps/pack.ts';
+import { LAP as CITY } from '../../../src/game/demo-laps/city.ts';
+import { LAP as MOUNTAIN } from '../../../src/game/demo-laps/mountain.ts';
+import { ControlPlayer, newControls } from '../../../src/game/recording.ts';
 
 const other = process.argv[2];
 if (!other) throw new Error('Which copy to compare with?');
@@ -79,5 +83,33 @@ for (const [name, track, setOld, setNew, hp, stick, seconds] of cases) {
   if (wrong) bad++;
   console.log(`${wrong ? 'DIFFERENT' : 'same     '} ${name.padEnd(36)} ${missing ? 'drive missing   ' : "drive 'realistic'"} ends at s ${b.state.s.toFixed(3)}, ${(b.state.speed * 3.6).toFixed(1)} km/h ${wrong}`);
 }
-console.log(`${cases.length} drives, ${steps} steps, ${numbers} numbers of the car's inside compared twice a second and in the last steps: ${bad === 0 ? 'every bit the same' : `${bad} DIFFERENT`}`);
+// The recorded demo laps, which are real laps from end to end.
+for (const [name, lap, track] of [['mountain demo lap', MOUNTAIN, createTrack()], ['city demo lap', CITY, createCityTrack()]] as const) {
+  const recording = recordingOf(lap);
+  const a = old.createVehicleSim(track);
+  const b = createVehicleSim(track);
+  a.setAssists(recording.assists);
+  b.setAssists({ ...recording.assists, drive: 'realistic' });
+  a.reset(recording.start);
+  b.reset(recording.start);
+  const player = new ControlPlayer(recording);
+  const c = newControls();
+  let wrong = '';
+  let n = 0;
+  while (!player.done && !wrong) {
+    player.next(c);
+    a.step(c);
+    b.step(c);
+    steps++;
+    if (n++ % 12 === 0 || player.done) {
+      const out = { a: [] as number[], b: [] as number[], names: [] as string[] };
+      flat(a, b, out, 'sim', new Set());
+      const k = out.a.findIndex((x, j) => !Object.is(x, out.b[j]));
+      if (k >= 0) wrong = `step ${n}: ${out.names[k]} was ${out.a[k]}, is ${out.b[k]}`;
+    }
+  }
+  if (wrong) bad++;
+  console.log(`${wrong ? 'DIFFERENT' : 'same     '} ${name.padEnd(36)} ${(n / 120).toFixed(1)} s, ends at s ${b.state.s.toFixed(3)}, ${(b.state.speed * 3.6).toFixed(1)} km/h ${wrong}`);
+}
+console.log(`${cases.length + 2} drives, ${steps} steps, ${numbers} numbers of the car's inside compared twice a second and in the last steps: ${bad === 0 ? 'every bit the same' : `${bad} DIFFERENT`}`);
 process.exit(bad ? 1 : 0);

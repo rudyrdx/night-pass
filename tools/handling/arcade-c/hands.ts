@@ -1,5 +1,9 @@
-/** Scripted people for this folder's measurements: a reaction time, uneven timing, small misjudgements; keys or a stick. */
+/**
+ * Scripted people for this folder's measurements: a reaction time, uneven timing, small misjudgements; keys or a stick.
+ * On a stick they say where the thumb goes; the game's curve is put in between, as in the game.
+ */
 import { SIM_DT, type Controls, type VehicleState } from '../../../src/core/types.ts';
+import { applyCurve, DEFAULT_PAD_SETTINGS } from '../../../src/input/pad.ts';
 
 export const DT = SIM_DT;
 export const DEG = 180 / Math.PI;
@@ -65,6 +69,7 @@ export class Player {
   private errD = 0;
   private errS = 0;
   private next = 0;
+  private thumb = 0;
   private aim = { steer: 0, throttle: 0, brake: 0 };
   constructor(readonly h: Hands, readonly stick: boolean, readonly r: Rnd) {
     const f = (): Finger => ({ now: 0, wanted: 0, since: 9, due: [] });
@@ -134,7 +139,8 @@ export class Player {
     c.handbrake = this.f.handbrake.now;
     if (this.stick) {
       const go = (was: number, to: number): number => was + clamp(to - was, -8 * DT, 8 * DT);
-      c.steer = clamp(go(c.steer, this.aim.steer === 0 ? 0 : clamp(this.aim.steer + this.errS, -1, 1)), -1, 1);
+      this.thumb = clamp(go(this.thumb, this.aim.steer === 0 ? 0 : clamp(this.aim.steer + this.errS, -1, 1)), -1, 1);
+      c.steer = applyCurve(DEFAULT_PAD_SETTINGS.steeringCurve, this.thumb);
       c.throttle = go(c.throttle, this.aim.throttle);
       c.brake = go(c.brake, this.aim.brake);
     } else {
