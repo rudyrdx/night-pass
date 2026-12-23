@@ -31,6 +31,7 @@ import {
 import type {
   BestTimes,
   ControlRecording,
+  DriftStatus,
   Driver,
   Game,
   GameDeps,
@@ -126,6 +127,7 @@ class NightPass implements Game {
   readonly targets: Game['targets'];
   /** The mark, the readout and the bends of a practice map. Null on a map with laps. */
   readonly practice: PracticeTools | null = null;
+  readonly drift: DriftStatus = { active: false, angle: 0, points: 0, chain: 1, lap: 0, best: null, last: null };
   phase: 'title' | 'driving' = 'title';
   paused = false;
   driver: Driver = 'player';
@@ -576,7 +578,8 @@ class NightPass implements Game {
     frame.horn = this.deps.input.held?.('horn') ?? false;
     lerpPose(this.before, this.now, alpha, frame.pose);
     this.env.update(this.settings, sim.state.s, dt, this.ignition.state === 'running');
-    this.deps.camera.update(sim.state, frame.pose, this.controls, dt, frame.camera);
+    frame.drive = sim.getAssists().drive ?? 'realistic';
+    this.deps.camera.update(sim.state, frame.pose, this.controls, dt, frame.camera, frame.drive);
     frame.camera.mount = this.cameraMount;
 
     this.ghost.visible = false;

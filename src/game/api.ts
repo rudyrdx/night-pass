@@ -10,6 +10,7 @@ import type {
   CameraMount,
   CameraRig as CoreCameraRig,
   Controls,
+  DriveMode,
   FrameContext,
   Game as CoreGame,
   GameSettings as CoreGameSettings,
@@ -131,6 +132,11 @@ export interface LapStatus {
   clip: number;
   /** Engine power of the car on the road, horsepower. */
   power: number;
+  /**
+   * Drive mode of the car on the road. Missing means 'realistic'. While it differs from `settings.assists.drive`,
+   * the player's choice waits for the next restart.
+   */
+  drive?: DriveMode;
 }
 
 export interface LapResult {
@@ -151,6 +157,31 @@ export interface LapResult {
   deltaToBest: number | null;
   /** Engine power it was driven with. Every power has a best lap of its own; only the standard car wins medals. */
   power: number;
+  /** Drive mode it was driven in. Missing means 'realistic'. Each has best laps of its own; only 'realistic' wins medals. */
+  drive?: DriveMode;
+  /** Arcade only: the drift points banked in this lap, and whether that is the new best for this map. */
+  drift?: { points: number; isBest: boolean } | null;
+}
+
+/**
+ * The live drift score. All zero and `active` false in 'realistic'. Updated in place every simulation step; how the
+ * points come about is written in ./drift.
+ */
+export interface DriftStatus {
+  /** A slide that scores is going on. */
+  active: boolean;
+  /** Degrees between where the car points and where it goes, + = tail out to the left (a right-hand bend). 0 when not sliding. */
+  angle: number;
+  /** What this slide is worth so far, multiplier included, not banked yet. */
+  points: number;
+  /** The multiplier, 1 or more. It stays up for a moment after a slide, while the next one can still be linked. */
+  chain: number;
+  /** Banked this lap. On a practice map: since the car was last put back. */
+  lap: number;
+  /** Best lap total for this map in Arcade with the engine power on the road; null before there is one, and on a practice map. */
+  best: number | null;
+  /** The slide that just ended: banked, or lost to a wall or a spin. Null after a restart until one has ended. */
+  last: { points: number; kept: boolean } | null;
 }
 
 export interface BestTimes {
@@ -279,6 +310,8 @@ export type GameEvent =
   | { type: 'driver'; driver: Driver }
   /** On a practice map: a slide or a marked bend is over, the mark was set, the car was put back. */
   | { type: 'practice'; event: PracticeEvent }
+  /** Arcade: a slide that was worth something is over, its points banked or lost. */
+  | { type: 'drift'; kept: boolean; points: number }
   /** A key that is not the game's, by its name in `src/input`: stereo, ghost, main beam, overlay. */
   | { type: 'action'; action: string }
   /** `exact` is true when the final state matched the recording bit for bit. */
@@ -332,6 +365,7 @@ export interface Game extends CoreGame {
    * without one to the nearest station, and respawn() sets the mark; the lap clock never starts.
    */
   readonly practice: Practice | null;
+  readonly drift: Readonly<DriftStatus>;
   /**
    * Also `frame.ghost`: the best lap at the time on the clock, whether it is
    * ahead or behind, until the player crosses the line. After a new best lap it
