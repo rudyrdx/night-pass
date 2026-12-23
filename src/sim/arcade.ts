@@ -8,7 +8,7 @@ const DEG = Math.PI / 180;
  * own: it has to be asked for, and while it lasts the player steers the angle of the car to its way, not the wheels.
  *
  *   throttle down, no steer key   rests at `rest`
- *   key into the bend             opens the angle, slowly past the comfortable end of it: `open`, then the edge
+ *   key into the bend             opens the angle to `open` and keeps it there for as long as it is held
  *   the other key                 closes it; with the throttle up it swings through to the other side
  *   throttle up                   closes it, and tightens the line while it does
  *
@@ -46,11 +46,7 @@ export const SLIDE = {
   askTrigger: 0.5,
   stickWait: 0.05,
   stickWaitFast: 0.3,
-  /** Beyond `edge` a held key goes on opening after `edgeWait` seconds, by `edgeRate` rad/s: the way to a spin. */
-  edge: 52 * DEG,
-  edgeWait: 0.5,
-  edgeRate: 14 * DEG,
-  /** With the handbrake on. */
+  /** With the handbrake on. Kept on with the steering over for more than about a second it takes the car round: the one way to a spin. */
   handbrake: 95 * DEG,
   /** Past this it lets go of the car. */
   lost: 79 * DEG,
@@ -90,7 +86,7 @@ export const SLIDE = {
   bite: [0, 0.2, 0.4, 0.57, 0.72, 0.8, 0.96, 1.06, 1.1, 1, 0.8],
   /** The same with the throttle up: tighter, until the slide is nearly closed. */
   biteIdle: [0, 0.1, 0.3, 0.6, 0.97, 1.03, 1.06, 1.1, 1.1, 1, 0.8],
-  scrub: [0, 0.1, 0.17, 0.21, 0.27, 0.35, 0.44, 0.55, 0.74, 1, 1.1],
+  scrub: [0, 0.1, 0.17, 0.21, 0.27, 0.35, 0.44, 0.52, 0.66, 0.95, 1.1],
   /** Turning in with the front wheels at a small angle costs what it costs on the tyres. */
   scrubKey: 0.12,
   /** What the keys and the foot do to the line at once. */
@@ -194,7 +190,6 @@ export class Slide {
   private nose = 0;
   private swing = 0;
   private key = 0;
-  private edge = 0;
   /** Seconds left of leaning out before the slide opens. */
   private lean = 0;
   private swapping = false;
@@ -215,7 +210,7 @@ export class Slide {
 
   reset(): void {
     this.side = this.mix = this.turn = this.along = this.across = this.wheel = this.spin = this.angle = 0;
-    this.nose = this.swing = this.key = this.edge = this.lean = this.age = 0;
+    this.nose = this.swing = this.key = this.lean = this.age = 0;
     this.held = this.heldSide = this.goneSide = this.goneHeld = this.down = this.both = this.quiet = 0;
     this.gone = this.lifted = this.pulled = 9;
     this.latched = this.swapping = this.flick = false;
@@ -289,7 +284,7 @@ export class Slide {
       const side = this.asked(c, v);
       if (side !== 0) {
         this.side = side;
-        this.age = this.edge = this.key = 0;
+        this.age = this.key = 0;
         this.lean = !c.analog && this.both > 0 && this.pulled > S.handWait ? S.leanTime : 0;
         this.latched = c.analog || this.pulled < S.handWait;
         this.swapping = false;
@@ -312,7 +307,6 @@ export class Slide {
       this.key = -this.key;
       this.swapping = this.latched = false;
       this.age = 0.3;
-      this.edge = 0;
     }
     this.angle = angle;
     const steer = clamp(c.steer, -1, 1) * this.side;
@@ -362,8 +356,6 @@ export class Slide {
       k += (S.kOpen - k) * key;
       damp += (S.damp - damp) * key;
       if (this.lean > 0) goal = Math.min(goal, S.lean);
-      // (Slowly round and round is no way to a spin.)
-      if (angle > S.edge && key > 0.8 && foot > 0.6) this.edge += dt * clamp((v.speed - 8) / 3, 0, 1);
     } else if (key < 0) {
       if (key < -0.6 && foot < 0.35 && angle < 60 * DEG) this.swapping = true;
       // Everybody steers against the tail as it comes round. In the first moment that holds the slide, it does not end it.
@@ -372,12 +364,10 @@ export class Slide {
       k += ((this.swapping ? S.kSwap : S.kShut) - k) * -key;
       damp += (S.damp - damp) * -key;
     }
-    if (key < 0.5) this.edge = Math.max(0, this.edge - 3 * dt);
     if (key > -0.1) this.swapping = false;
-    goal += S.edgeRate * Math.max(0, this.edge - S.edgeWait);
     if (hand && key > -0.3) {
       goal = S.handbrake;
-      k = 7;
+      k = 9;
     }
 
     // --- over?
