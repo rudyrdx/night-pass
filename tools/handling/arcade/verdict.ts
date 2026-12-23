@@ -80,7 +80,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
       const kept = avg(hold.map(([, c]) => c.more['speed kept']?.mid ?? NaN));
       row('2', '  angle, wobble, speed left after 4 s', hold.map(([k, c]) => `${k}: ${f(c.more.angle?.mid ?? NaN, 0)} deg +-${f(c.more.wobble?.mid ?? NaN, 0)}, ${pc(c.more['speed kept']?.mid ?? NaN)}`).join('  '), '', null, kept, pc(kept));
       const ups = Math.max(...hold.map(([, c]) => c.more.upshifts?.high ?? NaN));
-      row('2', '  changes up by the automatic during the slide, worst tenth', hold.map(([k, c]) => `${k}: ${f(c.more.upshifts?.high ?? NaN, 0)}`).join('  '), 'none', !(ups > 0), ups, f(ups, 0));
+      row('2', '  changes up by the automatic during the slide, worst tenth', hold.map(([k, c]) => `${k}: ${f(c.more.upshifts?.high ?? NaN, 0)}`).join('  '), 'none', Number.isFinite(ups) ? ups === 0 : null, ups, f(ups, 0));
     }
     for (const h of ['practised', 'perfect']) {
       const other = all<Cell>(id('hold', h, d, ''));
@@ -164,7 +164,7 @@ export function verdict(r: Results, mode: Mode): Row[] {
       }[left];
       const ended = ['other way, throttle down', 'throttle up', 'both'].map((w, k) => `${w} ${pc(avg(l.map((q) => q.by[k]!)))}`).join(', ');
       const alone = left === 'bend' ? `  the same steering with no slide before it starts one in ${pc(avg(l.map((q) => q.fresh)))}` : '';
-      row('4', `${what}: falls back into the slide`, `${pc(m)} (over to the other side: ${pc(o)})   ${l.map((q) => `${q.kmh}: ${pc(q.again)} (ends in ${f(q.time, 2)} s, ends at all ${pc(q.ended)})`).join('  ')}${alone}  by way of ending it: ${ended}`, '10% at most (my figure)', m <= 0.1, m);
+      row('4', `${what}: falls back into the slide`, `${pc(m)} (over to the other side: ${pc(o)})   ${l.map((q) => `${q.kmh}: ${pc(q.again)} (ends in ${f(q.time, 2)} s, ends at all ${pc(q.ended)})`).join('  ')}${alone}  by way of ending it: ${ended}`, '10% at most (my figure), and that it ends at all', m <= 0.1 && avg(l.map((q) => q.ended)) >= 0.5, m, avg(l.map((q) => q.ended)) >= 0.5 ? pc(m) : `ends in ${pc(avg(l.map((q) => q.ended)))}`);
     }
     for (const by of ['handbrake', 'steering'] as const) {
       const l = get<Anew[]>(id('anew', d, by));
