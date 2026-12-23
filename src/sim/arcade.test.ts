@@ -125,13 +125,24 @@ describe('in the slide', () => {
     expect(after(0).tighter).toBeGreaterThan(after(1).tighter);
   });
 
-  it('is comfortable to about 60 degrees; key and throttle held on and on go round', () => {
-    const { sim, c } = sliding(65);
-    c.steer = 1;
-    run(sim, 1.2, c);
-    expect(slide(sim)).toBeGreaterThan(50);
-    expect(slide(sim)).toBeLessThan(64);
-    expect(run(sim, 4, c, () => Math.abs(slide(sim)) > 90)).toBeLessThan(3.9);
+  it('is comfortable to about 60 degrees; a key held on and on opens it further, and it still holds', () => {
+    for (const kmh of [65, 95]) {
+      const { sim, c } = sliding(kmh);
+      c.steer = 1;
+      run(sim, 1.2, c);
+      expect(slide(sim)).toBeGreaterThan(50);
+      expect(slide(sim)).toBeLessThan(64);
+      let most = 0;
+      run(sim, 5, c, () => void (most = Math.max(most, slide(sim))));
+      expect(most).toBeGreaterThan(66);
+      expect(most).toBeLessThan(76);
+    }
+  });
+
+  it('goes round when the handbrake is kept on with the steering over', () => {
+    const { sim, c } = sliding(80);
+    c.steer = c.handbrake = 1;
+    expect(run(sim, 4, c, () => Math.abs(slide(sim)) > 85)).toBeLessThan(3);
   });
 
   it('goes over to the other side with the other key and a short lift', () => {

@@ -33,10 +33,12 @@ export const SLIDE = {
   /** In the first `catchTime` seconds of a slide the other key only holds it here. */
   catch: 20 * DEG,
   catchTime: 0.6,
-  /** Beyond `edge` a held key goes on opening after `edgeWait` seconds, by `edgeRate` rad/s: the way to a spin. */
+  /** Beyond `edge` a held key goes on opening after `edgeWait` seconds, by `edgeRate` rad/s. */
   edge: 52 * DEG,
   edgeWait: 0.5,
   edgeRate: 14 * DEG,
+  /** But not further than this, reached after about two and a half seconds: a key alone never takes the car round. */
+  edgeMost: 13 * DEG,
   /** With the handbrake on. */
   handbrake: 95 * DEG,
   /** Past this it lets go of the car. */
@@ -395,7 +397,7 @@ export class Slide {
       k += (S.kOpen - k) * key;
       damp += (S.damp - damp) * key;
       if (this.lean > 0) goal = Math.min(goal, S.lean);
-      if (angle > S.edge && key > 0.8 && foot > 0.6) this.edge += dt;
+      if (angle > S.edge && key > 0.8 && foot > 0.6) this.edge = Math.min(this.edge + dt, 3);
     } else if (key < 0) {
       if (key < -0.6 && foot < 0.35 && angle < 60 * DEG) this.swapping = true;
       // Everybody steers against the tail as it comes round. In the first moment that holds the slide, it does not end it.
@@ -428,7 +430,7 @@ export class Slide {
     }
     if (key < 0.5) this.edge = Math.max(0, this.edge - 3 * dt);
     if (key > -0.1) this.swapping = false;
-    goal += S.edgeRate * Math.max(0, this.edge - S.edgeWait);
+    goal += Math.min(S.edgeMost, S.edgeRate * Math.max(0, this.edge - S.edgeWait));
     if (hand && key > -0.3) {
       goal = S.handbrake;
       k = 7;
