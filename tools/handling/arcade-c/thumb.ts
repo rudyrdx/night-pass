@@ -1,6 +1,6 @@
 /**
- * What a thumb gets: the stick and the triggers in chosen places over time, and what the car does. For the controller,
- * which comes first.
+ * What a thumb gets: the stick and the triggers in chosen places over time, and what the car does. The numbers are the
+ * thumb's own way; the game's curve for the stick is put in between, as in the game.
  *   node --import tsx tools/handling/arcade-c/thumb.ts [drive=arcade|realistic] [hp=130]
  */
 import './set.ts';
@@ -8,6 +8,7 @@ import { createVehicleSim } from '../../../src/sim/index.ts';
 import type { DriveMode } from '../../../src/core/types.ts';
 import { straight } from '../../../tests/sim/tracks.ts';
 import { keys } from '../../../tests/sim/probe.ts';
+import { applyCurve } from '../../../src/input/pad.ts';
 import { DT, clamp, noseOf } from './hands.ts';
 
 const opt = (k: string, d: string) => process.argv.find((a) => a.startsWith(`${k}=`))?.slice(k.length + 1) ?? d;
@@ -19,10 +20,12 @@ function go(kmh: number, seconds: number, plan: At[]): { a: number[]; v: number[
   const c = keys();
   c.analog = true;
   c.throttle = plan[0]![2];
+  let thumb = 0;
   const out = { a: [] as number[], v: [] as number[], way: [] as number[] };
   for (let i = 0; i < seconds / DT; i++) {
     const p = plan.filter((q) => q[0] <= i * DT).at(-1)!;
-    c.steer += clamp(p[1] - c.steer, -8 * DT, 8 * DT);
+    thumb += clamp(p[1] - thumb, -8 * DT, 8 * DT);
+    c.steer = applyCurve(0.7, thumb);
     c.throttle += clamp(p[2] - c.throttle, -8 * DT, 8 * DT);
     c.handbrake = p[3] ?? 0;
     sim.step(c);

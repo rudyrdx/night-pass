@@ -1,7 +1,9 @@
 /** The Arcade car: how a slide is asked for, what the keys do in it, how it ends, and what it must not touch. */
 import { describe, expect, it } from 'vitest';
 import type { Assists, Controls, Track, VehicleSim } from '../core/types.ts';
+import { wayOf } from './arcade.ts';
 import { createVehicleSim } from './index.ts';
+import { applyCurve, DEFAULT_PAD_SETTINGS } from '../input/pad.ts';
 import { events, finite, keys, run, slideAngle, yawRate } from '../../tests/sim/probe.ts';
 import { straight } from '../../tests/sim/tracks.ts';
 
@@ -170,14 +172,21 @@ describe('in the slide', () => {
 });
 
 describe('on a stick, the same car by degrees', () => {
+  /** What the car gets when the thumb is this far over: the game bends a stick's signal, at first like this. */
+  const thumb = (way: number) => applyCurve(DEFAULT_PAD_SETTINGS.steeringCurve, way);
+
+  it('knows where the thumb is', () => {
+    for (let way = -1; way <= 1; way += 0.05) expect(wayOf(thumb(way))).toBeCloseTo(way, 4);
+  });
+
   /** Into a slide with a tap of the handbrake, then the stick kept in one place. */
   const held = (kmh: number, stick: number, seconds = 2.5) => {
     const { sim, c } = car(kmh);
     c.analog = true;
     c.throttle = 1;
-    c.steer = 0.6;
+    c.steer = thumb(0.7);
     run(sim, 0.9, c, (t) => void (c.handbrake = t > 0.15 && t < 0.35 ? 1 : 0));
-    c.steer = stick;
+    c.steer = thumb(stick);
     run(sim, seconds, c);
     return { sim, c };
   };
@@ -207,13 +216,13 @@ describe('on a stick, the same car by degrees', () => {
       Object.assign(c, { analog, throttle: 1, steer: 1 });
       return run(sim, 3, c, () => slide(sim) > 15);
     };
-    expect(time(true)).toBeLessThan(0.9);
+    expect(time(true)).toBeLessThan(0.7);
     expect(time(true)).toBeLessThan(time(false));
   });
 
   it('a stick half over drives round a bend on its tyres', () => {
     const { sim, c } = car(60);
-    Object.assign(c, { analog: true, throttle: 0.7, steer: 0.55 });
+    Object.assign(c, { analog: true, throttle: 0.7, steer: thumb(0.55) });
     let most = 0;
     run(sim, 4, c, () => void (most = Math.max(most, Math.abs(slide(sim)))));
     expect(most).toBeLessThan(6);
@@ -230,7 +239,7 @@ describe('on a stick, the same car by degrees', () => {
   it('thrown across it swings to the other side, with a lift and without', () => {
     for (const lift of [0, 0.25]) {
       const { sim, c } = held(70, 0.2, 0.8);
-      c.steer = -0.9;
+      c.steer = thumb(-0.95);
       const time = run(sim, 2, c, (t) => {
         c.throttle = t < lift ? 0 : 1;
         return slide(sim) < -30;
@@ -240,10 +249,10 @@ describe('on a stick, the same car by degrees', () => {
   });
 
   it('a slide that is over stays over, though the stick is not quite back in the middle', () => {
-    for (const rest of [0.35, 0.15, -0.15, -0.35]) {
+    for (const rest of [0.5, 0.2, -0.2, -0.5]) {
       const { sim, c } = held(65, 0.2, 0.8);
       // Let go to end it, then on the trigger again with the thumb a little off the middle.
-      c.steer = rest;
+      c.steer = thumb(rest);
       c.throttle = 0;
       run(sim, 1.3, c);
       c.throttle = 1;

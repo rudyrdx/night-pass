@@ -126,34 +126,55 @@ export const SLIDE = {
   use: 0.7,
 } as const;
 
-/** The same car for a thumb. Shares are of the stick's way and of the trigger's. */
+/**
+ * The same car for a thumb. All of it in shares of the stick's own way (and the trigger's): the game bends a stick's
+ * signal so that it is fine around the middle, which is right for steering, but half of the way then is a quarter of
+ * the order. An angle is given by where the thumb is, so that bend is taken off again (`wayOf`).
+ */
 export const STICK = {
+  /** The bend of the signal: order = way + curve * (way^3 - way), as the game has it for a new player. */
+  curve: 0.7,
+  /** What a place of the thumb gives of a key's order: this power of its way. */
+  power: 1.2,
   /** Asking for a slide: this far over with the trigger this far down; the front tyres working at least this hard. */
-  over: 0.6,
+  over: 0.62,
   trigger: 0.5,
-  use: 0.45,
-  /** For so many seconds at 60 km/h and below, and at 110. */
-  wait: 0.2,
-  waitFast: 0.6,
+  use: 0.25,
+  /** For so many seconds at 60 km/h and below, and at 110; not above `top`, m/s. */
+  wait: 0.15,
+  waitFast: 0.4,
+  top: 36,
   /** The tail leans out first for so long at `over`, not at all with the stick right over. */
-  lean: 0.6,
+  lean: 0.5,
   /** After a lift, and with a tap of the handbrake: how long, how far. */
-  lift: 0.15,
-  hand: 0.15,
+  lift: 0.12,
+  hand: 0.2,
+  /** Most turning while a slide begins, rad/s², and the seconds in which it takes over from the tyres. */
+  start: 10,
+  fadeIn: 0.14,
   /** How closely the angle follows the thumb, 1/s² and 1/s. */
   follow: 14,
   damp: 7,
   /** With the trigger up, the stick has to be further over than this to keep the slide open. */
-  keep: 0.4,
+  keep: 0.6,
   /** Thrown across: with a lift from here on, with the trigger down from `across` on after `thrown` seconds. */
-  swap: 0.5,
-  across: 0.8,
+  swap: 0.6,
+  across: 0.86,
   thrown: 0.14,
   /** Against the slide the front wheels begin to turn the car below this angle, degrees. */
   front: 12,
   /** A slide that has closed, or come through the middle, begins again only with the stick this far over: nobody finds the middle at once. */
-  again: 0.6,
+  again: 0.75,
 } as const;
+
+/** How far a stick is pushed that gives this order, -1..1. */
+export function wayOf(order: number): number {
+  const q = Math.min(1, Math.abs(order));
+  const { curve } = STICK;
+  let x = q ** 0.6;
+  for (let i = 0; i < 4; i++) x -= (x + curve * (x * x * x - x) - q) / (1 - curve + 3 * curve * x * x);
+  return Math.sign(order) * clamp(x, 0, 1);
+}
 
 /** What the vehicle tells the slide in every step. Angles and turning: + = to the right. */
 export interface SlideInput {
@@ -226,6 +247,7 @@ export class Slide {
   // a stick only: seconds it has been right across, and that this slide is over but for the last degrees
   private thrown = 0;
   private spent = false;
+  private readonly thumb: Controls = { steer: 0, throttle: 0, brake: 0, handbrake: 0, shiftUp: false, shiftDown: false, analog: true };
 
   reset(): void {
     this.side = this.mix = this.turn = this.along = this.across = this.wheel = this.spin = this.angle = 0;
@@ -281,15 +303,21 @@ export class Slide {
       }
       const slow = clamp((v.speed - 16.7) / 13.9, 0, 1);
       const wait = c.analog ? STICK.wait + (STICK.waitFast - STICK.wait) * slow : S.powerKey + (S.powerKeyFast - S.powerKey) * slow;
-      if (this.both > wait && v.use > (c.analog ? STICK.use : S.use) && v.speed > S.askPower && v.speed < S.askPowerTop) return side;
+      if (this.both > wait && v.use > (c.analog ? STICK.use : S.use) && v.speed > S.askPower && v.speed < (c.analog ? STICK.top : S.askPowerTop)) return side;
     }
     // The tail is out already, for whatever reason, and the foot is down.
     if (lean !== 0 && Math.abs(v.nose) < 1.2 && c.throttle > 0.3 && v.speed > S.askHand) return lean;
     return 0;
   }
 
-  step(dt: number, c: Controls, v: SlideInput): void {
+  step(dt: number, given: Controls, v: SlideInput): void {
     const S = SLIDE;
+    let c = given;
+    if (given.analog) {
+      c = this.thumb;
+      Object.assign(c, given);
+      c.steer = wayOf(given.steer);
+    }
     this.watch(dt, c, v.handbrake);
     const swing = clamp((v.nose - this.nose) / dt, -8, 8);
     this.nose = v.nose;
@@ -333,7 +361,9 @@ export class Slide {
       this.spent = true;
     }
     this.angle = angle;
-    const steer = clamp(c.steer, -1, 1) * this.side;
+    const steer = (c.analog ? Math.sign(c.steer) * Math.abs(c.steer) ** STICK.power : clamp(c.steer, -1, 1)) * this.side;
+    /** Where the thumb is, + = into the bend. */
+    const push = c.steer * this.side;
     this.key = step(this.key, steer, dt / 0.07);
     const key = this.key;
     const foot = clamp(v.throttle, 0, 1);
@@ -346,7 +376,7 @@ export class Slide {
       this.spent ||= this.latched;
       this.latched = false;
     }
-    if (key > STICK.again) this.spent = false;
+    if (push > STICK.again) this.spent = false;
 
     // --- the angle asked for
     const rest = this.latched ? S.rest * Math.min(1, foot * 1.1) ** 0.7 : 0;
@@ -376,8 +406,8 @@ export class Slide {
     }
     if (c.analog) {
       this.edge = 0;
-      this.thrown = key < -STICK.across ? this.thrown + dt : 0;
-      if (angle < 60 * DEG && (this.thrown > STICK.thrown || (key < -STICK.swap && foot < 0.35))) this.swapping = true;
+      this.thrown = push < -STICK.across ? this.thrown + dt : 0;
+      if (angle < 60 * DEG && (this.thrown > STICK.thrown || (push < -STICK.swap && foot < 0.35))) this.swapping = true;
       if (this.swapping && key <= -0.1) {
         goal = S.swap;
         k = S.kSwap;
@@ -387,13 +417,13 @@ export class Slide {
         k = S.kCatch;
         damp = S.dampCatch;
       } else if (foot >= 0.3) {
-        if (this.latched) {
+        if (this.latched || key > 0) {
           k = STICK.follow;
           damp = STICK.damp;
         }
       } else if (this.latched && key > 0) {
         // Off the trigger it closes, unless the stick is well over: a thumb on its way back does not keep it open.
-        goal = S.openIdle * clamp((key - STICK.keep) / (0.8 - STICK.keep), 0, 1);
+        goal = S.openIdle * clamp((push - STICK.keep) / 0.25, 0, 1);
       }
     }
     if (key < 0.5) this.edge = Math.max(0, this.edge - 3 * dt);
@@ -410,7 +440,7 @@ export class Slide {
       this.quiet = 1;
       return;
     }
-    if (!this.swapping && angle < S.end && Math.abs(swings) < S.endSwing && this.age > 0.5 && (goal < S.end || !this.latched) && (c.analog ? key < STICK.again : key <= 0)) {
+    if (!this.swapping && angle < S.end && Math.abs(swings) < S.endSwing && this.age > 0.5 && (goal < S.end || !this.latched) && (c.analog ? push < STICK.again : key <= 0)) {
       this.side = 0;
       this.held = this.both = 0;
       this.quiet = 0.15;
@@ -422,7 +452,7 @@ export class Slide {
     }
 
     const wet = clamp(v.grip / 7.5, 0, 1.3);
-    const most = (this.age < 0.35 ? S.mostStart : S.most) * wet;
+    const most = (this.age < 0.35 ? (c.analog ? STICK.start : S.mostStart) : S.most) * wet;
     this.turn = clamp(k * (goal - angle) - damp * swings, -most, most) * this.side;
 
     // --- the way it takes
@@ -453,6 +483,6 @@ export class Slide {
     this.wheel = clamp(v.front + this.side * (S.wheelLead + S.wheelKey * key) * clamp(degrees / 12, 0, 1), -S.wheelLock, S.wheelLock);
     this.spin = S.spin * foot * clamp((degrees - 5) / 20, 0, 1);
     const near = clamp((v.speed - 3) / 2, 0, 1);
-    this.mix = Math.min(near, this.mix + dt / S.fadeIn);
+    this.mix = Math.min(near, this.mix + dt / (c.analog ? STICK.fadeIn : S.fadeIn));
   }
 }
