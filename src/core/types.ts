@@ -504,6 +504,8 @@ export interface FrameContext {
   camera: CameraState;
   env: EnvState;
   controls: Controls;
+  /** Which car is being driven (`Assists.drive`), written by the game. Missing means 'realistic'. */
+  drive?: DriveMode;
   /**
    * Where the headlights are and how bright, for shaders that react to them
    * (reflective studs, signs, marker posts, light spilling into the cabin).
