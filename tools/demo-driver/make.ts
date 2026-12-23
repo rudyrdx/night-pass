@@ -145,6 +145,8 @@ function newGame(track: Track, sim: VehicleSim, sample: () => Controls = newCont
     camera: { update: (_v, _p, _c, _dt, out) => out, look() {} },
     storage: null,
     window: null,
+    // The demo laps are laps of the Realistic car, whatever a new game starts in.
+    settings: { assists: { ...sim.getAssists(), drive: 'realistic' } },
   });
 }
 

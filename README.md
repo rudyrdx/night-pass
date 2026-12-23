@@ -55,8 +55,9 @@ Only in Arcade. While you slide, points build up at the top of the picture: more
 
 - **Night Pass:** a 3.3 km circuit on a mountain road, with two tunnels.
 - **Glass District:** a 3.1 km loop through a city at night.
+- **Practice yard:** a wide, flat, wet apron for learning to slide, with a circle, a figure of eight and three bends taken from the two maps, painted with their walls as lines. Nothing to hit but cones. Enter (Y on a controller) marks where you are, Backspace (Back) puts you back there. The camera text shows the slide angle, and how the last slide and the last bend went. No laps, no medals.
 
-Switch with "Map" on the pause screen, or open the city directly: https://rudyrdx.github.io/night-pass/?map=city. Best laps and ghosts are kept separately for each map, in your browser only.
+Switch with "Map" on the pause screen, or open one directly: https://rudyrdx.github.io/night-pass/?map=city or https://rudyrdx.github.io/night-pass/?map=yard. Best laps and ghosts are kept separately for each map, in your browser only.
 
 ## Known to be rough
 
