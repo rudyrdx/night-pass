@@ -15,6 +15,7 @@ import {
   EVENT_ACTIONS,
   HELD_ACTIONS,
   BOUND_ACTIONS,
+  SHIFT_ACTIONS,
   checkedBindings,
   keyRows,
   type Bindings,
@@ -337,6 +338,8 @@ export function createInput(target: Window): Input {
   /** Time of the frame that took the last sample, and the end of the step it was for. */
   let frameTime = -Infinity;
   let stepEnd = 0;
+  /** When the controls were last asked for. */
+  let sampledAt = Number(doc.timeline.currentTime);
 
   let focused = doc.hasFocus();
   /** Whether `Controls` come from the pad. */
@@ -385,6 +388,13 @@ export function createInput(target: Window): Input {
       if (coreAction && listeners.size > 0) for (const listener of listeners) listener(coreAction);
       else events.push({ type: action });
     }
+  }
+
+  /** Gear keys pressed while nobody was driving, for example during the demo, are not meant for the car now taken over. */
+  function forgetShifts(): void {
+    pendingUp = 0;
+    pendingDown = 0;
+    for (let i = changes.length - 1; i >= 0; i--) if (isShiftAction(changes[i]!.key.action)) changes.splice(i, 1);
   }
 
   function releaseAll(): void {
@@ -468,7 +478,7 @@ export function createInput(target: Window): Input {
       const { key, down } = changes[count++]!;
       key.down = down;
       if (!down) continue;
-      if (key.action === 'shiftUp' || key.action === 'shiftDown') {
+      if (isShiftAction(key.action)) {
         trigger(key.action);
         continue;
       }
@@ -907,6 +917,9 @@ export function createInput(target: Window): Input {
 
   return {
     sample() {
+      const now = Number(doc.timeline.currentTime);
+      if (now - sampledAt > PAUSE_MS) forgetShifts();
+      sampledAt = now;
       applyChanges(nextStepEnd());
       const throttle = takeLevel(held.throttle);
       const brake = takeLevel(held.brake);
@@ -952,6 +965,7 @@ export function createInput(target: Window): Input {
     clearPending() {
       applyChanges(Infinity);
       frameTime = -Infinity;
+      sampledAt = Number(doc.timeline.currentTime);
       for (const key of keys.values()) key.tapped = false;
       pendingUp = 0;
       pendingDown = 0;
@@ -1069,6 +1083,10 @@ export function createInput(target: Window): Input {
 
 function isHeldAction(action: BoundAction): action is HeldAction {
   return (HELD_ACTIONS as readonly BoundAction[]).includes(action);
+}
+
+function isShiftAction(action: BoundAction): action is ShiftAction {
+  return (SHIFT_ACTIONS as readonly BoundAction[]).includes(action);
 }
 
 function isEventAction(action: BoundAction): action is EventAction {
