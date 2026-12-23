@@ -49,7 +49,7 @@ A new drive mode takes effect at once if the car is standing still, otherwise at
 
 ### The drift score
 
-Only in Arcade. While you slide, points build up at the top of the picture: more for a larger angle and for more speed. Go straight into the next slide, or swing over to the other side, and a multiplier goes up. When the car comes straight again the points are kept. Touch a wall or spin, and they are lost. The points of a lap are added up at the line; the pause screen has the total so far and the best lap total for the map.
+Only in Arcade. While you slide, points build up at the top of the picture: more for a larger angle and for more speed. Go straight into the next slide, or swing over to the other side, and a multiplier goes up. When the car comes straight again the points are kept. Touch a wall, spin or stop sideways, and they are lost. Each stretch of road pays once a lap, so going round in circles brings nothing. The points of a lap are added up at the line; the pause screen has the total so far and the best lap total for the map.
 
 ## Maps
 
