@@ -37,10 +37,19 @@ If it runs slowly, try https://rudyrdx.github.io/night-pass/?quality=low, which 
 | Camera text on or off | H | D-pad up |
 | Horn | B | Left stick press |
 
-The gearbox is automatic until you shift yourself. The pause screen has settings for the controller, the volume, how worn the tape looks, and these two for the car:
+"Pause and settings" also leads to the settings for the controller, the volume and how worn the tape looks, and to these three for the car:
 
-- **Driving aids.** "Full" keeps the car from sliding and is where to start. "Drift" lets it slide, from the handbrake, a lift or the throttle alone, and steers against it and eases the throttle only when it is about to spin; it adds no grip, and it does not save a car that comes in too fast. "Off" leaves everything to you.
-- **Engine power.** From 80 to 400 hp, 130 as standard, from the next restart of the lap. The times to beat belong to the standard car: with any other engine the lap is marked as modified, wins no medal, and has a best lap of its own.
+- **Drive mode.** Two cars to choose from; the start screen says which one is on.
+  - **Arcade** (where everybody starts) is made for drifting: easy to get sideways, easy to hold there, hard to do perfectly. Slides score points.
+  - **Realistic** is closer to a real car, with help to keep it from sliding. The times to beat belong to it.
+- **Gear mode.** With **Automatic** the gearbox does the work; if you shift yourself, it takes over again about three seconds later. With **Manual** only you change gear, one up or one down at a time. There is no clutch pedal. The camera text shows the gear with an A or an M beside it.
+- **Engine power.** From 80 to 400 hp, 130 as standard, from the next restart of the lap. With any other engine than the standard one the lap is marked as modified and wins no medal.
+
+A new drive mode takes effect at once if the car is standing still, otherwise at the next restart of the lap. The pause screen says so while it waits. Best laps and ghosts are kept apart for each drive mode and each engine.
+
+### The drift score
+
+Only in Arcade. While you slide, points build up at the top of the picture: more for a larger angle and for more speed. Go straight into the next slide, or swing over to the other side, and a multiplier goes up. When the car comes straight again the points are kept. Touch a wall or spin, and they are lost. The points of a lap are added up at the line; the pause screen has the total so far and the best lap total for the map.
 
 ## Maps
 
