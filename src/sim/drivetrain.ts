@@ -133,11 +133,6 @@ export class Drivetrain {
     return ((force * p.wheelRadius) / (g * p.driveEfficiency) + fric) / (this.wotTorque(rpm) + fric);
   }
 
-  /** Reverse reached with the brake pedal: brake drives backwards, throttle slows down and goes back to first. */
-  get pedalsSwapped(): boolean {
-    return this.gear < 0 && !this.picked;
-  }
-
   reset(speed: number): void {
     const p = this.p;
     const w = speed / p.wheelRadius;
@@ -172,6 +167,11 @@ export class Drivetrain {
     this.shiftStarted = true;
     this.shiftEventFrom = this.gear;
     this.shiftEventTo = to;
+  }
+
+  /** Reverse reached with the brake pedal: brake drives backwards, throttle slows down and goes back to first. */
+  get pedalsSwapped(): boolean {
+    return this.gear < 0 && !this.picked;
   }
 
   /** Engage reverse or first from standstill. */
