@@ -11,6 +11,8 @@ export function createStart(
   hints: Hints,
   start: () => void,
   mapName = '',
+  /** Which car and which gearbox are on. */
+  modes: () => string = () => '',
   /** Watch the car drive itself instead. Offered in the other corner, out of the way. */
   watch?: () => void,
 ): { element: HTMLElement; /** Again: other keys, other letters on them, or a controller. */ refresh(): void } {
@@ -18,10 +20,12 @@ export function createStart(
   title.set('Night Pass');
   const press = new CharLine();
   const demo = new CharLine();
+  const mode = new CharLine();
   const keys = el('div', 'np-startkeys');
   const refresh = () => {
     press.set('Press ', [hints.pad ? 'any button' : 'any key', 'amber'], ' to drive');
     keys.replaceChildren(...controlLines(hints.driving()));
+    mode.set([modes(), 'dim']);
     demo.set([`${(hints.pad && hints.watch()) || '>'} Watch demo`, 'dim']);
   };
   refresh();
@@ -33,6 +37,7 @@ export function createStart(
       'np-corner',
       el('h1', '', title.element),
       ...(mapName ? [chars([mapName, 'dim'])] : []),
+      mode.element,
       press.element,
       keys,
     ),

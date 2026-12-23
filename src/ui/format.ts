@@ -18,6 +18,9 @@ export function difference(seconds: number, digits: 1 | 2): string {
   return (seconds < 0 ? '-' : '+') + text;
 }
 
+/** Drift points: "12,480". */
+export const points = (value: number): string => String(Math.round(value)).replace(/\B(?=(\d{3})+$)/g, ',');
+
 export const horsepower = (power: number): string => `${power} hp`;
 
 /** The camera's name for a clip: "REC 0014". */

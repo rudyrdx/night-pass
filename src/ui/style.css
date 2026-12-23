@@ -54,6 +54,21 @@
 [data-state='standby'] .np-rec,
 .np-osd:not([data-state='standby']) .np-stby { display: none; }
 .np-stby { margin-left: calc(var(--char) * 0.35); }
+.np-gear { margin-left: calc(var(--char) * 0.8); }
+
+/* The drift score: larger, over the dark of the roof, as close to the road as the text can come without lying on it.
+   It starts at a fixed place, so that the figures (columns 7 to 12) do not move while they count. */
+.np-drift {
+  --big: calc(var(--char) * 1.4);
+  position: absolute;
+  left: calc(50% - var(--big) * 9 / 17 * 7);
+  top: max(3.4vh, env(safe-area-inset-top));
+}
+.np-drift > .np-chars { height: var(--big); margin-left: calc(var(--big) * -3 / 17); }
+/* No room beside the first line in a narrow picture: below the others. */
+@media (max-aspect-ratio: 157/100), (max-width: 1010px) {
+  .np-drift { left: max(3.4vw, env(safe-area-inset-left)); top: calc(max(3.4vh, env(safe-area-inset-top)) + var(--char) * 3); }
+}
 @keyframes np-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   [data-state='recording'] .np-lamp { animation: none; }

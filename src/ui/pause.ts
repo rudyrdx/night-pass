@@ -7,11 +7,12 @@
 import type { LapResult } from '../game/api';
 import { POWER } from '../game/car';
 import type { PadLevels } from '../input';
-import { CharLine, EMPTY, FULL } from './chargen';
+import { CharLine, EMPTY, FULL, type Run } from './chargen';
 import { createController } from './controller';
 import { controlLines, type Hints } from './controls';
 import { chars, el } from './dom';
-import { clock, horsepower } from './format';
+import { clock, horsepower, points } from './format';
+import { DRIVE_NAMES, driveOf } from './modes';
 import type { Direction, UiPad } from './pad';
 import type { UiGame, UiOptions } from './ports';
 import type { Row } from './settings';
@@ -81,11 +82,14 @@ export function createPause(opts: PauseOptions): PausePanel {
     settingRows.splice(at + 1, 0, el('div', 'np-track', track.element));
   }
 
-  // A new engine goes in at the next restart only. The line is always there, so that nothing moves when it speaks.
-  const waiting = new CharLine();
-  const power = settings[opts.rows.findIndex((r) => r.id === 'enginePower')];
-  if (power) settingRows.splice(settingRows.indexOf(power.element) + 1, 0, el('div', 'np-track', waiting.element));
-  const writeWaiting = () => waiting.set([game.settings.enginePower === game.lap.power ? ' ' : 'From the next restart', 'dim']);
+  // A line under a setting is always there, so that nothing moves when it speaks.
+  const notes = opts.rows.flatMap(({ note }, i) => {
+    if (!note) return [];
+    const line = new CharLine();
+    settingRows.splice(settingRows.indexOf(settings[i]!.element) + 1, 0, el('div', 'np-track', line.element));
+    return () => line.set([note() || ' ', 'dim']);
+  });
+  const writeNotes = () => notes.forEach((write) => write());
 
   const times = el('div', 'np-times');
   const keys = el('div', 'np-keylist');
@@ -106,31 +110,49 @@ export function createPause(opts: PauseOptions): PausePanel {
   element.setAttribute('aria-label', 'Paused');
   element.hidden = true;
 
+  /** Of the car on the road: each drive mode has best times of its own, and so has each engine. */
+  let written = '';
   function writeTimes(): void {
-    const { best } = game;
+    const { best, drift } = game;
     const { power } = game.lap;
-    const line = (name: string, value: string, mark = '') =>
-      chars([name.padEnd(14), 'dim'], value, mark && `  ${mark}`);
+    const line = (name: string, value: string, mark = ''): Run[] => [[name.padEnd(14), 'dim'], value, mark && `  ${mark}`];
     const sum = best.sectors.every((s) => s !== null)
       ? best.sectors.reduce<number>((a, s) => a + (s ?? 0), 0)
       : null;
     const time = (t: number | null) => (t === null ? NO_TIME : clock(t, 2));
-    const blocks: HTMLElement[][] = game.practice ? [
+    const drive = driveOf(game.lap);
+    const car: Run[] = [[DRIVE_NAMES[drive] + (power === POWER.standard ? '' : `  Modified: ${horsepower(power)}`), 'dim']];
+    const arcade = drive === 'arcade';
+    const driftNow = arcade ? [line('Drift so far', points(drift.lap))] : [];
+    const blocks: Run[][][] = game.practice ? [
       // No laps here: only what the marked bends have been driven in.
-      [chars('Best through the bends'), ...game.practice.bends.map((b) => line(b.name, b.best === null ? '-.--' : b.best.toFixed(2)))],
+      [car, ['Best through the bends'], ...game.practice.bends.map((b) => line(b.name, b.best === null ? '-.--' : b.best.toFixed(2)))],
+      driftNow,
     ] : [
       [
-        // Medals belong to the standard car. Another engine has times of its own.
-        ...(power === POWER.standard ? [] : [chars([`Modified: ${horsepower(power)}`, 'dim'])]),
+        car,
         line('Best lap', time(best.lap)), line('Best sectors', time(best.sectors.length ? sum : null)),
+        ...(arcade ? [line('Best drift', drift.best === null ? '-' : points(drift.best))] : []),
+        ...driftNow,
       ],
       targetRows(game.standardBest.lap, game.targets).map(({ target, beaten }) =>
         line(target?.name ?? '------', time(target?.time ?? null), beaten ? FULL : EMPTY),
       ),
-      laps.map((l) => line(`Lap ${l.number}`, clock(l.time, 2), l.power === POWER.standard ? '' : horsepower(l.power))),
+      [
+        ...(laps.some((l) => l.drift) ? [line('', 'Time', '  Drift')] : []),
+        ...laps.map((l) => line(
+          `Lap ${l.number}`,
+          clock(l.time, 2),
+          (l.drift ? points(l.drift.points).padStart(7) : '') + (l.power === POWER.standard ? '' : `  ${horsepower(l.power)}`),
+        )),
+      ],
     ];
+    const text = JSON.stringify(blocks);
+    if (text === written) return;
+    written = text;
+    const lines = (block: Run[][]) => block.map((runs) => chars(...runs));
     times.replaceChildren(
-      ...blocks.filter((b) => b.length > 0).flatMap((b, i) => (i ? [el('div', 'np-gap'), ...b] : b)),
+      ...blocks.filter((b) => b.length > 0).flatMap((b, i) => (i ? [el('div', 'np-gap'), ...lines(b)] : lines(b))),
     );
   }
 
@@ -156,7 +178,8 @@ export function createPause(opts: PauseOptions): PausePanel {
 
   const refresh = () => {
     for (const s of stops()) s.refresh?.();
-    writeWaiting();
+    writeNotes();
+    writeTimes(); // The other car, if it stood still when it was changed.
     if (music) track.set([music.on ? music.trackName : 'Off', 'dim']);
   };
 
@@ -170,6 +193,7 @@ export function createPause(opts: PauseOptions): PausePanel {
     last = (from ? list[(list.indexOf(from) + by + list.length) % list.length] : last) ?? list[0]!;
     last.focus();
   };
+  column.addEventListener('click', writeNotes); // After the button's own answer to it.
   element.addEventListener('focusin', () => {
     last = current() ?? last;
     writeKeys();
@@ -178,7 +202,6 @@ export function createPause(opts: PauseOptions): PausePanel {
   return {
     element,
     open() {
-      writeTimes();
       writeKeys();
       refresh();
       element.hidden = false;
@@ -199,7 +222,7 @@ export function createPause(opts: PauseOptions): PausePanel {
       else {
         current()?.nudge?.(direction === 'left' ? -1 : 1);
         writeKeys(); // The other stick may steer now.
-        writeWaiting();
+        writeNotes();
       }
     },
     accept() {

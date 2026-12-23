@@ -29,6 +29,7 @@ import type { BenchmarkResult, UiGame, UiOptions } from './ports';
 import { createSettings } from './settings';
 import { createSetup } from './setup';
 import { createStart } from './start';
+import { gearModeOf, modesText } from './modes';
 import { createStore } from './store';
 
 export type { BenchmarkResult, UiGame, UiOptions } from './ports';
@@ -51,18 +52,21 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   const pad = padOf(options.input);
   /** What the player touched last. Not the input module's answer: that does not hear keys pressed in a menu. */
   let padInUse = pad?.getPad()?.active ?? false;
-  const hints = createHints(bindings, pad, () => padInUse, game.practice ? PRACTICE_NAMES : {});
+  const manual = () => gearModeOf(game.settings.assists) === 'manual';
+  const hints = createHints(bindings, pad, () => padInUse, game.practice ? PRACTICE_NAMES : {}, manual);
   const store = createStore(options.storage);
+  // First of all: from here on the game has the player's own settings, and what is written below is about those.
+  const rows = createSettings(game, store, options, hints);
   const { demo } = options;
   const osd = createOsd(game, demo);
   const maps = options.map?.list ?? [];
   const mapName = maps.length > 1 ? maps.find((m) => m.id === options.map!.id)?.name : undefined;
-  const start = createStart(hints, () => begin(), mapName, demo && (() => demo.start()));
+  const start = createStart(hints, () => begin(), mapName, () => modesText(game.settings.assists), demo && (() => demo.start()));
   const pause = createPause({
     game,
     music: options.music,
     demo,
-    rows: createSettings(game, store, options),
+    rows,
     hints,
     pad,
     setUpPad: () => openSetup(false),
