@@ -12,6 +12,9 @@ const DEG = Math.PI / 180;
  *   the other key                 closes it; with the throttle up it swings through to the other side
  *   throttle up                   closes it, and tightens the line while it does
  *
+ * On a stick the thumb gives the angle itself: how far it is pushed into the bend is how far the tail is out (`stick`),
+ * let go the car comes straight, thrown across it swings to the other side. The trigger says how hard it is driven.
+ *
  * The car's way follows from the angle: `bite` says which share of the grip under the tyres bends it, `scrub` which
  * share slows it. The engine pays for the scrub at `rest` and not above. Nothing here knows the road. The vehicle turns
  * what is asked for here into forces at the four contact patches.
@@ -28,6 +31,21 @@ export const SLIDE = {
   /** In the first `catchTime` seconds of a slide the other key only holds it here. */
   catch: 20 * DEG,
   catchTime: 0.6,
+  /** On a stick: the angle for this share of its way into the bend, degrees. */
+  stickAt: [0, 0.15, 0.3, 0.5, 0.75, 1],
+  stick: [0, 14, 24, 37, 51, 62],
+  /** Pushed this far the other way it swings over, with or without a lift. */
+  stickSwap: 0.55,
+  /** How closely the car follows the thumb, 1/s² and 1/s; and how slowly it closes when the stick is let go and the throttle is not. */
+  kStick: 17,
+  dampStick: 7.6,
+  kStickShut: 14,
+  dampStickShut: 7.4,
+  /** Asking for a slide with the stick and the throttle: this far over and this far down, for so many seconds. */
+  askStick: 0.6,
+  askTrigger: 0.5,
+  stickWait: 0.05,
+  stickWaitFast: 0.3,
   /** Beyond `edge` a held key goes on opening after `edgeWait` seconds, by `edgeRate` rad/s: the way to a spin. */
   edge: 52 * DEG,
   edgeWait: 0.5,
@@ -58,9 +76,11 @@ export const SLIDE = {
   most: 11,
   /** The same while a slide begins. */
   mostStart: 7,
+  mostStickStart: 12,
 
   /** Seconds in which the slide takes over from the tyres, and gives back. */
   fadeIn: 0.2,
+  fadeInStick: 0.1,
   fadeOut: 0.3,
   /** The share of the forces the tyres always keep: bumps and patches stay in the picture. */
   tyres: 0.1,
@@ -75,11 +95,15 @@ export const SLIDE = {
   scrubKey: 0.12,
   /** What the keys and the foot do to the line at once. */
   biteKey: 0.9,
+  /** Against the slide the front wheels begin to turn the car below this angle, degrees. */
+  biteFront: 12,
   biteOpen: 0.2,
   biteShut: 0.25,
   /** The engine brakes. */
   idle: 0.1,
   brake: 0.55,
+  /** And the handbrake. */
+  drag: 0.2,
   /** Most force of all kinds, share of the grip. */
   cap: 1.28,
   /** Share of the rear tyres' grip the engine can use at most. */
@@ -91,7 +115,7 @@ export const SLIDE = {
   wheelLead: 5 * DEG,
   wheelKey: 5 * DEG,
   wheelLock: 46 * DEG,
-  wheelRate: 2.6,
+  wheelRate: 1.8,
 
   // --- asking for a slide
   /** Slowest speeds, m/s. */
@@ -142,8 +166,7 @@ export interface SlideInput {
   touching: boolean;
 }
 
-function table(y: readonly number[], degrees: number): number {
-  const x = SLIDE.angles;
+function table(y: readonly number[], degrees: number, x: readonly number[] = SLIDE.angles): number {
   let i = 0;
   while (i < x.length - 2 && degrees > x[i + 1]!) i++;
   return y[i]! + (y[i + 1]! - y[i]!) * clamp((degrees - x[i]!) / (x[i + 1]! - x[i]!), 0, 1);
@@ -200,7 +223,8 @@ export class Slide {
 
   /** The hands and the foot: what they have done lately. */
   private watch(dt: number, c: Controls, handbrake: number): void {
-    const side = c.steer > 0.7 ? 1 : c.steer < -0.7 ? -1 : 0;
+    const over = c.analog ? SLIDE.askStick : 0.7;
+    const side = c.steer > over ? 1 : c.steer < -over ? -1 : 0;
     this.gone += dt;
     if (side !== this.heldSide) {
       if (this.heldSide !== 0) {
@@ -213,7 +237,7 @@ export class Slide {
       this.held = this.both = 0;
     }
     if (side !== 0) this.held += dt;
-    this.both = side !== 0 && c.throttle > 0.9 ? this.both + dt : 0;
+    this.both = side !== 0 && c.throttle > (c.analog ? SLIDE.askTrigger : 0.9) ? this.both + dt : 0;
     // Braked into the bend: that is the tidy way.
     if (c.brake > 0.1) this.lifted = 9;
     this.lifted += dt;
@@ -232,17 +256,17 @@ export class Slide {
     if (this.quiet > 0) return 0;
     const lean = Math.abs(v.nose) > S.latch ? Math.sign(v.nose) : 0;
     if (v.speed > S.askHand && this.pulled < S.handWait) {
-      if (Math.abs(c.steer) > 0.3) return Math.sign(c.steer);
+      if (Math.abs(c.steer) > (c.analog ? 0.15 : 0.3)) return Math.sign(c.steer);
       if (this.pulled === 0 && Math.abs(v.yaw) > 0.2 && v.use > 0.4) return Math.sign(v.yaw);
     }
     const side = this.heldSide;
     if (side !== 0) {
-      if (c.throttle < 0.2 && this.lifted - this.held < S.liftWait && this.held - this.lifted < S.liftEarly && v.speed > S.askLift && this.held > (this.flick ? S.flickKey : S.liftKey)) {
+      if (c.throttle < 0.2 && this.lifted - this.held < S.liftWait && this.held - this.lifted < S.liftEarly && v.speed > S.askLift && this.held > (this.flick || c.analog ? S.flickKey : S.liftKey)) {
         return side;
       }
-      const slow = clamp((v.speed - 16.7) / 13.9, 0, 1);
-      const wait = S.powerKey + (S.powerKeyFast - S.powerKey) * slow;
-      if (this.both > wait && v.use > S.use && v.speed > S.askPower && v.speed < S.askPowerTop) return side;
+      const fast = clamp((v.speed - 16.7) / 13.9, 0, 1);
+      const wait = c.analog ? S.stickWait + (S.stickWaitFast - S.stickWait) * fast : S.powerKey + (S.powerKeyFast - S.powerKey) * fast;
+      if (this.both > wait && (c.analog || v.use > S.use) && v.speed > S.askPower && v.speed < S.askPowerTop) return side;
     }
     // The tail is out already, for whatever reason, and the foot is down.
     if (lean !== 0 && Math.abs(v.nose) < 1.2 && c.throttle > 0.3 && v.speed > S.askHand) return lean;
@@ -266,8 +290,8 @@ export class Slide {
       if (side !== 0) {
         this.side = side;
         this.age = this.edge = this.key = 0;
-        this.lean = this.both > 0 && this.pulled > S.handWait ? S.leanTime : 0;
-        this.latched = this.pulled < S.handWait;
+        this.lean = !c.analog && this.both > 0 && this.pulled > S.handWait ? S.leanTime : 0;
+        this.latched = c.analog || this.pulled < S.handWait;
         this.swapping = false;
       }
     }
@@ -292,7 +316,7 @@ export class Slide {
     }
     this.angle = angle;
     const steer = clamp(c.steer, -1, 1) * this.side;
-    this.key = step(this.key, steer, dt / 0.07);
+    this.key = step(this.key, steer, dt / (c.analog ? 0.05 : 0.07));
     const key = this.key;
     const foot = clamp(v.throttle, 0, 1);
     const hand = v.handbrake > 0.3;
@@ -300,7 +324,8 @@ export class Slide {
     this.lean = angle > S.latch ? 0 : Math.max(0, this.lean - dt);
     // Once it has swung through, only a key that is still down makes a slide of it: let go in time, it ends straight.
     if (angle > S.latch && key > 0.2) this.latched = true;
-    else if (angle < S.loose && this.age > 0.6 && !hand) this.latched = false;
+    else if (angle < S.loose && this.age > 0.6 && !hand && !(c.analog && key > 0.08)) this.latched = false;
+    if (c.analog && key > 0.08) this.latched = true;
 
     // --- the angle asked for
     const rest = this.latched ? S.rest * Math.min(1, foot * 1.1) ** 0.7 : 0;
@@ -314,12 +339,31 @@ export class Slide {
       k = S.kIdle;
       damp = S.dampIdle;
     }
-    if (key > 0) {
+    if (c.analog) {
+      // The thumb is the angle. The trigger takes from it; without any it closes.
+      const driven = clamp(foot / 0.15, 0, 1) * (0.7 + 0.3 * clamp(foot / 0.8, 0, 1));
+      if (key < -S.stickSwap && angle < 65 * DEG) this.swapping = true;
+      if (this.swapping) {
+        goal = -table(S.stick, -key, S.stickAt) * DEG;
+        k = S.kSwap;
+        damp = S.damp;
+      } else {
+        const open = table(S.stick, Math.max(0, key), S.stickAt) * DEG;
+        // Off the trigger with the stick still over: it stays sideways and slows.
+        goal = open * (0.6 + 0.4 * driven);
+        const at = clamp(key / 0.12, 0, 1);
+        k = S.kStickShut + (S.kStick - S.kStickShut) * Math.max(at, clamp(-key / 0.3, 0, 1));
+        damp = S.dampStickShut + (S.dampStick - S.dampStickShut) * Math.max(at, clamp(-key / 0.3, 0, 1));
+        // Everybody steers against the tail as it comes round: in the first moment that holds the slide.
+        if (key < 0) goal = this.latched ? S.catch * (1 - clamp((this.age - S.catchTime) / 0.3, 0, 1)) : 0;
+      }
+    } else if (key > 0) {
       goal = rest + key * (S.openIdle + (S.open - S.openIdle) * foot - rest);
       k += (S.kOpen - k) * key;
       damp += (S.damp - damp) * key;
       if (this.lean > 0) goal = Math.min(goal, S.lean);
-      if (angle > S.edge && key > 0.8 && foot > 0.6) this.edge += dt;
+      // (Slowly round and round is no way to a spin.)
+      if (angle > S.edge && key > 0.8 && foot > 0.6) this.edge += dt * clamp((v.speed - 8) / 3, 0, 1);
     } else if (key < 0) {
       if (key < -0.6 && foot < 0.35 && angle < 60 * DEG) this.swapping = true;
       // Everybody steers against the tail as it comes round. In the first moment that holds the slide, it does not end it.
@@ -342,7 +386,7 @@ export class Slide {
       this.quiet = 1;
       return;
     }
-    if (!this.swapping && angle < S.end && Math.abs(swings) < S.endSwing && this.age > 0.5 && (goal < S.end || !this.latched) && key <= 0) {
+    if (!this.swapping && angle < S.end && Math.abs(swings) < S.endSwing && this.age > 0.5 && (goal < S.end || !this.latched) && key <= (c.analog ? 0.08 : 0)) {
       this.side = 0;
       this.held = this.both = 0;
       this.quiet = 0.15;
@@ -354,24 +398,30 @@ export class Slide {
     }
 
     const wet = clamp(v.grip / 7.5, 0, 1.3);
-    const most = (this.age < 0.35 ? S.mostStart : S.most) * wet;
+    const most = (this.age < 0.35 ? (c.analog ? S.mostStickStart : S.mostStart) : S.most) * wet;
     this.turn = clamp(k * (goal - angle) - damp * swings, -most, most) * this.side;
 
-    // --- the way it takes
+    // --- the way it takes. For a moment in a swing the tail is on the other side already: `toward` says where it is.
     const degrees = Math.abs(angle) / DEG;
-    let bite = table(S.bite, degrees) * foot + table(S.biteIdle, degrees) * (1 - foot);
-    // At a small angle the front wheels turn the car as they always do.
-    if (key > 0) bite = Math.max(bite, S.biteKey * key);
+    const toward = angle < 0 ? -this.side : this.side;
+    const held = angle < 0 ? -key : key;
     const deep = clamp(degrees / 15, 0, 1);
-    bite += deep * (key > 0 ? S.biteOpen * key : S.biteShut * key);
-    this.across = bite * v.grip * Math.sign(angle) * this.side;
+    // At a small angle the front wheels turn the car as they always do.
+    const front = S.biteKey * held;
+    let bite = table(S.bite, degrees) * foot + table(S.biteIdle, degrees) * (1 - foot);
+    if (held > 0) bite = Math.max(bite, front) + deep * S.biteOpen * held;
+    else bite += deep * S.biteShut * held + clamp(1 - degrees / S.biteFront, 0, 1) * front;
+    this.across = bite * v.grip * toward;
     const share = 1 - 0.2 * Math.min(1, degrees / 34) - 0.3 * clamp((degrees - 34) / 30, 0, 1);
     const slow = clamp((v.speed - 2) / 8, 0.1, 1);
-    const drag = (table(S.scrub, degrees) * slow + S.scrubKey * Math.max(0, key) * clamp((26 - degrees) / 16, 0, 1) + S.idle * (1 - foot) + S.brake * v.brake + (hand ? 0.2 : 0)) * v.grip;
-    const pull = hand ? 0 : foot * v.pull;
+    const drag =
+      (table(S.scrub, degrees) * slow + S.scrubKey * Math.abs(held) * clamp((26 - degrees) / 16, 0, 1) + S.idle * (1 - foot) + S.brake * v.brake + S.drag * v.handbrake) *
+      v.grip;
+    const pull = foot * v.pull * (1 - v.handbrake);
     this.along = share * pull - drag;
     // Throttle down and no key: everything stays as it is, the speed too, uphill and down, as far as the engine can.
-    const still = this.latched && foot > 0.7 && !hand ? (1 - Math.abs(key)) * clamp((degrees - 18) / 8, 0, 1) : 0;
+    const free = c.analog ? clamp((50 - degrees) / 8, 0, 1) : 1 - Math.abs(key);
+    const still = this.latched ? free * (1 - v.handbrake) * clamp((degrees - 18) / 8, 0, 1) * clamp((foot - 0.6) / 0.3, 0, 1) : 0;
     this.along += (Math.min(v.climb, pull - drag) - this.along) * still;
     const all = Math.hypot(this.across, this.along);
     const cap = S.cap * v.grip;
@@ -384,6 +434,6 @@ export class Slide {
     this.wheel = clamp(v.front + this.side * (S.wheelLead + S.wheelKey * key) * clamp(degrees / 12, 0, 1), -S.wheelLock, S.wheelLock);
     this.spin = S.spin * foot * clamp((degrees - 5) / 20, 0, 1);
     const near = clamp((v.speed - 3) / 2, 0, 1);
-    this.mix = Math.min(near, this.mix + dt / S.fadeIn);
+    this.mix = Math.min(near, this.mix + dt / (c.analog ? S.fadeInStick : S.fadeIn));
   }
 }
