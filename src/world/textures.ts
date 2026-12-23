@@ -7,18 +7,22 @@ import type { Texture } from 'three/webgpu';
 import { loadGenerated, loadPBR, type TextureId } from '../assets';
 import { createFallbackSet, createNoiseTexture, type FallbackSet } from './noise';
 
-export interface PbrSet {
+/** A surface that makes its own roughness. */
+export interface ReliefSet {
   id: string;
   diff: Texture;
   nor: Texture;
-  /** R ambient occlusion, G roughness, B metal. */
-  arm: Texture;
   /** Average linear colour of `diff`, so a material can steer the albedo exactly. */
   mean: [number, number, number];
-  /** Average of the roughness channel. */
-  meanRough: number;
   /** Edge length of one tile, metres. */
   size: number;
+}
+
+export interface PbrSet extends ReliefSet {
+  /** R ambient occlusion, G roughness, B metal. */
+  arm: Texture;
+  /** Average of the roughness channel. */
+  meanRough: number;
 }
 
 export interface WorldTextures {
@@ -29,7 +33,7 @@ export interface WorldTextures {
   tunnel: PbrSet;
   rock: PbrSet;
   metal: PbrSet;
-  ground: PbrSet;
+  ground: ReliefSet;
   /** Ids that had to be replaced by a generated surface. */
   missing: string[];
   dispose(): void;
@@ -73,18 +77,17 @@ export async function loadWorldTextures(): Promise<WorldTextures> {
   let spare: FallbackSet | null = null;
   const fallback = (): FallbackSet => (spare ??= createFallbackSet());
 
-  const set = async (id: TextureId): Promise<PbrSet> => {
+  const relief = async (id: TextureId): Promise<ReliefSet> => {
+    const t = await loadPBR(id, { maps: ['map', 'normalMap'] });
+    return { id, diff: t.map, nor: t.normalMap, mean: average(t.map.image as CanvasImageSource, true), size: t.sizeM[0] };
+  };
+  const whole = async (id: TextureId): Promise<PbrSet> => {
+    const [set, { armMap }] = await Promise.all([relief(id), loadPBR(id, { maps: ['armMap'] })]);
+    return { ...set, arm: armMap, meanRough: average(armMap.image as CanvasImageSource, false)[1] };
+  };
+  const set = async <S>(id: TextureId, load: (id: TextureId) => Promise<S>): Promise<S | PbrSet> => {
     try {
-      const t = await loadPBR(id);
-      return {
-        id,
-        diff: t.map,
-        nor: t.normalMap,
-        arm: t.armMap,
-        mean: average(t.map.image as CanvasImageSource, true),
-        meanRough: average(t.armMap.image as CanvasImageSource, false)[1],
-        size: t.sizeM[0],
-      };
+      return await load(id);
     } catch (error) {
       console.warn(`world: "${id}" replaced by a generated surface`, error);
       missing.push(id);
@@ -103,11 +106,11 @@ export async function loadWorldTextures(): Promise<WorldTextures> {
   };
 
   const [concrete, tunnel, rock, metal, ground, grime] = await Promise.all([
-    set(SETS.concrete),
-    set(SETS.tunnel),
-    set(SETS.rock),
-    set(SETS.metal),
-    set(SETS.ground),
+    set(SETS.concrete, whole),
+    set(SETS.tunnel, whole),
+    set(SETS.rock, whole),
+    set(SETS.metal, whole),
+    set(SETS.ground, relief),
     grimeOrNoise(),
   ]);
   return {

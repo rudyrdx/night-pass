@@ -20,8 +20,8 @@
       #ui.booting { visibility: hidden; }
       /*
        * Shown from the first painted frame, before any script has loaded: the page must never be
-       * plain black while the game loads. main.ts names the stage in #boot-stage and removes the
-       * block when the boot has finished. Styled like the camera's own burned-in text.
+       * plain black while the game loads. main.ts names the stage in #boot-stage, tells how much has
+       * arrived in #boot-net and removes the block when the boot has finished. Styled like the camera's own burned-in text.
        */
       #boot-line {
         position: fixed; left: max(3.2vw, env(safe-area-inset-left)); top: max(3.4vh, env(safe-area-inset-top)); z-index: 40; pointer-events: none;
@@ -39,7 +39,15 @@
     <canvas id="view"></canvas>
     <div id="ui" class="booting"></div>
     <div id="boot-line">NIGHT PASS
-<span class="dim">STBY  LOADING </span><span id="boot-stage">GAME</span><span class="blink"> _</span></div>
+<span class="dim">STBY  LOADING </span><span id="boot-stage">GAME</span><span class="blink"> _</span>
+<span id="boot-net" class="dim"></span></div>
+    <script>
+      // The browser asks for the script below only once. If it does not arrive, there is nobody else to say so.
+      addEventListener('error', (e) => {
+        if (e.target.tagName !== 'SCRIPT') return;
+        document.getElementById('boot-line').textContent = 'NIGHT PASS\nTHE GAME DID NOT FINISH LOADING.\nRELOAD THE PAGE TO TRY AGAIN.';
+      }, true);
+    </script>
     <script type="module" src="/src/preview/gate.ts"></script>
   </body>
 </html>

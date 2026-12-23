@@ -5,24 +5,28 @@ import { loadGenerated, loadPBR, type TextureId } from '../assets';
 /** For the assembler's preloadAll({ ids }). */
 export const WORLD_TEXTURE_IDS = ['concrete_layers_02', 'concrete', 'galvanised_steel', 'wall_grime'] as const;
 
-export interface PbrSet {
+/** A surface that takes only its colour from a photograph. */
+export interface ColourSet {
   diff: Texture;
+  /** Average linear colour of `diff`: a material divides by it to set the albedo itself. */
+  mean: [number, number, number];
+  /** Edge length of one tile, metres. */
+  size: number;
+}
+
+export interface PbrSet extends ColourSet {
   nor: Texture;
   /** R ambient occlusion, G roughness, B metal. */
   arm: Texture;
-  /** Average linear colour of `diff`: a material divides by it to set the albedo itself. */
-  mean: [number, number, number];
   meanRough: number;
-  /** Edge length of one tile, metres. */
-  size: number;
 }
 
 export interface CityTextures {
   /** R drip streaks, G cloudy grime, B speckle; 4 m tile, V up. */
   grime: Texture;
   concrete: PbrSet;
-  lining: PbrSet;
-  steel: PbrSet;
+  lining: ColourSet;
+  steel: ColourSet;
   missing: string[];
   dispose(): void;
 }
@@ -57,17 +61,17 @@ export async function loadCityTextures(): Promise<CityTextures> {
     own.push(t);
     return t;
   };
-  const set = async (id: TextureId): Promise<PbrSet> => {
+  const colour = async (id: TextureId): Promise<ColourSet> => {
+    const t = await loadPBR(id, { maps: ['map'] });
+    return { diff: t.map, mean: average(t.map.image as CanvasImageSource, true), size: t.sizeM[0] };
+  };
+  const whole = async (id: TextureId): Promise<PbrSet> => {
+    const [set, t] = await Promise.all([colour(id), loadPBR(id, { maps: ['normalMap', 'armMap'] })]);
+    return { ...set, nor: t.normalMap, arm: t.armMap, meanRough: average(t.armMap.image as CanvasImageSource, false)[1] };
+  };
+  const set = async <S>(id: TextureId, load: (id: TextureId) => Promise<S>): Promise<S | PbrSet> => {
     try {
-      const t = await loadPBR(id);
-      return {
-        diff: t.map,
-        nor: t.normalMap,
-        arm: t.armMap,
-        mean: average(t.map.image as CanvasImageSource, true),
-        meanRough: average(t.armMap.image as CanvasImageSource, false)[1],
-        size: t.sizeM[0],
-      };
+      return await load(id);
     } catch (error) {
       console.warn(`world-city: "${id}" replaced by a flat surface`, error);
       missing.push(id);
@@ -83,6 +87,6 @@ export async function loadCityTextures(): Promise<CityTextures> {
       return keep(flat([90, 110, 60], false));
     }
   };
-  const [concrete, lining, steel, streaks] = await Promise.all([set('concrete_layers_02'), set('concrete'), set('galvanised_steel'), grime()]);
+  const [concrete, lining, steel, streaks] = await Promise.all([set('concrete_layers_02', whole), set('concrete', colour), set('galvanised_steel', colour), grime()]);
   return { concrete, lining, steel, grime: streaks, missing, dispose: () => own.forEach((t) => t.dispose()) };
 }

@@ -17,14 +17,20 @@ import {
   canLoad,
   demote,
   describeError,
+  fetchScripts,
   importModule,
+  insist,
+  insistOn,
   needsFunctions,
+  PartMissing,
   remark,
   showBootReport,
   statusMap,
   type ModuleStatus,
 } from './core/boot';
 import { computeHeadlights, createHeadlightState } from './core/headlights';
+import { net } from './core/net';
+import { createProgress } from './core/progress';
 import { DEFAULT_MAP, FEEDBACK_URL, MAP_IDS, MAP_NAMES, MAP_TAPES, PRACTICE_MAP_IDS, QUALITY_LEVELS, SOURCE_URL, type QualityLevel } from './core/project';
 import type { GameRenderer, SceneModule } from './core/scene';
 import { createStubAudio, createStubMusic } from './core/stubs/audio';
@@ -36,6 +42,7 @@ import { createStubSim } from './core/stubs/sim';
 import { createStubTrack } from './core/stubs/track';
 import { createStubUI, type HudData } from './core/stubs/ui';
 import { asked, choicesAddress, handheld, PHONE, takeScreen } from './preview/device';
+import { cannotRun, notLoaded } from './preview/message';
 import { QUALITY } from './render/quality';
 import {
   CAMERA_MOUNTS,
@@ -62,11 +69,15 @@ const isModule = (v: Any): string | null =>
 
 const params = new URLSearchParams(location.search);
 
-/** The game started and cannot go on: the reader is told in plain words, this says why. */
-class CannotRun extends Error {}
-
-/** Longest wait for one module, ms. */
+/** Longest wait for one module once nothing arrives any more, ms. */
 const PATIENCE = handheld ? PHONE.patience : 60000;
+
+/**
+ * Without sound and without the ghost the game is still the game, and another map gives way to the mountain. Any other
+ * part that is missing ends the boot with a message and an offer to try again. Only ?play=1 shows the stand-ins.
+ */
+const SPARE = /^(audio|music|ghost|track-.*)$/;
+insistOn((part) => !asked('play') && !SPARE.test(part));
 
 /** What the loading line says while each stage runs. Plain words: a player reads this. */
 const STAGE_TEXT: Record<string, string> = {
@@ -102,6 +113,16 @@ const stage = async (name: string): Promise<void> => {
     setTimeout(done, 60); // a hidden tab gets no animation frames
   });
 };
+
+/** When the modules began that fetch the pictures, the last of the big downloads. */
+let sceneAt = Infinity;
+const progress = createProgress();
+const telling = window.setInterval(() => {
+  const el = document.getElementById('boot-net');
+  if (!el) return window.clearInterval(telling);
+  const text = progress(performance.now(), sceneAt);
+  if (el.textContent !== text) el.textContent = text;
+}, 250);
 
 /** How long each stage took, for window.__bootTimes and one line in the console. */
 const bootTimes = (): Record<string, number> => {
@@ -164,6 +185,13 @@ async function boot(): Promise<void> {
     (v) => needsFunctions(v, ['add', 'render', 'stats', 'setScale', 'warmup']),
     PATIENCE,
   );
+  rendererReady.catch(() => {}); // Told when it is collected, if the boot gets that far.
+  // Every script of this map, and of no other, ahead of the sounds and pictures: together they are half a megabyte.
+  const own = mapId === DEFAULT_MAP ? '' : '-' + mapId;
+  fetchScripts(['track' + own, 'sim', 'input', 'car', 'camera', 'lighting', 'road', 'world' + own, 'weather', 'ghost', 'audio', 'music', 'post', 'game', 'ui']);
+  // The list of the pictures leads to more than half of the download. Asked for ahead of the sounds, it does not
+  // wait behind them, and the loading line knows the total early. The scenery reports it if it is missing.
+  import('./assets').then((m) => m.loadManifest()).catch(() => {});
 
   await stage('track');
   // --- track -----------------------------------------------------------------
@@ -254,8 +282,6 @@ async function boot(): Promise<void> {
   // --- renderer (started at the top of the boot) -----------------------------------
   const renderer = await rendererReady;
   const realRenderer = bootReport.render.status === 'real';
-  // The stand-in renderer draws boxes. Only somebody who insists gets to see it.
-  if (!realRenderer && !asked('play')) throw new CannotRun(bootReport.render.note);
   const r = renderer as Any;
   // The sky map is far too bright for night at 1 (textures report): start very low.
   if (r.scene && 'environmentIntensity' in r.scene) r.scene.environmentIntensity = 0.02;
@@ -273,6 +299,7 @@ async function boot(): Promise<void> {
   ).then((found) => found.flat());
 
   await stage('scene modules');
+  sceneAt = performance.now();
   // --- drawable modules, built side by side -----------------------------------------
   const [lighting, road, world, car, weather, ghostModule] = await Promise.all([
     build<SceneModule>('lighting', (m) => m.createLighting({ track, geometry, info: sim.info, map: mapId, ...q }), () => createStubLighting(), isModule, PATIENCE),
@@ -298,6 +325,9 @@ async function boot(): Promise<void> {
     build<SceneModule>('ghost', (m) => (m.createGhost ?? m.default)({ track, info: sim.info }), () => createNoopModule('ghost'), isModule),
   ]);
   const weatherModule: SceneModule = weather.module ?? weather;
+  // A surface whose picture is missing gets a plain one. The part is real, but it is not what the game looks like.
+  const noPicture = net.lost.find((file) => file.includes('/textures/'));
+  if (noPicture && !asked('play')) throw new PartMissing('pictures', noPicture);
 
   const modules: SceneModule[] = [];
   const names: string[] = [];
@@ -399,6 +429,7 @@ async function boot(): Promise<void> {
       game = null;
     }
   }
+  insist('game');
   if (!game) game = createStubGame({ canvas, track, geometry, sim, input, camera, renderer, modules, audio, music, moduleStatus });
 
   // --- one drawFrame for both loops ----------------------------------------------------------------
@@ -612,6 +643,10 @@ async function boot(): Promise<void> {
         setOn: setMusic,
         next: () => music.next(),
         get trackName(): string {
+          // The pause screen writes this under the music: the place to say why the car sounds wrong, too.
+          if (bootReport.audio.status !== 'real') return 'Sound did not load';
+          if ((audio as Any).standIns?.includes('engine')) return 'Engine sound missing';
+          if (bootReport.music.status !== 'real') return 'Did not load';
           const c = music.current as Any;
           return c ? String(c.name ?? c.title ?? c) : '';
         },
@@ -695,6 +730,7 @@ async function boot(): Promise<void> {
   }
 
   await stage('warm-up');
+  insist(); // A part may have failed after it was built.
   // --- warm up, then run -----------------------------------------------------------------------------
   statusMap(moduleStatus);
   try {
@@ -729,10 +765,10 @@ async function boot(): Promise<void> {
   w.__ui = ui;
   statusMap(moduleStatus);
 
-  // The module list covers the top right of the picture: it starts closed (F2 opens it) and opens
-  // by itself only when a module failed or fell back to a stand-in.
+  // The module list covers the top right of the picture: it starts closed (F2 opens it) and opens by
+  // itself only for a developer (?play=1), when a module failed or fell back to a stand-in.
   const allReal = Object.values(bootReport).every((e) => e.status === 'real');
-  if (params.get('report') !== '0') showBootReport(document.body, allReal || handheld);
+  if (params.get('report') !== '0') showBootReport(document.body, allReal || handheld || !asked('play'));
 
   // A stray Ctrl+W with a finger resting on Left Ctrl must not close the tab mid-lap. Ask only
   // while the player is actually driving: not in standby, not paused, not under automation.
@@ -784,9 +820,10 @@ async function boot(): Promise<void> {
   }
 }
 
-const cannotRun = async (why: string): Promise<void> => (await import('./preview/page')).showCannotRun(why);
-
 boot().catch((e) => {
   console.error('[boot] fatal', e);
-  void cannotRun(e instanceof CannotRun ? e.message : describeError(e));
+  if (!(e instanceof PartMissing)) return cannotRun(describeError(e));
+  // The renderer arrived and did not work: that is the device, not the connection.
+  if (e.part === 'render' && !e.why.startsWith('import:')) return cannotRun(e.why);
+  return notLoaded(e.message);
 });

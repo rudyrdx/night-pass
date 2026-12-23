@@ -2,6 +2,7 @@
  * Night Pass audio: the engine, the road, the weather and the car stereo, all
  * heard through a small camera's microphone inside the car.
  */
+import { addWorklet } from '../core/net.ts';
 import type { FrameContext, GameAudio, SimEvent, VehicleInfo, VehicleState } from '../core/types.ts';
 import { CAMERA_DEFAULTS, type CameraMicSettings } from './dsp/camera.ts';
 import { encodeWav16 } from './dsp/wav.ts';
@@ -101,7 +102,7 @@ export async function createAudio(opts: AudioOptions = {}): Promise<NightPassAud
   const base = opts.baseUrl ?? `${import.meta.env.BASE_URL}assets/audio/`;
   const camera: CameraMicSettings = { ...CAMERA_DEFAULTS, ...opts.camera };
   const ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
-  const [sounds] = await Promise.all([loadSounds(ctx, base, opts.info, opts.forceStandIns), ctx.audioWorklet.addModule(workletUrl)]);
+  const [sounds] = await Promise.all([loadSounds(ctx, base, opts.info, opts.forceStandIns), addWorklet(ctx, workletUrl)]);
 
   const graph = buildGraph(ctx, sounds, { camera, meter: true });
   graph.setWorld(false);

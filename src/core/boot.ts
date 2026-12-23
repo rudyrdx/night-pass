@@ -2,10 +2,14 @@
  * Loading real modules with a fall-back to stand-ins, and the boot report.
  *
  * A module is "real" when src/<name>/index.ts exists, imports cleanly, its
- * factory runs without throwing (within a time limit) and the result passes a
- * shape check. Anything else falls back to the stand-in and is recorded with
- * the reason, so the page always boots.
+ * factory runs without throwing and the result passes a shape check. Anything
+ * else falls back to the stand-in and is recorded with the reason, so the page
+ * always boots; or, for a part that `insistOn` names, ends the boot.
+ *
+ * Nothing is given up while files are still arriving, however slowly: the time
+ * limits count from the last thing that arrived. See ./net.
  */
+import { importing, within } from './net';
 
 export type ModuleStatus = 'real' | 'stub' | 'failed';
 
@@ -28,37 +32,58 @@ export const describeError = (e: unknown): string => {
   return String(e);
 };
 
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${what} did not finish within ${ms} ms`)), ms);
-    p.then(
-      (v) => {
-        clearTimeout(timer);
-        resolve(v);
-      },
-      (e) => {
-        clearTimeout(timer);
-        reject(e);
-      },
-    );
-  });
+/** Longest wait for a script once nothing arrives any more, ms. */
+const IMPORT_PATIENCE = 30_000;
+
+/** The game does not start without this part, and it is not there. */
+export class PartMissing extends Error {
+  constructor(
+    readonly part: string,
+    readonly why: string,
+  ) {
+    super(`${part}: ${why}`);
+  }
 }
 
-/** Import src/<name>/index.ts if it exists. Null when it is missing or fails to load. */
+let insisted: (name: string) => boolean = () => false;
+/** Says which parts have no stand-in: when one is not real, the boot ends with a PartMissing. Without this, none. */
+export function insistOn(parts: (name: string) => boolean): void {
+  insisted = parts;
+}
+
+/** Throws if one of these parts (all, if none is named) is insisted on and not real. */
+export function insist(...names: string[]): void {
+  for (const name of names.length ? names : Object.keys(bootReport)) {
+    const e = bootReport[name];
+    if (e && e.status !== 'real' && insisted(name)) throw new PartMissing(name, e.note);
+  }
+}
+
+/** Import src/<name>/index.ts if it exists. Null when it is missing or fails to load, unless it is insisted on. */
 export async function importModule(name: string): Promise<ModuleExports | null> {
   const key = Object.keys(loaders).find((k) => k.endsWith(`/${name}/index.ts`));
   if (!key) {
     bootReport[name] = { status: 'stub', note: 'no index.ts yet', ms: 0 };
+    insist(name);
     return null;
   }
   const t0 = performance.now();
   try {
-    return await withTimeout(loaders[key](), 30000, `import of ${name}`);
+    return await within(importing(loaders[key]), IMPORT_PATIENCE, `import of ${name}`);
   } catch (e) {
     bootReport[name] = { status: 'failed', note: 'import: ' + describeError(e), ms: performance.now() - t0 };
     console.error(`[boot] ${name}: import failed`, e);
+    insist(name);
     return null;
   }
+}
+
+/**
+ * Asks for the scripts of all these modules at once, so that none has to queue behind the big files the first ones
+ * ask for. Whoever imports a module later gets this same script, and is the one to deal with it if it is missing.
+ */
+export function fetchScripts(names: readonly string[]): void {
+  for (const name of names) loaders[`../${name}/index.ts`]?.().catch(() => {});
 }
 
 /**
@@ -70,7 +95,7 @@ export async function canLoad(name: string, factories: readonly string[]): Promi
   const key = Object.keys(loaders).find((k) => k.endsWith(`/${name}/index.ts`));
   if (!key) return false;
   try {
-    const mod = await withTimeout(loaders[key](), 10000, `import of ${name}`);
+    const mod = await within(importing(loaders[key]), IMPORT_PATIENCE, `import of ${name}`);
     return factories.some((f) => typeof mod[f] === 'function');
   } catch (e) {
     console.warn(`[boot] ${name} cannot be offered: ${describeError(e)}`);
@@ -81,20 +106,21 @@ export async function canLoad(name: string, factories: readonly string[]): Promi
 /**
  * Build one module. `make` receives the real module's exports and returns the
  * built thing (or throws); `check` returns a complaint or null; `fallback`
- * builds the stand-in.
+ * builds the stand-in. `patienceMs` is how long to wait once nothing arrives
+ * any more.
  */
 export async function build<T>(
   name: string,
   make: (mod: ModuleExports) => T | Promise<T>,
   fallback: () => T | Promise<T>,
   check?: (value: T) => string | null,
-  timeoutMs = 30000,
+  patienceMs = 30000,
 ): Promise<T> {
   const t0 = performance.now();
   const mod = await importModule(name);
   if (mod) {
     try {
-      const value = await withTimeout(Promise.resolve().then(() => make(mod)), timeoutMs, `${name} factory`);
+      const value = await within(Promise.resolve().then(() => make(mod)), patienceMs, `${name} factory`);
       const complaint = value === null || value === undefined ? 'factory returned nothing' : check ? check(value) : null;
       if (!complaint) {
         bootReport[name] = { status: 'real', note: '', ms: performance.now() - t0 };
@@ -106,6 +132,7 @@ export async function build<T>(
       bootReport[name] = { status: 'failed', note: describeError(e), ms: performance.now() - t0 };
       console.error(`[boot] ${name}: factory failed`, e);
     }
+    insist(name);
   }
   return fallback();
 }

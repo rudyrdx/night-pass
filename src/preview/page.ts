@@ -1,6 +1,7 @@
 /**
- * Two plain pages in the camera's own lettering, for devices that do not start with the game itself: the choice of
- * a map for the demo, and the message that the game cannot run here. Loads nothing of the game but the letters.
+ * Plain pages in the camera's own lettering: the choice of a map for the demo, on devices that do not start with
+ * the game itself, and the messages that the game cannot run here or did not load. Loads nothing of the game but
+ * the letters.
  */
 import './page.css';
 import { FEEDBACK_URL, MAP_IDS, SOURCE_URL } from '../core/project';
@@ -55,13 +56,18 @@ export function showChoices(pick: (map: string) => void): void {
 }
 
 const NOT_HERE = 'This device cannot run the game. It needs a computer with a graphics card and a current Chrome or Edge.';
-export const NOT_LOADED = 'The game did not load. Check the connection and open the page again.';
+const NOT_LOADED = 'The game did not finish loading. Most often that is the connection. The files that arrived are kept, so another try is quicker.';
+
+const reason = (detail: string): Node[] => (detail ? [el('p', 'pv-detail', detail.slice(0, 160))] : []);
 
 /** `detail`: what went wrong, for a report. */
-export function showCannotRun(detail = '', text = NOT_HERE): void {
-  show(
-    el('p', '', text),
-    ...(detail ? [el('p', 'pv-detail', detail.slice(0, 160))] : []),
-    el('footer', '', link(SOURCE_URL.replace(/^https:\/\//, ''), SOURCE_URL)),
-  );
+export function showCannotRun(detail = ''): void {
+  show(el('p', '', NOT_HERE), ...reason(detail), el('footer', '', link(SOURCE_URL.replace(/^https:\/\//, ''), SOURCE_URL)));
+}
+
+/** Part of the game did not arrive. Only the player starts it again: by itself it could go round for ever. */
+export function showNotLoaded(detail: string): void {
+  const again = button('Try again', () => location.reload(), chars(['> ', 'dim'], 'Try again'));
+  show(el('p', '', NOT_LOADED), el('nav', '', again), ...reason(detail));
+  again.focus();
 }

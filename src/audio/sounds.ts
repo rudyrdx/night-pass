@@ -1,4 +1,5 @@
 /** Loads the prepared recordings and fills any gap with a stand-in. */
+import { download } from '../core/net.ts';
 import { buildEngineBank, type EngineBank } from './dsp/bank.ts';
 import { HANDOVER } from './ignition.ts';
 import type { RevRange } from './dsp/cabin.ts';
@@ -116,7 +117,7 @@ export function findCatch(x: Float32Array, sampleRate: number): number {
 
 async function fetchJson<T>(url: string): Promise<T | null> {
   try {
-    const r = await fetch(url);
+    const r = await download(url);
     // A dev server answers unknown paths with the index page, so check the type too.
     if (!r.ok || (r.headers.get('content-type') ?? '').includes('html')) return null;
     return (await r.json()) as T;
@@ -126,7 +127,7 @@ async function fetchJson<T>(url: string): Promise<T | null> {
 }
 
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
-  const r = await fetch(url);
+  const r = await download(url);
   if (!r.ok || (r.headers.get('content-type') ?? '').includes('html')) throw new Error(`cannot load ${url}`);
   return r.arrayBuffer();
 }

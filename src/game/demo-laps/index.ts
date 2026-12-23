@@ -14,6 +14,7 @@
  * and should after one to the car; `tests/game/demo-laps.test.ts` fails until it has.
  */
 import { clamp } from '../../core/math';
+import { download } from '../../core/net';
 import type { Controls, SimEvent, Track, VehicleState } from '../../core/types';
 import { COLUMNS, FILE_VERSION, MAGIC, ORIENTATION, readControls, readRow, sameCourse, SMOOTH, WIDE, type Header } from './layout';
 
@@ -53,7 +54,7 @@ const FILES: Readonly<Record<string, string>> = {
 export async function loadDemoLap(mapId: string, baseUrl: string, track?: Track): Promise<DemoLap> {
   const file = FILES[mapId];
   if (!file) throw new Error(`There is no demo lap for the map ${mapId}`);
-  const answer = await fetch(`${baseUrl.replace(/\/?$/, '/')}demo/${file}`);
+  const answer = await download(`${baseUrl.replace(/\/?$/, '/')}demo/${file}`);
   if (!answer.ok) throw new Error(`The demo lap ${file} could not be fetched: ${answer.status}`);
   return openDemoLap(await answer.arrayBuffer(), track);
 }

@@ -58,7 +58,7 @@ import { headlightIlluminanceFrom, headlights } from '../lighting/shared';
 import { CARD_HEIGHT, CARD_WIDTH } from './cards';
 import { GLOW_MODE } from './lamps';
 import { RAIL_HEIGHT } from './prepare';
-import type { PbrSet, WorldTextures } from './textures';
+import type { PbrSet, ReliefSet, WorldTextures } from './textures';
 
 type F = Node<'float'>;
 type V2 = Node<'vec2'>;
@@ -118,7 +118,7 @@ const mapNormal = (t: Texture, at: V2, strength: number | F): V3 => {
 const toView = (n: V3): V3 => normalMap(n.mul(0.5).add(0.5)) as unknown as V3;
 
 /** Colour of a set relative to its own average, so the albedo is set by us. */
-const relative = (set: PbrSet, at: V2): V3 =>
+const relative = (set: ReliefSet, at: V2): V3 =>
   texture(set.diff, at).rgb.div(vec3(set.mean[0], set.mean[1], set.mean[2])) as V3;
 
 /** Focal scale of the camera: clip units per unit of x/depth and y/depth. */

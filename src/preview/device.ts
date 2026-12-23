@@ -25,7 +25,7 @@ export const PHONE = {
   scale: 0.5,
   /** Canvas pixels per CSS pixel. */
   pixelRatio: Math.min(devicePixelRatio || 1, LONGEST_SIDE / Math.max(screen.width, screen.height, 1)),
-  /** Longest wait for one part of the game, ms: textures come over a mobile connection. */
+  /** Longest wait for one part of the game once nothing arrives any more, ms: a phone takes its time over each. */
   patience: 120_000,
 } as const;
 

@@ -9,6 +9,7 @@
  * Licence: Strudel is AGPL-3.0-or-later, so any build that contains this
  * module is AGPL-3.0-or-later as a whole.
  */
+import { addWorklet, PAUSES } from '../core/net.ts';
 import type { FromBaker, ToBaker } from './bake.worker.ts';
 import { Deck, TAPE_NAMES } from './deck.ts';
 import type { TapeName, TrackInfo } from './song.ts';
@@ -69,7 +70,7 @@ export interface Music {
 export async function createMusic(opts: MusicOptions = {}): Promise<Music> {
   const deck = new Deck(opts.tape, opts.track);
   const context = opts.context ?? new AudioContext();
-  await context.audioWorklet.addModule(workletUrl);
+  await addWorklet(context, workletUrl);
   const node = new AudioWorkletNode(context, 'night-pass-music', { numberOfInputs: 0, outputChannelCount: [2] });
   const send = (m: ToWorklet, transfer: Transferable[] = []) => node.port.postMessage(m, transfer);
   const volume = node.parameters.get('volume')!;
@@ -84,6 +85,8 @@ export async function createMusic(opts: MusicOptions = {}): Promise<Music> {
   // One worker at a time, for the one track that is wanted next.
   let baking: { id: number; worker: Worker; hurry: boolean } | null = null;
   let haveKit = false;
+  /** Times in a row that the worker's script did not arrive. */
+  let missed = 0;
   const prepare = (): void => {
     const id = deck.wanted;
     if (id < 0) return;
@@ -105,6 +108,7 @@ export async function createMusic(opts: MusicOptions = {}): Promise<Music> {
     baking = { id, worker, hurry };
     worker.onmessage = (e: MessageEvent<FromBaker>) => {
       const m = e.data;
+      missed = 0;
       if (m.type === 'kit') {
         haveKit = true;
         // Handed over, not copied: the copy would be made on the audio thread and cost it several blocks.
@@ -118,8 +122,14 @@ export async function createMusic(opts: MusicOptions = {}): Promise<Music> {
       prepare();
     };
     worker.onerror = (e) => {
-      // Not tried again: the same code would fail the same way.
-      console.error('music: could not prepare a track:', e.message);
+      // Without a message it was the script that did not arrive. Code that fails would fail the same way again.
+      const pause = e.message ? undefined : PAUSES[missed++];
+      if (pause !== undefined) {
+        baking = null;
+        setTimeout(prepare, pause);
+        return;
+      }
+      console.error('music: could not prepare a track:', e.message ?? 'its script did not arrive');
       settle.reject(new Error(e.message));
     };
     worker.postMessage({ type: 'bake', id, hurry, ...(haveKit ? {} : { drums: context.sampleRate }) } satisfies ToBaker);

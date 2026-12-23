@@ -20,6 +20,7 @@ import {
   UnsignedByteType,
   type Texture,
 } from 'three/webgpu';
+import { download } from '../core/net';
 
 export interface RoadTextures {
   detail: Texture;
@@ -66,7 +67,7 @@ function dataTexture(data: Uint8Array | Uint8ClampedArray, w: number, h: number,
 
 async function loadPixels(url: string, size: number): Promise<Uint8ClampedArray | null> {
   try {
-    const res = await fetch(url);
+    const res = await download(url);
     if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('image/')) return null;
     const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = new OffscreenCanvas(size, size);

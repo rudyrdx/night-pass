@@ -12,12 +12,13 @@
  * or ?video=light a certain version of it. ?demo=live the live demo. ?preview=1 the choice of maps, on any device.
  */
 import { DEFAULT_MAP, MAP_IDS } from '../core/project';
+import { importing, net } from '../core/net';
 import { asked, choicesAddress, CHOSEN, handheld, onScreenLeft, takeScreen } from './device';
+import { cannotRun, notLoaded, readyMessages } from './message';
 
-/** No news from the boot for this long means that there will be none, ms. */
+/** No news from the boot, and nothing arriving, for this long means that there will be none, ms. */
 const SILENCE = 150_000;
 
-const page = () => import('./page');
 const line = document.getElementById('boot-line');
 
 /** Whether there is a graphics card to draw with. A browser may know WebGPU and still have none. */
@@ -31,22 +32,26 @@ async function canDraw(): Promise<boolean> {
 
 function play(): void {
   const state = window as Window & { __game?: unknown; __bootStage?: string };
-  let last: string | undefined;
+  let last = '';
   let since = performance.now();
   const watch = window.setInterval(() => {
-    if (state.__game) return window.clearInterval(watch);
-    if (state.__bootStage !== last || document.hidden) {
-      last = state.__bootStage;
+    // It runs, or the boot has ended with a message of its own.
+    if (state.__game || document.querySelector('.pv')) return window.clearInterval(watch);
+    const { __bootStage: stage } = state;
+    const news = `${stage} ${net.moves}`;
+    if (news !== last || document.hidden) {
+      last = news;
       since = performance.now();
     } else if (performance.now() - since > SILENCE) {
       window.clearInterval(watch);
-      void page().then((p) => p.showCannotRun(`No answer at: ${last ?? 'loading'}`));
+      void (stage ? cannotRun(`No answer at: ${stage}`) : notLoaded('No answer'));
     }
   }, 2000);
-  import('../main').catch((e: unknown) => {
+  void readyMessages();
+  importing(() => import('../main')).catch((e: unknown) => {
     window.clearInterval(watch);
     console.error('[boot] the game could not be loaded', e);
-    void page().then((p) => p.showCannotRun(String(e), p.NOT_LOADED));
+    void notLoaded(String(e));
   });
 }
 
@@ -59,7 +64,7 @@ function readdress(name: string, value: string | null): void {
 }
 
 type Films = typeof import('./video');
-const films = (): Promise<Films> => import('./video').then(async (v) => (await v.versionReady, v));
+const films = (): Promise<Films> => importing(() => import('./video')).then(async (v) => (await v.versionReady, v));
 
 /** Shows the film of a map. Called without waiting for anything, so that it still counts as part of the tap. */
 function show({ playFilm }: Films, map: string, tapped: boolean): void {
@@ -76,7 +81,7 @@ function show({ playFilm }: Films, map: string, tapped: boolean): void {
         readdress('demo', null);
       } else readdress('demo', 'live');
       if (line) line.hidden = false;
-      void canDraw().then((yes) => (yes ? play() : page().then((p) => p.showCannotRun())));
+      void canDraw().then((yes) => (yes ? play() : cannotRun()));
     },
   });
   window.addEventListener('keydown', onKey, { capture: true });
@@ -98,7 +103,7 @@ function chosenMap(): string {
 
 async function choose(): Promise<void> {
   if (line) line.hidden = true;
-  const [{ showChoices }, video] = await Promise.all([page(), films()]);
+  const [{ showChoices }, video] = await Promise.all([importing(() => import('./page')), films()]);
   showChoices((map) => {
     if (handheld) void takeScreen();
     const address = new URL(location.href);
@@ -116,11 +121,12 @@ if (handheld) {
   // Leaving the full screen is how one leaves the demo.
   onScreenLeft(() => location.replace(import.meta.env.BASE_URL));
 }
+const noPage = (e: unknown): void => void notLoaded(String(e));
 const { searchParams } = new URL(location.href);
 if (asked('play')) play();
-else if (asked('demo') && searchParams.get('demo') !== 'live') void films().then((video) => show(video, chosenMap(), false));
-else if (asked('preview') || (handheld && !asked('demo'))) void choose();
+else if (asked('demo') && searchParams.get('demo') !== 'live') films().then((video) => show(video, chosenMap(), false)).catch(noPage);
+else if (asked('preview') || (handheld && !asked('demo'))) choose().catch(noPage);
 else if (!navigator.gpu) {
   if (line) line.hidden = true;
-  void page().then((p) => p.showCannotRun());
+  void cannotRun();
 } else play();

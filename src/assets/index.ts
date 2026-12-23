@@ -2,7 +2,7 @@
  * Loads the files listed in public/assets/textures/manifest.json. Owner: textures.
  *
  *   await preloadAll({ renderer });            // once, at start-up
- *   const wall = await loadPBR('concrete_layers_02');
+ *   const wall = await loadPBR('concrete_layers_02');                 // or only the maps in use: { maps: ['map'] }
  *   material.map = wall.map;                   // colour, sRGB
  *   material.normalMap = wall.normalMap;       // OpenGL style, +Y up
  *   material.aoMap = material.roughnessMap = material.metalnessMap = wall.armMap;  // R, G, B
@@ -23,6 +23,7 @@ import {
   Texture,
 } from 'three/webgpu';
 import type { DataTexture } from 'three/webgpu';
+import { download } from '../core/net';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 export const TEXTURE_IDS = [
@@ -112,7 +113,13 @@ export interface PBRTextures {
   readonly sizeM: readonly [number, number];
 }
 
-export interface LoadOptions {
+/** The pictures of a set: what they are called in the manifest, and whether they hold colour. */
+const MAPS = { map: ['diff', true], normalMap: ['nor_gl', false], armMap: ['arm', false] } as const;
+export type MapName = keyof typeof MAPS;
+
+export interface LoadOptions<M extends MapName = MapName> {
+  /** Only these pictures of the set. A material that does not read one should not have it downloaded. Default: all. */
+  maps?: readonly M[];
   /** Default 16 for the road sets, 8 for the rest. The renderer clamps nothing: keep it between 1 and 16. */
   anisotropy?: number;
 }
@@ -129,7 +136,8 @@ const BASE = `${import.meta.env.BASE_URL}assets/textures/`;
 
 let manifest: Promise<TextureManifest> | undefined;
 let sealed = false;
-const pbr = new Map<TextureId, Promise<PBRTextures>>();
+/** By id and map, `concrete:armMap`. */
+const pbr = new Map<string, Promise<Texture>>();
 const skies = new Map<SkyId, Promise<DataTexture>>();
 const generated = new Map<GeneratedId, Promise<Texture>>();
 
@@ -138,7 +146,7 @@ const generated = new Map<GeneratedId, Promise<Texture>>();
  * checked as well as the status.
  */
 async function request(file: string, type: RegExp): Promise<Response> {
-  const response = await fetch(BASE + file);
+  const response = await download(BASE + file);
   const got = response.headers.get('content-type') ?? '';
   if (!response.ok || !type.test(got)) {
     throw new Error(`textures: cannot load ${BASE + file} (status ${response.status}, type "${got}")`);
@@ -190,18 +198,18 @@ function once<K, V>(cache: Map<K, Promise<V>>, id: K, load: () => Promise<V>): P
   return p;
 }
 
-/** A tiling surface. `opts` only counts on the first call for an id, because the textures are shared. */
-export function loadPBR(id: TextureId, opts: LoadOptions = {}): Promise<PBRTextures> {
-  return once(pbr, id, async () => {
-    const e = entry((await loadManifest()).textures, id, 'texture');
-    const anisotropy = opts.anisotropy ?? (e.role === 'road' ? 16 : 8);
-    const [map, normalMap, armMap] = await Promise.all([
-      texture(e.maps.diff.file, `${id}:diff`, true, anisotropy),
-      texture(e.maps.nor_gl.file, `${id}:nor_gl`, false, anisotropy),
-      texture(e.maps.arm.file, `${id}:arm`, false, anisotropy),
-    ]);
-    return { id, map, normalMap, armMap, sizeM: e.sizeM };
-  });
+/** A tiling surface. `anisotropy` only counts on the first call for a map of an id, because the textures are shared. */
+export async function loadPBR<M extends MapName = MapName>(id: TextureId, opts: LoadOptions<M> = {}): Promise<Pick<PBRTextures, M | 'id' | 'sizeM'>> {
+  const e = entry((await loadManifest()).textures, id, 'texture');
+  const anisotropy = opts.anisotropy ?? (e.role === 'road' ? 16 : 8);
+  const maps = opts.maps ?? (Object.keys(MAPS) as M[]);
+  const loaded = await Promise.all(
+    maps.map(async (m) => {
+      const [name, colour] = MAPS[m];
+      return [m, await once(pbr, `${id}:${m}`, () => texture(e.maps[name].file, `${id}:${name}`, colour, anisotropy))];
+    }),
+  );
+  return { id, sizeM: e.sizeM, ...Object.fromEntries(loaded) };
 }
 
 /** Masks, noise and normal maps made by tools/assets/generate.mjs. The manifest says what each channel holds. */
@@ -261,18 +269,13 @@ export async function preloadAll(opts: PreloadOptions = {}): Promise<void> {
 /** Frees every texture. For tests, demos and hot reload. */
 export async function disposeAll(): Promise<void> {
   sealed = false;
-  const loads = [
-    ...[...pbr.values()].map((p) => p.then((t) => [t.map, t.normalMap, t.armMap])),
-    ...[...skies.values(), ...generated.values()].map((p) => p.then((t: Texture) => [t])),
-  ];
+  const loads: Promise<Texture>[] = [...pbr.values(), ...skies.values(), ...generated.values()];
   pbr.clear();
   skies.clear();
   generated.clear();
   for (const r of await Promise.allSettled(loads)) {
     if (r.status !== 'fulfilled') continue;
-    for (const t of r.value) {
-      t.dispose();
-      if (t.image instanceof ImageBitmap) t.image.close();
-    }
+    r.value.dispose();
+    if (r.value.image instanceof ImageBitmap) r.value.image.close();
   }
 }
