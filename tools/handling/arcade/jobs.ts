@@ -4,7 +4,7 @@ import { bendCell, findStretch, onRails, yardStretch, type Aim, type BendWho, ty
 import { openLab, type Lab, type MapName, type Mode } from './load.ts';
 import { alike, asking, changing, edge, ending, firstTries, flatOut, gettingIn, holding, resting, settling, type Effort, type Who } from './onpad.ts';
 import { setLuck } from './players.ts';
-import { nerves, sloppy, type Left } from './recover.ts';
+import { anew, nerves, sloppy, type Left } from './recover.ts';
 import type { How } from './slide.ts';
 import { unchanged } from './unchanged.ts';
 
@@ -32,7 +32,7 @@ export async function work(s: Setting, job: Job): Promise<unknown> {
   lab ??= await openLab(s.root, s.mode, s.power);
   const a = job.args as {
     who: Who & BendWho; effort: Effort; quick: boolean; kmh: number; how: How; hp?: number; goal: number; seeds: number; stick: boolean;
-    map: MapName; at: number; lane?: string; aim: Aim; work: Work; index: number; mode?: Mode; speeds: number[]; runs: number; first: 'handbrake' | 'lift' | 'stick'; left: Left;
+    map: MapName; at: number; lane?: string; aim: Aim; work: Work; index: number; mode?: Mode; speeds: number[]; runs: number; first: 'handbrake' | 'lift' | 'stick'; left: Left; by: 'handbrake' | 'steering';
   };
   /** The same sources in another position of the setting. */
   const as = async (mode?: Mode): Promise<Lab> => (mode && mode !== s.mode ? openLab(s.root, mode, s.power) : lab!);
@@ -51,6 +51,8 @@ export async function work(s: Setting, job: Job): Promise<unknown> {
       return settling(lab, a.stick);
     case 'sloppy':
       return sloppy(lab, a.who, a.left, a.speeds, a.runs);
+    case 'anew':
+      return anew(lab, a.who, a.by, a.speeds, a.runs);
     case 'nerves':
       return nerves(await as(a.mode), a.stick);
     case 'rest':

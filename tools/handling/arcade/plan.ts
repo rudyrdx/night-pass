@@ -86,6 +86,7 @@ export function plan(quick: boolean, mode: Mode, same: number): Job[] {
   // 4 again: an ending that is not careful, and one press of the steering without a slide
   for (const s of [true, false]) {
     for (const left of ['clean', 'bend', 'late'] as const) add(id('sloppy', dev(s), left), 'sloppy', 4, { who: who('ordinary', s), left, speeds: quick ? [50, 80] : [50, 65, 80, 95], runs: quick ? 45 : 120 });
+    for (const by of ['handbrake', 'steering'] as const) add(id('anew', dev(s), by), 'anew', 3, { who: who('ordinary', s), by, speeds: quick ? [50, 80] : [50, 65, 80, 95], runs: quick ? 30 : 80 });
     add(id('nerves', dev(s)), 'nerves', 0.3, { stick: s });
     for (const m of others) add(id('nerves', dev(s), m), 'nerves', 0.3, { stick: s, mode: m });
   }

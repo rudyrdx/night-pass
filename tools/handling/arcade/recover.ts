@@ -188,3 +188,67 @@ export async function nerves(lab: Lab, stick: boolean): Promise<Nerves[]> {
   }
   return out;
 }
+
+export interface Anew {
+  kmh: number;
+  runs: number;
+  /** Share of tries that gave a new slide (15 degrees within 2 s of asking, for 0.6 s), and the median time to it. */
+  rate: number;
+  time: number;
+}
+/**
+ * The other side of a slide that stays ended: he ends one cleanly and 0.2 to 1 s later asks for the next, to either
+ * side, as at the next bend: by a tap of the handbrake with the steering over, or by the steering and the throttle alone.
+ */
+export async function anew(lab: Lab, who: Who, by: 'handbrake' | 'steering', speeds: readonly number[], runs: number): Promise<Anew[]> {
+  const car = await padCar(lab);
+  const rest = await placeFor(lab, who.stick);
+  return speeds.map((kmh) => {
+    let tried = 0;
+    const times: number[] = [];
+    for (let i = 0; i < runs; i++) {
+      const r = random(i * 71 + kmh + 3);
+      const gap = 0.2 + 0.8 * r();
+      const flip = r() < 0.5 ? 1 : -1;
+      const over = who.stick ? 0.7 + 0.3 * r() : 1;
+      const pull = 0.12 + 0.2 * r();
+      const end: MakePart = (p) => (n) => {
+        p.act('handbrake', 0);
+        p.steer(0);
+        p.throttle(0);
+        return n.angle < 8 || n.since > 3;
+      };
+      const pause: MakePart = (p) => (n) => {
+        p.throttle(1);
+        p.steer(0, true);
+        return n.since >= gap;
+      };
+      const ask: MakePart = (p) => {
+        let first = true;
+        return (n) => {
+          if (first) {
+            first = false;
+            n.side *= flip;
+          }
+          p.throttle(1, true);
+          p.steer(n.side * over, true);
+          p.act('handbrake', by === 'handbrake' && n.since > 0.15 && n.since < 0.15 + pull ? 1 : 0);
+          return n.since > 2.7;
+        };
+      };
+      const first = enter({ how: 'handbrake', wait: 0.2, hold: 0.2, foot: true, take: 10 }, 2);
+      const run = drive(car, { kmh, ...who, seed: 12000 + i, seconds: 10 }, [along(0.3), first, who.stick ? still(rest, true, 1) : riding(HOLD, 1), end, pause, ask]);
+      const from = run.marks[4];
+      if (from === undefined || Math.abs(run.angle[from]!) >= 10) continue;
+      tried++;
+      for (let q = from; q < Math.min(run.steps, from + steps(2)); q++) {
+        if (run.angle[q]! * flip < SLIDE) continue;
+        let lasts = true;
+        for (let k = q; k < q + steps(0.6); k++) if (!(k < run.steps && run.angle[k]! * flip >= 10)) lasts = false;
+        if (lasts) times.push((q - from) * DT);
+        break;
+      }
+    }
+    return { kmh, runs: tried, rate: times.length / Math.max(1, tried), time: quantile(times, 0.5) };
+  });
+}

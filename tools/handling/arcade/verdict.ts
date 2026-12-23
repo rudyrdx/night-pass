@@ -6,7 +6,7 @@ import { quantile } from './learn.ts';
 import type { Mode } from './load.ts';
 import { placeOf, type Alike, type Ended, type FirstTry, type Resting, type Settled } from './onpad.ts';
 import { HOWS, id, PLACES, TRIES } from './plan.ts';
-import type { Nerves, Recovery } from './recover.ts';
+import type { Anew, Nerves, Recovery } from './recover.ts';
 import type { Compared } from './unchanged.ts';
 
 export interface Row {
@@ -165,6 +165,12 @@ export function verdict(r: Results, mode: Mode): Row[] {
       const ended = ['other way, throttle down', 'throttle up', 'both'].map((w, k) => `${w} ${pc(avg(l.map((q) => q.by[k]!)))}`).join(', ');
       const alone = left === 'bend' ? `  the same steering with no slide before it starts one in ${pc(avg(l.map((q) => q.fresh)))}` : '';
       row('4', `${what}: falls back into the slide`, `${pc(m)} (over to the other side: ${pc(o)})   ${l.map((q) => `${q.kmh}: ${pc(q.again)} (ends in ${f(q.time, 2)} s, ends at all ${pc(q.ended)})`).join('  ')}${alone}  by way of ending it: ${ended}`, '10% at most (my figure)', m <= 0.1, m);
+    }
+    for (const by of ['handbrake', 'steering'] as const) {
+      const l = get<Anew[]>(id('anew', d, by));
+      if (!l) continue;
+      const m = avg(l.map((q) => q.rate));
+      row('4', `a new slide asked for 0.2 to 1 s after the last one ended, by ${by === 'handbrake' ? 'a tap of the handbrake' : 'steering and throttle alone'}`, `${pc(m)}   ${l.map((q) => `${q.kmh}: ${pc(q.rate)}, ${f(q.time, 2)} s`).join('  ')}  n ${l.reduce((t, q) => t + q.runs, 0)}`, by === 'handbrake' ? '80% (my figure)' : '', by === 'handbrake' ? m >= 0.8 : null, m);
     }
     // And a car that swings about while it is held.
     const tries = get<FirstTry[]>(id('first', d, 'handbrake'));
