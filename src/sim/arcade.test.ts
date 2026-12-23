@@ -123,27 +123,13 @@ describe('in the slide', () => {
     expect(after(0).tighter).toBeGreaterThan(after(1).tighter);
   });
 
-  it.each([false, true])('held over for as long as you like it stays at a big angle, however the handbrake was pulled (stick: %s)', (stick) => {
-    for (const kmh of [50, 70, 95]) for (const pull of [0.2, 0.35, 0.6]) for (const keep of [1.5, 5]) {
-      const { sim, c } = car(kmh);
-      c.analog = stick;
-      c.throttle = 1;
-      let most = 0;
-      run(sim, keep, c, (t) => {
-        c.steer = -1;
-        c.handbrake = t > 0.1 && t < 0.1 + pull ? 1 : 0;
-        most = Math.max(most, -slide(sim));
-      });
-      const what = `${kmh} km/h, pulled ${pull} s, held ${keep} s`;
-      expect(-slide(sim), what).toBeGreaterThan(50);
-      expect(most, what).toBeLessThan(66);
-    }
-  });
-
-  it('goes round when the handbrake is kept on with the steering over', () => {
-    const { sim, c } = sliding(80);
-    c.steer = c.handbrake = 1;
-    expect(run(sim, 3, c, () => Math.abs(slide(sim)) > 85)).toBeLessThan(2.5);
+  it('is comfortable to about 60 degrees; key and throttle held on and on go round', () => {
+    const { sim, c } = sliding(65);
+    c.steer = 1;
+    run(sim, 1.2, c);
+    expect(slide(sim)).toBeGreaterThan(50);
+    expect(slide(sim)).toBeLessThan(64);
+    expect(run(sim, 4, c, () => Math.abs(slide(sim)) > 90)).toBeLessThan(3.9);
   });
 
   it('goes over to the other side with the other key and a short lift', () => {
@@ -183,63 +169,87 @@ describe('in the slide', () => {
   });
 });
 
-describe('on a stick', () => {
-  const held = (kmh: number, stick: number, seconds = 3) => {
+describe('on a stick, the same car by degrees', () => {
+  /** Into a slide with a tap of the handbrake, then the stick kept in one place. */
+  const held = (kmh: number, stick: number, seconds = 2.5) => {
     const { sim, c } = car(kmh);
     c.analog = true;
     c.throttle = 1;
-    c.steer = 0.7;
-    run(sim, 0.8, c);
+    c.steer = 0.6;
+    run(sim, 0.9, c, (t) => void (c.handbrake = t > 0.15 && t < 0.35 ? 1 : 0));
     c.steer = stick;
     run(sim, seconds, c);
     return { sim, c };
   };
 
-  it.each([45, 70, 100])('the thumb is the angle: a little a little, all the way a lot, at %i km/h', (kmh) => {
-    const angles = [0.15, 0.3, 0.5, 0.75, 1].map((u) => slide(held(kmh, u).sim));
+  it.each([45, 70, 100])('the place of the stick is the angle, from one end to the other, at %i km/h', (kmh) => {
+    const angles = [-0.4, -0.2, 0, 0.3, 0.6, 1].map((u) => slide(held(kmh, u).sim));
     for (let i = 1; i < angles.length; i++) expect(angles[i]).toBeGreaterThan(angles[i - 1]! + 5);
     expect(angles[0]).toBeGreaterThan(9);
-    expect(angles[0]).toBeLessThan(20);
-    expect(angles[4]).toBeGreaterThan(55);
-    expect(angles[4]).toBeLessThan(66);
+    expect(angles[5]).toBeGreaterThan(55);
   });
 
-  it.each([45, 70, 100])('pushed over with the throttle down the tail comes out at once, at %i km/h', (kmh) => {
-    const { sim, c } = car(kmh);
-    c.analog = true;
-    c.throttle = 1;
-    c.steer = -0.8;
-    expect(run(sim, 2, c, () => slide(sim) < -15)).toBeLessThan(kmh > 80 ? 0.7 : 0.45);
+  it('gives what the keys give where the keys can be: nothing pressed, and the key into the bend', () => {
+    for (const kmh of [50, 80]) {
+      const { sim, c } = sliding(kmh, 1, 2.5);
+      expect(slide(held(kmh, 0).sim)).toBeCloseTo(slide(sim), -0.5);
+      c.steer = 1;
+      run(sim, 1.4, c);
+      const full = held(kmh, 1, 1.4).sim;
+      expect(Math.abs(slide(full) - slide(sim))).toBeLessThan(5);
+      expect(speed(full) / speed(sim)).toBeGreaterThan(0.85);
+    }
   });
 
-  it('a stick kept under the mark drives round a bend on its tyres', () => {
+  it.each([45, 70])('starts with the stick over and the trigger down, sooner than the keys do, at %i km/h', (kmh) => {
+    const time = (analog: boolean) => {
+      const { sim, c } = car(kmh);
+      Object.assign(c, { analog, throttle: 1, steer: 1 });
+      return run(sim, 3, c, () => slide(sim) > 15);
+    };
+    expect(time(true)).toBeLessThan(0.9);
+    expect(time(true)).toBeLessThan(time(false));
+  });
+
+  it('a stick half over drives round a bend on its tyres', () => {
     const { sim, c } = car(60);
-    c.analog = true;
-    c.throttle = 0.7;
-    c.steer = 0.55;
+    Object.assign(c, { analog: true, throttle: 0.7, steer: 0.55 });
     let most = 0;
     run(sim, 4, c, () => void (most = Math.max(most, Math.abs(slide(sim)))));
     expect(most).toBeLessThan(6);
   });
 
-  it('thrown across it swings to the other side, throttle down or not; let go it ends straight', () => {
-    for (const foot of [1, 0]) {
-      const { sim, c } = held(70, 0.6, 1);
-      c.steer = -0.8;
+  it('held right over for as long as you like it stays at a big angle', () => {
+    for (const kmh of [50, 90]) {
+      const { sim } = held(kmh, 1, 7);
+      expect(slide(sim)).toBeGreaterThan(50);
+      expect(slide(sim)).toBeLessThan(66);
+    }
+  });
+
+  it('thrown across it swings to the other side, with a lift and without', () => {
+    for (const lift of [0, 0.25]) {
+      const { sim, c } = held(70, 0.2, 0.8);
+      c.steer = -0.9;
       const time = run(sim, 2, c, (t) => {
-        c.throttle = t < 0.25 ? foot : 1;
+        c.throttle = t < lift ? 0 : 1;
         return slide(sim) < -30;
       });
-      expect(time).toBeLessThan(0.9);
-      c.steer = 0;
-      let other = 0;
-      let shut = 0;
-      run(sim, 2.5, c, (t) => {
-        other = Math.max(other, slide(sim));
-        if (Math.abs(slide(sim)) > 5) shut = t;
-      });
-      expect(shut).toBeLessThan(1.5);
-      expect(other).toBeLessThan(4);
+      expect(time).toBeLessThan(1);
+    }
+  });
+
+  it('a slide that is over stays over, though the stick is not quite back in the middle', () => {
+    for (const rest of [0.35, 0.15, -0.15, -0.35]) {
+      const { sim, c } = held(65, 0.2, 0.8);
+      // Let go to end it, then on the trigger again with the thumb a little off the middle.
+      c.steer = rest;
+      c.throttle = 0;
+      run(sim, 1.3, c);
+      c.throttle = 1;
+      let most = 0;
+      run(sim, 3, c, (t) => void (t > 0.4 && (most = Math.max(most, Math.abs(slide(sim))))));
+      expect(most, `stick at ${rest}`).toBeLessThan(9);
     }
   });
 });

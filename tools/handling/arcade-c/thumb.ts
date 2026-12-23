@@ -50,12 +50,12 @@ for (const kmh of [40, 60, 80, 110]) {
     console.log(`  ${name.padEnd(34)} 15 deg after ${when(r.a, 0.3, (x) => x > 15)} s, angle at 0.5 1 2 3 s: ${[0.5, 1, 2, 3].map((t) => at(r.a, 0.3 + t).toFixed(0).padStart(3)).join(' ')}   km/h after 1 2 3 s: ${[1, 2, 3].map((t) => at(r.v, 0.3 + t).toFixed(0)).join(' ')}`);
   }
   const start: At[] = [[0, 0, 1], [0.3, 0.6, 1], [0.4, 0.6, 1, 1], [0.6, 0.6, 1]];
-  const steady = [0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1].map((u) => { const r = go(kmh, 4.6, [...start, [1.3, u, 1]]); return `${u}: ${at(r.a, 4.5).toFixed(0)}`; });
+  const steady = [-0.6, -0.45, -0.3, -0.15, 0, 0.25, 0.5, 0.75, 1].map((u) => { const r = go(kmh, 4.6, [...start, [1.3, u, 1]]); return `${u}: ${at(r.a, 4.5).toFixed(0)}`; });
   console.log(`  held after a start, angle by stick:  ${steady.join('  ')}`);
   const quick = go(kmh, 3.2, [...start, [1.6, 0.9, 1]]);
   const less = go(kmh, 3.2, [...start, [1.6, 0.25, 1]]);
   console.log(`  stick 0.6 to 0.9: angle after 0.2 0.4 0.8 s ${[0, 0.2, 0.4, 0.8].map((t) => at(quick.a, 1.6 + t).toFixed(0)).join(' ')};  0.6 to 0.25: ${[0, 0.2, 0.4, 0.8].map((t) => at(less.a, 1.6 + t).toFixed(0)).join(' ')}`);
-  for (const [name, plan] of [['thrown across, trigger down', [[1.6, -0.8, 1]]], ['thrown across with a lift', [[1.6, -0.8, 0], [1.85, -0.8, 1]]]] as [string, At[]][]) {
+  for (const [name, plan] of [['thrown across, trigger down', [[1.6, -0.9, 1]]], ['thrown across with a lift', [[1.6, -0.9, 0], [1.85, -0.9, 1]]]] as [string, At[]][]) {
     const r = go(kmh, 4, [...start, ...plan]);
     console.log(`  ${name.padEnd(34)} other side 15 deg after ${when(r.a, 1.6, (x) => x < -15)} s, 35 deg after ${when(r.a, 1.6, (x) => x < -35)} s, settles at ${at(r.a, 3.9).toFixed(0)}`);
   }
