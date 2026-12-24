@@ -210,6 +210,8 @@ export interface SlideInput {
   /** What the engine could give at full throttle, and what it takes to keep the speed on this slope, m/s². */
   pull: number;
   climb: number;
+  /** What the brake takes back from a downhill road, m/s²; 0 on a level road, uphill and with the brake up. */
+  hill: number;
   /** Direction in which the front axle travels, to the car's nose. */
   front: number;
   throttle: number;
@@ -530,17 +532,19 @@ export class Slide {
     this.across = bite * v.grip * Math.sign(angle) * this.side;
     const share = 1 - 0.2 * Math.min(1, degrees / 34) - 0.3 * clamp((degrees - 34) / 30, 0, 1);
     const slow = clamp((v.speed - 2) / 8, 0.1, 1);
-    const drag = (table(S.scrub, degrees) * slow + S.scrubKey * Math.max(0, key) * clamp((26 - degrees) / 16, 0, 1) + S.idle * (1 - foot) + S.brake * v.brake + (hand ? 0.2 : 0)) * v.grip;
+    const drag = (table(S.scrub, degrees) * slow + S.scrubKey * Math.max(0, key) * clamp((26 - degrees) / 16, 0, 1) + S.idle * (1 - foot) + S.brake * v.brake + (hand ? 0.2 : 0)) * v.grip + v.hill;
     const pull = hand ? 0 : foot * v.pull;
     this.along = share * pull - drag;
     // Throttle down and no key: everything stays as it is, the speed too, uphill and down, as far as the engine can.
     const still = this.latched && foot > 0.7 && !hand ? (1 - Math.abs(key)) * clamp((degrees - 18) / 8, 0, 1) : 0;
     this.along += (Math.min(v.climb, pull - drag) - this.along) * still;
-    const all = Math.hypot(this.across, this.along);
+    // What is taken back from a hill does not count: without it this is the slide of a level road.
+    const level = this.along + v.hill;
+    const all = Math.hypot(this.across, level);
     const cap = S.cap * v.grip;
     if (all > cap) {
       this.across *= cap / all;
-      this.along *= cap / all;
+      this.along = level * (cap / all) - v.hill;
     }
 
     // --- what the wheels show
