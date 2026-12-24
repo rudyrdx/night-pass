@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { LobbyRequest, LobbyResponse, LobbyState } from './coordination';
-import type { PeerEvents } from './peer';
+import type { Peer, PeerEvents } from './peer';
 import { transfer } from './packets';
 import { AWAY_MS, NOTICE_MS, Room } from './room';
-import type { LobbyService, Peer } from './service';
+import type { LobbyService } from './service';
 
 const link = vi.fn((_host: boolean, _epoch: number, _events: PeerEvents): Peer => ({
   close: vi.fn(), receiveSignal: vi.fn(), sendFast: vi.fn(() => true), sendReliable: vi.fn(() => true),

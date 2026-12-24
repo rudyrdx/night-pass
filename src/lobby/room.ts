@@ -2,7 +2,8 @@ import { LEASE_MS, type LobbyMember, type LobbyRequest, type LobbyState } from '
 import type { Drive } from './drive';
 import { ended, expired, refused, silent, unreached } from './messages';
 import { readTransfer, transfer } from './packets';
-import type { LobbyService, Peer } from './service';
+import type { Peer } from './peer';
+import type { LobbyService } from './service';
 
 const REQUEST_MS = 2200;
 const POLL_MS = 800;

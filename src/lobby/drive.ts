@@ -4,7 +4,7 @@ import { copyPose, lerpPose, newPose } from '../game/maths';
 import { copyControls, newControls } from '../game/recording';
 import { createVehicleSim } from '../sim';
 import { captureVehicle, matchesVehicleSettings, restoreVehicle } from '../sim/checkpoint';
-import { Commands, WINDOW } from './commands';
+import { Commands, RESET_GAP, WINDOW } from './commands';
 import type { LobbyRole } from './coordination';
 import { PoseBuffer } from './interpolation';
 import type { OpponentPose } from './opponent';
@@ -13,6 +13,9 @@ import { correction, inputs, pose, readCorrection, readInputs, readPose, type Co
 const SEND_EVERY = SIM_HZ / 30;
 const CONFIRM_EVERY = SIM_HZ / 10;
 const COPY_TRIES = 10; // One second of confirmations.
+/** Between two replays of the pending inputs. Confirmations come every 12 ticks unless something is wrong. */
+const REPLAY_GAP = SIM_HZ / 20;
+const LAST_TICK = 2 ** 31; // Leaves 200 days before the 32 bits on the wire are full.
 const IDLE = newControls();
 export interface Link {
   sendFast(bytes: ArrayBuffer): boolean;
@@ -33,6 +36,9 @@ export class Drive {
   private readonly silent: SimEvent[] = [];
   private otherGeneration = 0;
   private uncopied = 0;
+  private replayAt = 0;
+  private waiting = false;
+  private resetAt = -RESET_GAP;
   private sequence = 0;
   private generation = 0;
   private cycle = 0;
@@ -73,7 +79,8 @@ export class Drive {
       if (role !== 'host' || !this.checkpoint) throw new Error('No confirmed car to take over.');
       // Only the surviving seat matters in free drive. Never promote speculative input.
       restoreVehicle(this.car, this.checkpoint.car);
-      this.tick = this.checkpoint.tick;
+      // The next guest follows this count. A nearly full one from the old owner would end that drive early.
+      this.tick = Math.min(this.checkpoint.tick, LAST_TICK);
       this.generation = this.checkpoint.generation;
       this.snap();
     }
@@ -83,7 +90,9 @@ export class Drive {
     this.pending.length = 0;
     this.buffer.clear();
     this.commands = new Commands();
-    this.sequence = this.otherGeneration = this.uncopied = this.cycle = 0;
+    this.sequence = this.otherGeneration = this.uncopied = this.cycle = this.replayAt = 0;
+    this.waiting = false;
+    this.resetAt = -RESET_GAP;
   }
 
   connect(link: Link) {
@@ -173,15 +182,29 @@ export class Drive {
     const state = readCorrection(bytes, this.epoch);
     const prev = this.checkpoint;
     if (!state || !matchesVehicleSettings(state.car, this.rules, POWER.standard)) return false;
+    // The owner drives two commands in a tick at most, and only a few that were never sent, to fill a gap.
     if (prev && (state.tick <= prev.tick || state.ack < prev.ack || state.generation < prev.generation ||
-        state.ack - prev.ack > state.tick - prev.tick)) return false;
-    copyPose(this.car.state, this.old);
-    const was = this.generation;
+        state.ack - prev.ack > 2 * (state.tick - prev.tick))) return false;
+    if (state.ack > this.sequence + WINDOW) return false;
     this.checkpoint = state;
     this.tick = state.tick;
-    this.generation = state.generation;
     this.pending.splice(0, state.ack - (prev?.ack ?? 0));
     this.sequence = Math.max(state.ack, this.sequence);
+    // A replay costs up to WINDOW steps of the car, several times that off the road. From a burst only the newest
+    // state is worth it, once its turn has come. Without this a hostile owner could stop the guest's page.
+    this.waiting = true;
+    if (!prev || this.cycle >= this.replayAt) this.replay(!prev);
+    return true;
+  }
+
+  /** Put the car where the owner confirmed it and repeat what the owner had not seen yet. */
+  private replay(first = false) {
+    const state = this.checkpoint!;
+    this.waiting = false;
+    this.replayAt = this.cycle + REPLAY_GAP;
+    copyPose(this.car.state, this.old);
+    const was = this.generation;
+    this.generation = state.generation;
     // Only repeat unacknowledged commands. Never replay effects or transmit these commands again here.
     restoreVehicle(this.car, state.car);
     for (const cmd of this.pending) {
@@ -191,13 +214,13 @@ export class Drive {
     const pos = this.car.state.position;
     const delta = this.old.position.map((p, i) => p - pos[i]);
     this.error = Math.hypot(...delta);
-    if (!prev || this.generation !== was || this.error > 2) this.snap();
+    if (this.generation < was) this.resetAt = -RESET_GAP; // The reset never arrived. The driver may ask again at once.
+    if (first || this.generation !== was || this.error > 2) this.snap();
     else {
       for (let i = 0; i < 3; i++) this.offset[i] += delta[i];
       if (Math.hypot(...this.offset) > 2) this.snap();
       else if (this.error > 1e-6) copyPose(this.car.state, this.before);
     }
-    return true;
   }
 
   private stepCar(sim: VehicleSim, command: Command, role: LobbyRole, events: SimEvent[]) {
@@ -213,6 +236,12 @@ export class Drive {
 
   step(controls: Controls, reset: boolean) {
     this.cycle++;
+    if (this.waiting && this.cycle >= this.replayAt) this.replay();
+    // The same rule the owner applies to a guest, by the same count, so that both cars do the same.
+    if (reset && this.role === 'guest') {
+      if (this.sequence + 1 - this.resetAt < RESET_GAP) reset = false;
+      else if (this.playable) this.resetAt = this.sequence + 1;
+    }
     if (this.playable) {
       const command = { ...copyControls(controls, this.controls), reset };
       copyPose(this.car.state, this.before);
@@ -237,13 +266,16 @@ export class Drive {
     if (this.role === 'host') {
       this.tick++;
       if (!this.other) return;
-      const command = this.commands.next();
-      if (command) {
+      let respawned = false;
+      for (const command of [this.commands.next(), this.commands.extra()]) {
+        if (!command) continue;
         this.stepCar(this.other, command, 'guest', this.silent);
-        if (command.reset) this.otherGeneration++;
+        if (!command.reset) continue;
+        this.otherGeneration++;
+        respawned = true;
       }
       if (this.cycle % SEND_EVERY === 0) this.send(pose(this.epoch, this.tick, this.generation, this.car.state));
-      if (this.cycle % CONFIRM_EVERY === 0 || command?.reset) this.confirm();
+      if (this.cycle % CONFIRM_EVERY === 0 || respawned) this.confirm();
     } else if (this.link && this.pending.length && this.cycle % SEND_EVERY === 0) {
       this.send(inputs(this.epoch, this.sequence, this.pending));
     }
