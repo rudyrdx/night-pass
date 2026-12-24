@@ -84,6 +84,45 @@ function set(v: Vec3, x: number, y: number, z: number): Vec3 {
   return v;
 }
 
+/**
+ * The same road going up or down along its middle line, bends and all: `grade` metres per metre on top of what it has,
+ * + uphill, and `height`, what that has added up to at s.
+ */
+export function sloped(track: Track, grade: (s: number) => number, height: (s: number) => number): Track {
+  const f: TrackFrame = { ...scratch, position: [0, 0, 0], tangent: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0] };
+  return {
+    ...track,
+    sampleSurface(x, z, out, hint) {
+      track.sampleSurface(x, z, out, hint);
+      track.frameAt(out.s, f);
+      const g = grade(out.s) / Math.max(0.25, 1 - f.curvature * out.d) / Math.hypot(f.tangent[0], f.tangent[2]);
+      const n = out.normal;
+      const nx = n[0] / n[1] - g * f.tangent[0];
+      const nz = n[2] / n[1] - g * f.tangent[2];
+      const l = 1 / Math.sqrt(nx * nx + 1 + nz * nz);
+      out.height += height(out.s);
+      set(n, nx * l, l, nz * l);
+      return out;
+    },
+    frameAt(s, out) {
+      track.frameAt(s, out);
+      const t = out.tangent;
+      const flat = Math.hypot(t[0], t[2]);
+      const slope = t[1] / flat + grade(out.s);
+      const l = 1 / Math.hypot(1, slope);
+      out.position[1] += height(out.s);
+      set(t, (t[0] / flat) * l, slope * l, (t[2] / flat) * l);
+      out.grade += grade(out.s);
+      return out;
+    },
+    toWorld(s, d, out) {
+      track.toWorld(s, d, out);
+      out[1] += height(track.frameAt(s, f).s);
+      return out;
+    },
+  };
+}
+
 /** [length, curvature] pieces; + curvature bends right. Flat. */
 export type Piece = [length: number, curvature: number];
 

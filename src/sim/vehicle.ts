@@ -255,10 +255,12 @@ export class Vehicle implements VehicleSim {
   /** Arcade only: the slide the player steers, what it is told, and the forces it asks for in this step. */
   private readonly slide = new Slide();
   private readonly told: SlideInput = {
-    speed: 0, nose: 0, yaw: 0, grip: 0, use: 0, pull: 0, climb: 0, front: 0, throttle: 0, brake: 0, handbrake: 0, touching: false,
+    speed: 0, nose: 0, yaw: 0, grip: 0, use: 0, pull: 0, climb: 0, hill: 0, front: 0, throttle: 0, brake: 0, handbrake: 0, touching: false,
   };
   /** Share of the forces on the car that is the slide's. Always 0 in the realistic car. */
   private sliding = 0;
+  /** Arcade only: what the brake takes back from a downhill road, as a share of the car's weight. 0 on a level road and uphill. */
+  private hill = 0;
 
   // rigid body (world frame)
   private x = 0;
@@ -512,7 +514,7 @@ export class Vehicle implements VehicleSim {
     this.cornerS.fill(pose.s);
     this.driver.reset();
     this.slide.reset();
-    this.sliding = 0;
+    this.sliding = this.hill = 0;
     this.drive.reset(0);
     for (const w of this.w) {
       w.travel = w.travelRate = w.hubSpeed = w.omega = w.rotation = 0;
@@ -591,6 +593,7 @@ export class Vehicle implements VehicleSim {
     const throttleIn = reversing ? c.brake : c.throttle;
     const brakeIn = reversing ? c.throttle : c.brake;
     d.pedals(SIM_DT, throttleIn, brakeIn, c.handbrake, c.analog);
+    this.hill = arcade && d.brake > 0 ? this.downhill(ground) : 0;
 
     // --- steering
     const grip = 0.5 * (w[0].sample.grip + w[1].sample.grip);
@@ -706,6 +709,20 @@ export class Vehicle implements VehicleSim {
     this.writeState((this.vx - v0x) * inv, (this.vy - v0y) * inv, (this.vz - v0z) * inv);
   }
 
+  /**
+   * Arcade: how much of the pull of a downhill road this press of the brake takes back, as a share of the car's weight.
+   * All of it from a light press on, and less below that: a touch of the pedal is no step. It goes by the slope of the
+   * road along the car's way, not by how fast the car sinks, which is never quite nothing on its springs.
+   */
+  private downhill(ground: number): number {
+    const p = this.p;
+    const n = this.body.normal;
+    const fall = (n[0] * this.vx + n[2] * this.vz) / (n[1] * Math.max(1, ground));
+    if (fall <= p.arcadeHillFrom) return 0;
+    const press = Math.min(1, this.driver.brake / p.arcadeHillPedal);
+    return (fall / Math.sqrt(1 + fall * fall)) * Math.min(1, fall / p.arcadeHillFrom - 1) * press * (2 - press);
+  }
+
   /** Arcade: tell the slide how the car moves and take the front wheels over from the driver as far as it goes. */
   private steerSlide(c: Controls, forward: number, side: number, yaw: number, ground: number, before: number, latScale = 0): void {
     const p = this.p;
@@ -722,6 +739,8 @@ export class Vehicle implements VehicleSim {
     t.use = frontGrip > 1 ? Math.abs(w[0].fy + w[1].fy) / (frontLat !== 1 ? frontGrip * frontLat : frontGrip) : 0;
     t.pull = Math.min(this.drive.pull(ground, this.assists.autoShift), SLIDE.pull * rearGrip) / p.mass;
     t.climb = (GRAVITY * this.vy) / Math.max(5, ground);
+    // On its wheels only, like the turning it asks for: nothing in the air.
+    t.hill = GRAVITY * this.hill * Math.min(1, (w[0].load + w[1].load + w[2].load + w[3].load) / (0.6 * p.mass * GRAVITY));
     t.front = Math.atan2(side + p.cgToFront * yaw, Math.max(forward, 3));
     t.throttle = d.throttle;
     t.brake = d.brake;
@@ -820,6 +839,10 @@ export class Vehicle implements VehicleSim {
     const nonSlide = hbFade > 0 ? hbFade * (1 - this.slide.mix) : 0;
     const brakeAid = arcade ? this.driver.brake * (1 - sliding) : 0;
     const wheelBrakeBoost = brakeAid > 0 ? 1 + brakeAid * (p.arcadeBrakeGrip - 1) : 1;
+    // Downhill the brakes press harder by what the road's pull is, and each tyre holds that much more for the load on it:
+    // the car slows as on a level road, with its tyres as near to their limit as they are there.
+    const hill = this.hill;
+    const hillBrake = hill > 0 ? (hill * p.mass * GRAVITY * p.wheelRadius) / (2 * (p.brakeTorqueFront + p.brakeTorqueRear)) : 0;
     let Px = 0;
     let Py = 0;
     let Pz = 0;
@@ -920,6 +943,7 @@ export class Vehicle implements VehicleSim {
       let tx = 0;
       let ty = 0;
       let latBoost = 1;
+      let brakeBoost = wheelBrakeBoost;
       if (load > 0) {
         // Loose ground needs far more slip before it gives its best.
         const pk = this.peakScale(s.grip) * (s.kind === 'gravel' || s.kind === 'dirt' || s.kind === 'grass' ? 2.2 : 1);
@@ -969,7 +993,8 @@ export class Vehicle implements VehicleSim {
           latGrip = grip;
         }
         latBoost = latScale > 0 ? 1 + latScale * ((k.front ? p.arcadeGripFront : p.arcadeGripRear) - 1) : 1;
-        const longBoost = brakeAid > 0 && nxs < 0 ? wheelBrakeBoost : 1;
+        if (hill > 0) brakeBoost += hill / (mu * p.muX);
+        const longBoost = brakeAid > 0 && nxs < 0 ? brakeBoost : 1;
         tx = longBoost !== 1 ? grip * nxs * p.muX * longBoost : grip * nxs * p.muX;
         ty = latBoost !== 1 ? latGrip * nys * p.muY * latBoost : latGrip * nys * p.muY;
         // Close to standstill the tyre is a spring; damp it so the car sits still.
@@ -1007,7 +1032,7 @@ export class Vehicle implements VehicleSim {
       Fx += ax;
       Fy += ay;
       Fz += az;
-      const longScale = brakeAid > 0 && tx < 0 ? 1 / wheelBrakeBoost : 1;
+      const longScale = brakeAid > 0 && tx < 0 ? 1 / brakeBoost : 1;
       const latRollScale = latBoost !== 1 ? 1 / latBoost : 1;
       if (longScale !== 1 || latRollScale !== 1) {
         const rwx = fx * (tx * longScale) + sx * (ty * latRollScale);
@@ -1143,7 +1168,7 @@ export class Vehicle implements VehicleSim {
     const abs = this.assists.abs || arcade;
     for (let i = 0; i < 4; i++) {
       const k = w[i]!;
-      let torque = (wheelBrakeBoost !== 1 ? brake * wheelBrakeBoost : brake) * (k.front ? p.brakeTorqueFront : p.brakeTorqueRear);
+      let torque = ((wheelBrakeBoost !== 1 ? brake * wheelBrakeBoost : brake) + hillBrake) * (k.front ? p.brakeTorqueFront : p.brakeTorqueRear);
       if (yawHelp !== 0 && k.front && yawHelp > 0 === (i === 1)) {
         torque += Math.abs(yawHelp) * 0.45 * p.brakeTorqueFront;
       }

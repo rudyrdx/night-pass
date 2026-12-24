@@ -126,6 +126,12 @@ export interface CarParams {
   arcadeBrakeWithSteer: number;
   /** Longitudinal braking grip and brake-torque multiplier in Arcade drive mode (outside a slide). */
   arcadeBrakeGrip: number;
+  /**
+   * In Arcade the brake takes back what a downhill road gives: all of it from this much pedal on. A road that falls by
+   * less than `arcadeHillFrom`, metres per metre, counts as level; one that falls by twice that counts in full.
+   */
+  arcadeHillPedal: number;
+  arcadeHillFrom: number;
   /** Share of pure lateral tyre grip retained under combined-slip braking in Arcade drive mode. */
   arcadeComboReliefFront: number;
   arcadeComboReliefRear: number;
@@ -337,6 +343,8 @@ export const CAR: CarParams = {
   brakeWithSteer: 0.4,
   arcadeBrakeWithSteer: 0.85,
   arcadeBrakeGrip: 1.35,
+  arcadeHillPedal: 0.4,
+  arcadeHillFrom: 0.005,
   arcadeComboReliefFront: 0.9,
   arcadeComboReliefRear: 0.88,
   arcadeGripFront: 1.4,

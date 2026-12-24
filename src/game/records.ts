@@ -35,10 +35,32 @@ function physicsOf(track: Track, sim: VehicleSim, drive: DriveMode): string {
     sim.reset({ s: track.gridS, d: 0, speed: 20 });
     for (let i = 0; i < 2.5 / SIM_DT; i++) sim.step(SLIDE_PROBE[Math.floor(i / 60) % SLIDE_PROBE.length]!);
   }
-  const hash = hashState(sim.state);
+  let hash = hashState(sim.state);
+  // Its brakes make up for a road that falls. Only a course that has one gets this part, and with it another fingerprint.
+  const descent = drive === 'arcade' ? steepestDescent(track) : null;
+  if (descent !== null) {
+    sim.reset({ s: descent, d: 0, speed: 25 });
+    for (let i = 0; i < 1 / SIM_DT; i++) sim.step(BRAKE_PROBE[Math.floor(i / 60) % BRAKE_PROBE.length]!);
+    hash += `-${hashState(sim.state)}`;
+  }
   sim.setAssists({ drive: 'realistic', ...own });
   sim.drainEvents([]);
   return hash;
+}
+
+/** Where the road falls most steeply, or null on a course without a descent of more than 2 %. */
+function steepestDescent(track: Track): number | null {
+  const f = newTrackFrame();
+  let steepest = -0.02;
+  let at: number | null = null;
+  for (let i = 0; i < 512; i++) {
+    const s = (i / 512) * track.length;
+    const { grade } = track.frameAt(s, f);
+    if (grade >= steepest) continue;
+    steepest = grade;
+    at = s;
+  }
+  return at;
 }
 
 const probe = (steer: number, throttle: number, brake: number): Controls => ({
@@ -56,6 +78,8 @@ const STICK_PROBE = [
   { ...probe(-0.4, 0, 0.3), analog: true },
 ];
 const SLIDE_PROBE = [{ ...probe(1, 0, 0), handbrake: 1 }, probe(0, 1, 0), probe(-1, 1, 0), probe(1, 0.5, 0), probe(0, 0, 0)];
+/** A light press, where the make-up is still coming in, then all of it. */
+const BRAKE_PROBE = [{ ...probe(0, 0, 0.25), analog: true }, probe(0, 0, 1)];
 const PROBE_ASSISTS: Assists = {
   abs: true,
   tractionControl: true,

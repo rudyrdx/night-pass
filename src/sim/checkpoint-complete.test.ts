@@ -19,6 +19,7 @@ const IDLE = /^(evCount|hitSpeed|w\.\d\.stopHit)$/;
 /** Written in every step before anything reads it. The second test fills all of it with rubbish. */
 const REWRITTEN: readonly [fields: RegExp, by: string][] = [
   [/^(sliding|told\.\w+)$/, 'steerSlide, from this step\'s speeds and grip'],
+  [/^hill$/, 'step, from this step\'s brake pedal and the slope under the car'],
   [/^slide\.thumb\.\w+$/, 'Slide.step, a copy of the stick'],
   [/^driver\.(counter|guard|trim|spinning)$/, 'DriverShaper.steer, and step just before it'],
   [/^drive\.(shiftStarted|shiftEventFrom|shiftEventTo)$/, 'Drivetrain.control and begin; read in the same step only'],
