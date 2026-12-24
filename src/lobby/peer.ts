@@ -10,8 +10,26 @@ export interface PeerEvents {
 
 const FAST = 1200;
 const RELIABLE = 16 * 1024;
+/** From pairing to a working connection, on either side. */
+const CONNECT_MS = 20_000;
+/** Gathering can wait many seconds for a network adapter or a server that never answers. Go with what is there by then. */
+const GATHER_MS = 2500;
+const NO_ROUTE = 'No direct connection between your two networks. Some home, office and mobile networks do not allow one. Trying from another network can help.';
 
-export const preparePeer = () => new RTCPeerConnection({ iceServers: [] });
+/** They tell a browser the address its network shows to the outside. They see that address and nothing of the game. */
+const STUN = 'stun:stun.cloudflare.com:3478,stun:stun.l.google.com:19302';
+
+/**
+ * VITE_LOBBY_STUN, set for a build: addresses separated by commas, or "none". Without it a build that has a lobby
+ * service uses the list above. Local play needs no such server and asks none.
+ */
+export function iceServers(env: Partial<ImportMetaEnv> = import.meta.env): RTCIceServer[] {
+  const list: string = env.VITE_LOBBY_STUN || (env.VITE_LOBBY_URL ? STUN : 'none');
+  const urls = list.split(',').map(url => url.trim()).filter(url => /^stuns?:[a-z0-9.-]+(:\d{1,5})?$/i.test(url));
+  return urls.length ? [{ urls }] : [];
+}
+
+export const preparePeer = () => new RTCPeerConnection({ iceServers: iceServers() });
 
 /** One direct, data-only link per pairing. The coordinator carries one complete SDP per side. */
 export function createPeer(host: boolean, events: PeerEvents, prepared?: RTCPeerConnection) {
@@ -23,7 +41,8 @@ export function createPeer(host: boolean, events: PeerEvents, prepared?: RTCPeer
   let ready = false;
   let closed = false;
   let grace: ReturnType<typeof setTimeout> | undefined;
-  const deadline = setTimeout(() => fail('Direct connection timed out. Try the same local network.'), 20_000);
+  let gathering: ReturnType<typeof setTimeout> | undefined;
+  const deadline = setTimeout(() => fail(NO_ROUTE), CONNECT_MS);
   // The other end can open both channels before our second open event.
   const early: ArrayBuffer[] = [];
 
@@ -32,6 +51,7 @@ export function createPeer(host: boolean, events: PeerEvents, prepared?: RTCPeer
     closed = true;
     clearTimeout(deadline);
     clearTimeout(grace);
+    clearTimeout(gathering);
     early.length = 0;
     pc?.close();
   }
@@ -74,15 +94,16 @@ export function createPeer(host: boolean, events: PeerEvents, prepared?: RTCPeer
         if (quick) events.fast(data);
         else events.reliable(data);
       } else if (!quick) {
-        if (early.length >= 4) return fail('Too many packets before connection.');
+        // A lost first message can hold back the other channel. Only the newest state matters by then.
+        if (early.length >= 4) early.shift();
         early.push(data);
       }
     };
     checkOpen();
   }
 
-  function publish() {
-    if (closed || sent || pc.iceGatheringState !== 'complete') return;
+  function publish(late = false) {
+    if (closed || sent || (!late && pc.iceGatheringState !== 'complete')) return;
     const sdp = pc.localDescription?.sdp;
     if (!sdp || sdp.length > MAX_SDP_LENGTH || !/^a=candidate:/m.test(sdp)) {
       return fail('No usable direct connection candidates.');
@@ -100,6 +121,7 @@ export function createPeer(host: boolean, events: PeerEvents, prepared?: RTCPeer
       // With a remote offer this creates the answer. The host starts in stable state.
       await pc.setLocalDescription();
       publish();
+      if (!closed && !sent) gathering = setTimeout(() => publish(true), GATHER_MS);
     } catch {
       fail('Could not negotiate the direct connection.');
     }
@@ -129,11 +151,11 @@ export function createPeer(host: boolean, events: PeerEvents, prepared?: RTCPeer
 
   try {
     pc = prepared ?? preparePeer();
-    pc.onicegatheringstatechange = publish;
+    pc.onicegatheringstatechange = () => publish();
     pc.onconnectionstatechange = () => {
       if (closed) return;
       const state = pc.connectionState;
-      if (state === 'failed' || state === 'closed') fail('Direct connection lost.');
+      if (state === 'failed' || state === 'closed') fail(ready ? 'Direct connection lost.' : NO_ROUTE);
       else if (state === 'disconnected') grace ??= setTimeout(() => fail('Driver disconnected.'), 8000);
       else if (state === 'connected') {
         clearTimeout(grace);

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createPeer } from './peer';
+import { createPeer, iceServers } from './peer';
 
 const sdp = 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:example\r\n';
 
@@ -106,9 +106,71 @@ it('ignores pending negotiation after intentional shutdown', async () => {
   expect(events.fail).not.toHaveBeenCalled();
 });
 
-it('times out a silent peer once', () => {
+it('times out a silent peer once, with a reason a player can use', () => {
   const { pc, events } = setup(false);
-  vi.advanceTimersByTime(20_000);
-  expect(events.fail).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(19_999);
+  expect(events.fail).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(events.fail).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('No direct connection between your two networks'));
   expect(pc.close).toHaveBeenCalledTimes(1);
+});
+
+it('sends what it has found when the search for addresses does not end', async () => {
+  const { peer, events, pc } = setup(true);
+  await vi.advanceTimersByTimeAsync(2499);
+  expect(events.signal).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(events.signal).toHaveBeenCalledExactlyOnceWith(sdp);
+  pc.iceGatheringState = 'complete';
+  pc.onicegatheringstatechange();
+  expect(events.signal).toHaveBeenCalledTimes(1);
+  expect(events.fail).not.toHaveBeenCalled();
+  peer.close();
+});
+
+it('ends at once when the search for addresses found nothing', async () => {
+  const { events, pc } = setup(true);
+  pc.localDescription = { sdp: 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n' };
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(events.signal).not.toHaveBeenCalled();
+  expect(events.fail).toHaveBeenCalledTimes(1);
+});
+
+it('tells a connection that never came about from one that was lost', () => {
+  const never = setup(true);
+  never.pc.connectionState = 'failed';
+  never.pc.onconnectionstatechange();
+  expect(never.events.fail).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('No direct connection'));
+  const lost = setup(true);
+  for (const channel of lost.channels) {
+    channel.readyState = 'open';
+    channel.onopen();
+  }
+  lost.pc.connectionState = 'failed';
+  lost.pc.onconnectionstatechange();
+  expect(lost.events.fail).toHaveBeenCalledExactlyOnceWith('Direct connection lost.');
+});
+
+it('keeps the newest states while the second channel is still missing', () => {
+  const { channels: [fast, reliable], events, peer } = setup(true);
+  reliable.readyState = 'open';
+  reliable.onopen();
+  const states = Array.from({ length: 9 }, (_, i) => new ArrayBuffer(i + 1));
+  for (const data of states) reliable.onmessage({ data });
+  expect(events.fail).not.toHaveBeenCalled();
+  fast.readyState = 'open';
+  fast.onopen();
+  expect(events.reliable.mock.calls.map(([data]) => data.byteLength)).toEqual([6, 7, 8, 9]);
+  peer.close();
+});
+
+it('asks public servers for the outside address only in a build for the internet', () => {
+  expect(iceServers({})).toEqual([]);
+  const [servers] = iceServers({ VITE_LOBBY_URL: 'https://lobby.example' });
+  expect(servers!.urls).toHaveLength(2);
+  // An unset variable reaches the build as an empty text.
+  expect(iceServers({ VITE_LOBBY_URL: 'https://lobby.example', VITE_LOBBY_STUN: '' })).toEqual([servers]);
+  expect(iceServers({ VITE_LOBBY_URL: 'https://lobby.example', VITE_LOBBY_STUN: 'none' })).toEqual([]);
+  expect(iceServers({ VITE_LOBBY_STUN: ' stun:one.example , stun:two.example:3478, https://three.example' }))
+    .toEqual([{ urls: ['stun:one.example', 'stun:two.example:3478'] }]);
 });
