@@ -35,6 +35,7 @@
   },
   "dependencies": {
     "@strudel/web": "^1.4.0",
-    "three": "0.188.0"
+    "three": "0.188.0",
+    "trystero": "0.27.0"
   }
 }
