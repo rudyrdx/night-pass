@@ -56,7 +56,7 @@ const grow = (source: TextureNode, p: Node<'vec2'>): Node<'vec4'> => {
   return sum.div(16) as Node<'vec4'>;
 };
 
-/** Glow pyramid and light meter: 6 small passes down, 3 up, 1 pixel of metering. */
+/** Glow pyramid and light meter: 6 small passes down, 3 up, then metering. */
 export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
   const { color } = inputs;
   const size = new Vector2();
@@ -166,23 +166,38 @@ export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
   const coloursNode = texture(colours.texture);
 
   // --- light meter: centre-weighted mean of the recorded picture outside the cabin, then a slow loop
+  // Reduce each row independently. Column zero holds colour, column one holds brightness and weight.
+  const rows = smallTarget('meter rows', { nearest: true, float32: true });
+  rows.setSize(2, ROWS);
+  const rowsMaterial = quadMaterial(
+    'meter_rows',
+    Fn(() => {
+      const y = int(uv().y.mul(ROWS)).toVar();
+      const colour = vec4(0).toVar();
+      const brightness = vec2(0).toVar();
+      Loop({ start: int(0), end: int(COLS), type: 'int', condition: '<' }, ({ i }) => {
+        const p = vec2(float(i), float(y)).add(0.5).div(vec2(COLS, ROWS)).toVar();
+        const d = p.sub(vec2(0.5, 0.42)).mul(vec2(1.8, 2.4)).toVar();
+        const centre = exp2(d.dot(d).negate()).toVar();
+        const outside = smoothstep(u.p.cabinDepth.mul(0.9), u.p.cabinDepth, inputs.viewDistance(p as Node<'vec2'>));
+        const w = centre.mul(outside).toVar();
+        colour.addAssign(coloursNode.load(ivec2(i, y)).mul(centre));
+        brightness.addAssign(vec2(levels[3]!.sample(p).level(int(0)).a.mul(w), w));
+      });
+      return uv().x.lessThan(0.5).select(colour, vec4(brightness, 0, 0));
+    })(),
+  );
+  const rowNode = texture(rows.texture);
   const meterMaterial = quadMaterial(
     'meter',
     Fn(() => {
-      const sum = float(0).toVar();
-      const weight = float(1e-3).toVar();
       const colour = vec4(0).toVar();
-      Loop({ start: int(0), end: int(COLS * ROWS), type: 'int', condition: '<' }, ({ i }) => {
-        const p = vec2(float(i.mod(int(COLS))), float(i.div(int(COLS)))).add(0.5).div(vec2(COLS, ROWS)).toVar();
-        const d = p.sub(vec2(0.5, 0.42)).mul(vec2(1.8, 2.4)).toVar();
-        const outside = smoothstep(u.p.cabinDepth.mul(0.9), u.p.cabinDepth, inputs.viewDistance(p as Node<'vec2'>));
-        const centre = exp2(d.dot(d).negate()).toVar();
-        const w = centre.mul(outside).toVar();
-        colour.addAssign(coloursNode.load(ivec2(i.mod(int(COLS)), i.div(int(COLS)))).mul(centre));
-        sum.addAssign(levels[3]!.sample(p).level(int(0)).a.mul(w));
-        weight.addAssign(w);
+      const brightness = vec2(0, 1e-3).toVar();
+      Loop({ start: int(0), end: int(ROWS), type: 'int', condition: '<' }, ({ i }) => {
+        colour.addAssign(rowNode.load(ivec2(0, i)));
+        brightness.addAssign(rowNode.load(ivec2(1, i)).xy);
       });
-      const mean = max(sum.div(weight), 1e-3).toVar();
+      const mean = max(brightness.x.div(brightness.y), 1e-3).toVar();
 
       const start = beforeNode.load(ivec2(0, 0)).r;
       const current = log2(start.greaterThan(0).select(start, u.p.manualGain)).toVar();
@@ -225,10 +240,11 @@ export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
     draw(upMaterials[0]!, up[0]!);
     if (colours.width !== COLS) colours.setSize(COLS, ROWS);
     draw(coloursMaterial, colours);
+    draw(rowsMaterial, rows);
     draw(meterMaterial, meterNow);
   });
-  for (const m of [halfMaterial, ...downMaterials, ...upMaterials, coloursMaterial, meterMaterial]) passes.addMaterial(m);
-  for (const t of [...down, ...up, colours, meterNow, meterBefore]) passes.own(t);
+  for (const m of [halfMaterial, ...downMaterials, ...upMaterials, coloursMaterial, rowsMaterial, meterMaterial]) passes.addMaterial(m);
+  for (const t of [...down, ...up, colours, rows, meterNow, meterBefore]) passes.own(t);
 
   const gain = passes.output(meterNow);
   return {
