@@ -601,8 +601,12 @@ export class Vehicle implements VehicleSim {
     const excess = drift ? Math.max(0, Math.max(w[2].omega, w[3].omega) * p.wheelRadius - speed) : 0;
     // Without drive they lose some 25 m/s every second.
     d.spinning = Math.min(p.driftSpin, excess / 25);
-    d.steer(SIM_DT, c.steer, c.analog, forward, side, yaw, grip, peak, arcade ? DEFAULT_ASSISTS.steeringHelp : a.steeringHelp, drift);
-    if (arcade) this.steerSlide(c, forward, side, yaw, ground, angle0);
+    const hbFade = arcade ? clamp(1 - d.handbrake / 0.25, 0, 1) : 0;
+    const nonSlide = hbFade > 0 ? hbFade * (1 - this.slide.mix) : 0;
+    const speedBoost = nonSlide > 0 ? nonSlide * clamp((speed - 5.5) / 6.5, 0, 1) : 0;
+    const steerGrip = speedBoost > 0 ? grip * (1 + speedBoost * (p.arcadeGripFront - 1)) : grip;
+    d.steer(SIM_DT, c.steer, c.analog, forward, side, yaw, steerGrip, peak, arcade ? DEFAULT_ASSISTS.steeringHelp : a.steeringHelp, drift, nonSlide);
+    if (arcade) this.steerSlide(c, forward, side, yaw, ground, angle0, speedBoost);
     else this.sliding = 0;
     const angle1 = d.angle;
 
@@ -616,9 +620,13 @@ export class Vehicle implements VehicleSim {
     if (tractionControl && throttle > 0.05) {
       const rearGrip = w[2].grip + w[3].grip;
       const frontGrip = w[0].grip + w[1].grip;
-      const rearUse = rearGrip > 1 ? Math.abs(w[2].fy + w[3].fy) / rearGrip : 1;
+      const tcHbFade = arcade ? clamp(1 - d.handbrake / 0.25, 0, 1) : 0;
+      const tcLatScale = tcHbFade > 0 ? tcHbFade * (1 - this.slide.mix) * clamp((speed - 5.5) / 6.5, 0, 1) : 0;
+      const rearLat = tcLatScale > 0 ? 1 + tcLatScale * (p.arcadeGripRear - 1) : 1;
+      const frontLat = tcLatScale > 0 ? 1 + tcLatScale * (p.arcadeGripFront - 1) : 1;
+      const rearUse = rearGrip > 1 ? Math.abs(w[2].fy + w[3].fy) / (rearLat !== 1 ? rearGrip * rearLat : rearGrip) : 1;
       // The front tyres load up first and show what the rear is about to need.
-      const frontUse = frontGrip > 1 ? Math.abs(w[0].fy + w[1].fy) / frontGrip : 1;
+      const frontUse = frontGrip > 1 ? Math.abs(w[0].fy + w[1].fy) / (frontLat !== 1 ? frontGrip * frontLat : frontGrip) : 1;
       // Only cornering counts. At a crawl the tyres can be loaded sideways by a wall
       // or a slope, and trimming the throttle for that would pin the car there.
       const cornering = clamp((speed - 4) / 6, 0, 1);
@@ -672,7 +680,7 @@ export class Vehicle implements VehicleSim {
     if (drv.shiftStarted) this.event(EV_SHIFT, drv.shiftEventFrom, drv.shiftEventTo);
 
     // --- parked: hold the car when nothing is pressed, as a foot on the brake would
-    let brake = d.brakeOut(c.analog);
+    let brake = d.brakeOut(c.analog, arcade ? p.arcadeBrakeWithSteer : p.brakeWithSteer);
     if (d.throttle < 0.02 && speed < 0.6) brake = Math.max(brake, 0.35);
     // In first gear the brake key held at rest must not fight the change to reverse.
     if (drv.shifting && drv.gear <= 1 && speed < 0.6) brake = Math.max(brake, 0.35);
@@ -699,18 +707,19 @@ export class Vehicle implements VehicleSim {
   }
 
   /** Arcade: tell the slide how the car moves and take the front wheels over from the driver as far as it goes. */
-  private steerSlide(c: Controls, forward: number, side: number, yaw: number, ground: number, before: number): void {
+  private steerSlide(c: Controls, forward: number, side: number, yaw: number, ground: number, before: number, latScale = 0): void {
     const p = this.p;
     const d = this.driver;
     const w = this.w;
     const t = this.told;
     const frontGrip = w[0].grip + w[1].grip;
     const rearGrip = w[2].grip + w[3].grip;
+    const frontLat = latScale > 0 ? 1 + latScale * (p.arcadeGripFront - 1) : 1;
     t.speed = ground;
     t.nose = ground > 1 ? Math.atan2(-side, forward) : 0;
     t.yaw = yaw;
     t.grip = (frontGrip + rearGrip) / p.mass;
-    t.use = frontGrip > 1 ? Math.abs(w[0].fy + w[1].fy) / frontGrip : 0;
+    t.use = frontGrip > 1 ? Math.abs(w[0].fy + w[1].fy) / (frontLat !== 1 ? frontGrip * frontLat : frontGrip) : 0;
     t.pull = Math.min(this.drive.pull(ground, this.assists.autoShift), SLIDE.pull * rearGrip) / p.mass;
     t.climb = (GRAVITY * this.vy) / Math.max(5, ground);
     t.front = Math.atan2(side + p.cgToFront * yaw, Math.max(forward, 3));
@@ -806,6 +815,11 @@ export class Vehicle implements VehicleSim {
 
     // what the tyres do in the road plane, for the arcade slide only
     const sliding = this.sliding;
+    const arcade = this.assists.drive === 'arcade';
+    const hbFade = arcade ? clamp(1 - handbrake / 0.25, 0, 1) : 0;
+    const nonSlide = hbFade > 0 ? hbFade * (1 - this.slide.mix) : 0;
+    const brakeAid = arcade ? this.driver.brake * (1 - sliding) : 0;
+    const wheelBrakeBoost = brakeAid > 0 ? 1 + brakeAid * (p.arcadeBrakeGrip - 1) : 1;
     let Px = 0;
     let Py = 0;
     let Pz = 0;
@@ -818,6 +832,7 @@ export class Vehicle implements VehicleSim {
     const v = Math.sqrt(vx * vx + vy * vy + vz * vz);
     // d(v·up)/dt from the body turning under a moving car
     const swing = vx * (oy * uz - oz * uy) + vy * (oz * ux - ox * uz) + vz * (ox * uy - oy * ux);
+    const latScale = nonSlide > 0 ? nonSlide * clamp((v - 5.5) / 6.5, 0, 1) : 0;
 
     for (let i = 0; i < 4; i++) {
       const k = w[i]!;
@@ -904,6 +919,7 @@ export class Vehicle implements VehicleSim {
 
       let tx = 0;
       let ty = 0;
+      let latBoost = 1;
       if (load > 0) {
         // Loose ground needs far more slip before it gives its best.
         const pk = this.peakScale(s.grip) * (s.kind === 'gravel' || s.kind === 'dirt' || s.kind === 'grass' ? 2.2 : 1);
@@ -930,6 +946,7 @@ export class Vehicle implements VehicleSim {
         const mu = s.grip * k.mu * (1 - 0.5 * k.float) * (heavy < 0.75 ? 0.75 : heavy > 1.15 ? 1.15 : heavy);
         k.grip = mu * load;
         let grip = 0;
+        let latGrip = 0;
         if (m > 1e-6) {
           const side = look(k.front ? this.curveF : this.curveR, m);
           const f = side + ((look(this.curveL, m) - side) * nxs * nxs) / (m * m);
@@ -939,18 +956,31 @@ export class Vehicle implements VehicleSim {
             fade = 1 - p.slideFade * Math.min(1, vs * 0.04) * Math.min(1, m - 1);
           }
           grip = (f * mu * load * fade) / m;
+          latGrip = grip;
+          if (brakeAid > 0 && nxs < 0) {
+            const an = Math.max(Math.abs(nys), 1e-3);
+            const pureSide = (look(k.front ? this.curveF : this.curveR, Math.min(an, MAX_SLIP)) * mu * load * fade) / an;
+            const relief = k.front ? p.arcadeComboReliefFront : p.arcadeComboReliefRear;
+            const brakeShare = (nxs * nxs) / (m * m);
+            latGrip = grip + (pureSide - grip) * relief * brakeShare * brakeAid;
+          }
         } else {
           grip = p.stiffnessLong * mu * load;
+          latGrip = grip;
         }
-        tx = grip * nxs * p.muX;
-        ty = grip * nys * p.muY;
+        latBoost = latScale > 0 ? 1 + latScale * ((k.front ? p.arcadeGripFront : p.arcadeGripRear) - 1) : 1;
+        const longBoost = brakeAid > 0 && nxs < 0 ? wheelBrakeBoost : 1;
+        tx = longBoost !== 1 ? grip * nxs * p.muX * longBoost : grip * nxs * p.muX;
+        ty = latBoost !== 1 ? latGrip * nys * p.muY * latBoost : latGrip * nys * p.muY;
         // Close to standstill the tyre is a spring; damp it so the car sits still.
         if (carry < 3) {
           const slow = 1 - carry / 3;
           const share = (slow * slow * load) / p.refLoad;
           tx += slipX * 2600 * share;
           ty += slipY * 7000 * share;
-          const cap = mu * p.muX * load;
+          const cap = (longBoost !== 1 || latBoost !== 1)
+            ? mu * Math.max(p.muX * longBoost, p.muY * latBoost) * load
+            : mu * p.muX * load;
           const mag = Math.sqrt(tx * tx + ty * ty);
           if (mag > cap) {
             tx *= cap / mag;
@@ -977,9 +1007,30 @@ export class Vehicle implements VehicleSim {
       Fx += ax;
       Fy += ay;
       Fz += az;
-      Tx += cy * az - cz * ay;
-      Ty += cz * ax - cx * az;
-      Tz += cx * ay - cy * ax;
+      const longScale = brakeAid > 0 && tx < 0 ? 1 / wheelBrakeBoost : 1;
+      const latRollScale = latBoost !== 1 ? 1 / latBoost : 1;
+      if (longScale !== 1 || latRollScale !== 1) {
+        const rwx = fx * (tx * longScale) + sx * (ty * latRollScale);
+        const rwy = fy * (tx * longScale) + sy * (ty * latRollScale);
+        const rwz = fz * (tx * longScale) + sz * (ty * latRollScale);
+        const rax = rwx + load * (nx - un * ux);
+        const ray = rwy + load * (ny - un * uy);
+        const raz = rwz + load * (nz - un * uz);
+        const mBaseX = cy * raz - cz * ray;
+        const mBaseY = cz * rax - cx * raz;
+        const mBaseZ = cx * ray - cy * rax;
+        const mFullX = cy * az - cz * ay;
+        const mFullY = cz * ax - cx * az;
+        const mFullZ = cx * ay - cy * ax;
+        const yawDelta = (mFullX - mBaseX) * ux + (mFullY - mBaseY) * uy + (mFullZ - mBaseZ) * uz;
+        Tx += mBaseX + ux * yawDelta;
+        Ty += mBaseY + uy * yawDelta;
+        Tz += mBaseZ + uz * yawDelta;
+      } else {
+        Tx += cy * az - cz * ay;
+        Ty += cz * ax - cx * az;
+        Tz += cx * ay - cy * ax;
+      }
       // Body-frame longitudinal force for the anti-dive / anti-squat linkage.
       k.link = k.anti * -(wx * bx + wy * by + wz * bz);
       k.wx = wx * rx + wy * ry + wz * rz;
@@ -1049,7 +1100,8 @@ export class Vehicle implements VehicleSim {
       const o = w[i ^ 1]!;
       const t = k.travel;
       const rate = k.travelRate;
-      let f = k.preload + k.spring * t + k.arb * (t - o.travel);
+      const arb = nonSlide > 0 ? k.arb * (1 + 0.75 * nonSlide) : k.arb;
+      let f = k.preload + k.spring * t + arb * (t - o.travel);
       // digressive damper: firm for body control, softer over sharp edges
       const c = rate > 0 ? k.bump : k.rebound;
       f += (c * rate) / (1 + Math.abs(rate) * 0.55);
@@ -1088,10 +1140,10 @@ export class Vehicle implements VehicleSim {
     w[3].omega = drv.omegaR;
     w[0].omega -= (dt * w[0].fx * R) / p.wheelInertia;
     w[1].omega -= (dt * w[1].fx * R) / p.wheelInertia;
-    const abs = this.assists.abs || this.assists.drive === 'arcade';
+    const abs = this.assists.abs || arcade;
     for (let i = 0; i < 4; i++) {
       const k = w[i]!;
-      let torque = brake * (k.front ? p.brakeTorqueFront : p.brakeTorqueRear);
+      let torque = (wheelBrakeBoost !== 1 ? brake * wheelBrakeBoost : brake) * (k.front ? p.brakeTorqueFront : p.brakeTorqueRear);
       if (yawHelp !== 0 && k.front && yawHelp > 0 === (i === 1)) {
         torque += Math.abs(yawHelp) * 0.45 * p.brakeTorqueFront;
       }
@@ -1100,7 +1152,8 @@ export class Vehicle implements VehicleSim {
         // Leave some of the tyre for cornering when it is already working sideways.
         const pk = k.peak;
         const lateral = Math.min(1, Math.abs(k.slipTan) / (p.peakSlipAngle * pk));
-        const target = p.peakSlipRatio * pk * (1.18 - 0.4 * lateral);
+        const latCut = brakeAid > 0 ? 0.4 - 0.15 * brakeAid : 0.4;
+        const target = p.peakSlipRatio * pk * (1.18 - latCut * lateral);
         if (slip > target) {
           k.absMul = Math.max(0.12, k.absMul - dt * 11 * Math.min(2, slip / target));
           if (!k.absHit) k.absHit = true;

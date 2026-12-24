@@ -122,6 +122,16 @@ export interface CarParams {
   // --- keyboard hands and feet
   /** Holding brake and steer together eases the brake to this share at full steer. */
   brakeWithSteer: number;
+  /** The same brake share in Arcade drive mode. */
+  arcadeBrakeWithSteer: number;
+  /** Longitudinal braking grip and brake-torque multiplier in Arcade drive mode (outside a slide). */
+  arcadeBrakeGrip: number;
+  /** Share of pure lateral tyre grip retained under combined-slip braking in Arcade drive mode. */
+  arcadeComboReliefFront: number;
+  arcadeComboReliefRear: number;
+  /** Lateral grip multipliers in Arcade drive mode before/outside a slide. */
+  arcadeGripFront: number;
+  arcadeGripRear: number;
   /** Seconds for a pedal key to reach full, and to let go. */
   throttleOn: number;
   throttleOff: number;
@@ -325,6 +335,12 @@ export const CAR: CarParams = {
   tcHold: 0.45,
 
   brakeWithSteer: 0.4,
+  arcadeBrakeWithSteer: 0.85,
+  arcadeBrakeGrip: 1.35,
+  arcadeComboReliefFront: 0.9,
+  arcadeComboReliefRear: 0.88,
+  arcadeGripFront: 1.4,
+  arcadeGripRear: 1.45,
   throttleOn: 0.05,
   throttleOff: 0.06,
   brakeOn: 0.06,
