@@ -68,7 +68,13 @@ const isModule = (v: Any): string | null =>
   v && v.root && typeof v.update === 'function' ? null : 'not a SceneModule (needs root and update)';
 
 const params = new URLSearchParams(location.search);
-const tandem = import.meta.env.MODE === 'lobby' && params.get('lobby') !== '0';
+/**
+ * Whether this build has the lobby for two drivers: a build that knows the address of its service, or a `lobby` build,
+ * which is served together with one of its own (tools/lobby). In any other build nothing of it is left.
+ */
+const LOBBY = import.meta.env.MODE === 'lobby' || !!import.meta.env.VITE_LOBBY_URL;
+/** The lobby instead of the game for one: only when asked for, and not on a phone. A `lobby` build starts with it. */
+const tandem = LOBBY && !handheld && (import.meta.env.MODE === 'lobby' ? params.get('lobby') !== '0' : asked('lobby'));
 
 /** Longest wait for one module once nothing arrives any more, ms. */
 const PATIENCE = handheld ? PHONE.patience : 60000;

@@ -9,6 +9,7 @@
     "lobby": "vite --config tools/lobby/vite.config.ts --mode lobby --port 5190",
     "lobby:build": "vite build --config tools/lobby/vite.config.ts --mode lobby --outDir dist-lobby",
     "lobby:preview": "vite preview --config tools/lobby/vite.config.ts --outDir dist-lobby --port 5190",
+    "lobby:build-check": "node tools/lobby/build-check.mjs",
     "lobby:playtest": "node tools/lobby/playtest.mjs",
     "lobby:conditions": "node --import tsx tools/lobby/conditions.mjs",
     "lobby:recovery": "node --import tsx tools/lobby/recovery.mjs",

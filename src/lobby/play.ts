@@ -1,3 +1,10 @@
+import '../car';
+import '../game';
+// These two for the sake of the build alone. The lobby shares parts of the car, the game and the interface with the game
+// for one. Asking for the whole of each keeps them in the files they are in anyway; otherwise the shared parts move to
+// files of their own, which somebody who never opens the lobby would have to fetch too. See tools/lobby/build-check.mjs.
+import '../car';
+import '../game';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import type { GameRenderer } from '../core/scene';
 import { CAMERA_MOUNTS, SIM_HZ, type CameraRig, type FrameContext, type InputSource, type SimEvent } from '../core/types';
