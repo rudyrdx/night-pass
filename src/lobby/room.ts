@@ -1,31 +1,33 @@
-import {
-  LEASE_MS, LOBBY_PATH, type LobbyMember, type LobbyRequest, type LobbyResponse, type LobbyState,
-} from './coordination';
+import { LEASE_MS, type LobbyMember, type LobbyRequest, type LobbyState } from './coordination';
 import type { Drive } from './drive';
+import { ended, expired, refused, silent, unreached } from './messages';
 import { readTransfer, transfer } from './packets';
-import { createPeer, preparePeer } from './peer';
+import type { LobbyService, Peer } from './service';
 
 const REQUEST_MS = 2200;
 const POLL_MS = 800;
+/** While the direct connection is being made: at first both wait for every step of it. */
+const HURRY_MS = 200;
+const HURRY_FOR = 10_000;
 // A final in-flight owner request can renew the lease after the direct connection drops.
 const RECOVERY_MS = LEASE_MS + REQUEST_MS + POLL_MS;
 const TRANSFER_MS = 2500;
+/** A host may look away for this long while the invitation is on its way to the other driver. */
+export const AWAY_MS = 10 * 60_000;
+/** How long a notice stays on the picture. */
+export const NOTICE_MS = 8000;
 
-async function post(request: LobbyRequest, keepalive = false): Promise<LobbyResponse> {
-  const response = await fetch(import.meta.env.BASE_URL + LOBBY_PATH.slice(1), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'omit',
-    body: JSON.stringify(request), signal: AbortSignal.timeout(REQUEST_MS), keepalive, redirect: 'error',
-  });
-  if (!response.headers.get('Content-Type')?.includes('application/json')) throw new Error('Lobby service unavailable');
-  return response.json();
-}
+const hidden = () => typeof document !== 'undefined' && document.hidden;
 
 /** The coordinator alone changes the host and pairing. Timers can only suspend or close a seat. */
 export class Room {
   private state?: LobbyState;
-  private peer?: ReturnType<typeof createPeer>;
-  private prepared?: RTCPeerConnection;
+  private peer?: Peer;
+  /** This pairing has had its peer connection. There is one attempt for each. */
+  private linked = false;
   private connected = false;
+  /** The two were connected at some time in this pairing. */
+  private met = false;
   private signaled = false;
   private offer?: string;
   private lastCheckpoint = 0;
@@ -35,38 +37,54 @@ export class Room {
   private wallEnd = 0;
   private refresh = false;
   private busy = false;
-  private exit?: 'leave' | 'handoff';
+  private exit?: 'leave' | 'close' | 'handoff';
   private transfer?: { tick: number; until?: number };
   private ended = false;
   private interrupted = 0;
-  private note = '';
+  private pairedAt = 0;
+  private lastPump = 0;
+  private lastWall = 0;
+  private awaySince = 0;
+  private notice = '';
+  private noticeEnd = 0;
+  /** Why a guest lost the direct connection, for the message when nothing comes of it. */
+  private lost = '';
 
   constructor(
     private readonly drive: Pick<Drive, 'membership' | 'connect' | 'disconnect' | 'fast' | 'reliable' | 'playable' | 'finalTick'>,
-    private readonly onEnd: (message: string) => void,
+    /** `code`: the room goes on, and this driver can join it again with that. */
+    private readonly onEnd: (message: string, code?: string) => void,
+    private readonly service: LobbyService,
   ) {}
 
   async enter(match: string, code?: string) {
-    // The first RTCPeerConnection can block the main thread. Prepare it after opt-in,
-    // before the lease and driving clock start. No offer until a second driver joins.
     try {
-      this.prepared = preparePeer();
-    } catch {
-      return this.finish('WebRTC is unavailable in this browser.');
+      // All that takes its time comes before the lease and the driving clock start.
+      const failure = await this.service.open(code);
+      if (this.ended) return;
+      // Whoever could not get in for now need not write the code again.
+      if (failure) return this.finish(refused(failure), code);
+    } catch (error) {
+      if (this.ended) return;
+      console.warn('[lobby] could not open', error);
+      return this.finish('This browser cannot connect to another one. Try Chrome or Edge, and see that nothing switches WebRTC off.', code);
     }
     const start = performance.now(), wall = Date.now();
+    this.lastPump = start;
+    this.lastWall = wall;
     try {
-      const result = await post(code ? { action: 'join', code, match } : { action: 'create', match });
-      if (!result.ok) return this.finish(result.message);
-      if (!result.state) return this.finish('Could not open the lobby.');
+      const result = await this.service.ask(code ? { action: 'join', code, match } : { action: 'create', match });
       if (this.ended) {
-        const { code, token, epoch } = result.state;
-        void post({ action: 'leave', code, token, epoch }, true).catch(() => {});
+        if (result.ok && result.state) this.goodbye(result.state);
         return;
       }
+      if (!result.ok) return this.finish(refused(result), code);
+      if (!result.state) return this.finish(silent(true), code);
       this.apply(result.state, start, wall);
-    } catch {
-      this.finish('Cannot reach the lobby service. Start the game with pnpm lobby.');
+    } catch (error) {
+      if (this.ended) return;
+      console.warn('[lobby] no answer', error);
+      this.finish(silent(navigator.onLine !== false), code);
     }
   }
 
@@ -74,40 +92,59 @@ export class Room {
     return { code: this.state!.code, token: this.state!.token };
   }
 
+  private say(text: string) {
+    this.notice = text;
+    // Longer texts are for reading, not for a glance.
+    this.noticeEnd = performance.now() + Math.max(NOTICE_MS, text.length * 100);
+  }
+
   private apply(state: LobbyState, sent: number, wall: number) {
     if (performance.now() >= sent + LEASE_MS || Date.now() >= wall + LEASE_MS) {
-      return this.finish('Lobby confirmation arrived too late.');
+      return this.finish(silent(true), state.role === 'guest' ? state.code : undefined);
     }
-    const changed = this.state?.epoch !== state.epoch;
-    const promoted = this.state?.role === 'guest' && state.role === 'host';
+    const before = this.state;
+    const changed = before?.epoch !== state.epoch;
+    const promoted = before?.role === 'guest' && state.role === 'host';
     this.state = state;
     // Start at the time the request left this browser. Never extend a lease by a delayed response.
     this.leaseEnd = sent + LEASE_MS;
     this.wallEnd = wall + LEASE_MS;
     if (changed) {
       if (this.exit === 'handoff') this.exit = undefined; // Never hand off to a replacement.
+      // Of a driver who never got through, the notice about that says more. It stays.
+      if (promoted) this.say('The other driver left. The room is yours now.');
+      else if (state.paired) this.say('');
+      else if (before?.paired && this.met) this.say('The other driver left.');
       this.dropLink();
       this.offer = undefined;
-      this.signaled = false;
+      this.linked = this.signaled = this.met = false;
       this.interrupted = 0;
-      this.note = promoted ? 'You took over at the last confirmed tick.' : '';
+      this.pairedAt = performance.now();
       if (promoted && (!this.lastCheckpoint || performance.now() - this.lastCheckpoint > RECOVERY_MS + REQUEST_MS)) {
-        return this.stop('The recovery copy is too old. Start another room.');
+        return this.stop('The other driver left, and the copy of your car is too old to go on with. Create a new room.');
       }
       this.lastCheckpoint = 0;
       this.drive.membership(state.epoch, state.role);
       if (promoted || this.exit) this.nextPoll = 0;
-      if (state.paired) this.pair(state);
     }
+    if (state.trouble) this.say(unreached(true));
+    this.pair(state);
     if (this.peer && !this.signaled && state.sdp) {
       this.signaled = true;
       this.peer.receiveSignal(state.sdp);
     }
   }
 
+  /**
+   * Starts the direct connection, once both are there for it: it has only so long to come about. A host who is still
+   * looking at another window makes no offer, and a guest waits for the offer.
+   */
   private pair(state: LobbyState) {
-    const live = () => this.peer === peer && this.authorized;
-    const peer = createPeer(state.role === 'host', {
+    if (!state.paired || this.linked || this.exit || (state.role === 'host' ? hidden() : !state.sdp)) return;
+    this.linked = true;
+    const current = () => !this.ended && this.peer === peer;
+    const live = () => current() && this.authorized;
+    const peer = this.service.link(state.role === 'host', state.epoch, {
       signal: sdp => {
         if (!live()) return;
         this.offer = sdp;
@@ -115,7 +152,7 @@ export class Room {
       },
       open: () => {
         if (!live()) return;
-        this.connected = true;
+        this.connected = this.met = true;
         this.lastOpen = performance.now();
         this.drive.connect(peer);
       },
@@ -135,14 +172,17 @@ export class Room {
         this.lastCheckpoint = performance.now();
       },
       fail: reason => {
-        if (!live()) return;
+        // Also during a handoff: if the coordinator refuses it, this room goes on without the link.
+        if (!current()) return;
+        console.warn('[lobby] direct connection:', reason);
+        this.lost = this.connected ? 'The connection to the other driver was lost. Join again: the code is filled in.' : unreached(false);
+        if (state.role === 'host') this.say(this.connected ? 'The connection to the other driver was lost.' : unreached(true));
+        else if (this.connected) this.say('The connection to the other driver was lost.');
         this.dropLink(state.role === 'guest');
-        this.note = reason;
         this.interrupted = performance.now();
         this.nextPoll = 0;
       },
-    }, this.prepared);
-    this.prepared = undefined;
+    });
     this.peer = peer;
   }
 
@@ -152,7 +192,7 @@ export class Room {
       this.transfer = undefined;
       this.exit = 'handoff';
     } else {
-      if (this.drive.finalTick() !== tick || (typeof document !== 'undefined' && document.hidden)) return;
+      if (this.drive.finalTick() !== tick || hidden()) return;
       if (!this.peer?.sendReliable(transfer(state.epoch, tick, true))) return;
       this.transfer = { tick };
     }
@@ -175,16 +215,44 @@ export class Room {
     return this.authorized && !this.transfer;
   }
 
-  /** Called by the fixed-step driver. A frozen page cannot renew its own authority. */
+  /**
+   * Nobody else could take this room over yet, so its host may look away: the seat is renewed although nothing drives.
+   * Once a guest is ready, a page out of sight gives way to the guest instead.
+   */
+  get waiting() {
+    return !this.ended && this.state?.role === 'host' && !this.state.ready;
+  }
+
+  /** Called by the fixed-step driver, and while a waiting host is out of sight. A frozen page cannot renew its own authority. */
   pump(now: number) {
     const s = this.state;
     if (!s || this.ended) return;
-    if (now >= this.leaseEnd || Date.now() >= this.wallEnd) return this.finish('Lobby lease expired. Rejoin with the invite code.');
+    // A sleeping computer may stop the first of the two clocks.
+    const away = Math.max(now - this.lastPump, Date.now() - this.lastWall) > LEASE_MS / 2;
+    this.lastPump = now;
+    this.lastWall = Date.now();
+    if (now >= this.leaseEnd || Date.now() >= this.wallEnd) {
+      const kept = s.role === 'guest' || s.ready;
+      return this.finish(expired(away, kept), kept ? s.code : undefined);
+    }
+    if (hidden()) {
+      this.awaySince ||= now;
+      if (now - this.awaySince >= AWAY_MS) return this.stop('You were away for ten minutes, so the room was closed. Create a new one.');
+    } else {
+      this.awaySince = 0;
+      this.pair(s);
+    }
     if (this.transfer?.until !== undefined && now >= this.transfer.until) {
       this.transfer = undefined;
-      this.note = 'Could not confirm the transfer. Check the connection and try again.';
+      this.say('The other driver did not confirm. You still have the room. Try again in a moment.');
     }
     if (!this.busy && now >= this.nextPoll) void this.poll(s, now);
+  }
+
+  /** Until the next poll, ms. */
+  private rhythm(state: LobbyState, now: number): number {
+    if (this.transfer) return 100;
+    return state.paired && !state.ready && !hidden() && now - this.pairedAt < HURRY_FOR ? HURRY_MS : POLL_MS;
   }
 
   private async poll(state: LobbyState, sent: number) {
@@ -196,9 +264,9 @@ export class Room {
       : this.offer ? { ...base, action: state.role === 'host' ? 'offer' : 'answer', sdp: this.offer }
       : !state.ready && this.lastCheckpoint ? { ...base, action: 'ready' }
       : { ...base, action: 'poll', signaled: this.signaled };
-    this.nextPoll = sent + (this.transfer ? 100 : state.paired && !state.ready ? 200 : POLL_MS);
+    this.nextPoll = sent + this.rhythm(state, sent);
     try {
-      const result = await post(request);
+      const result = await this.service.ask(request);
       if (this.ended) return;
       if (!result.ok) {
         if (result.error === 'stale') {
@@ -209,23 +277,26 @@ export class Room {
         }
         if (request.action === 'handoff' && result.error === 'unready') {
           this.exit = undefined;
-          this.note = result.message;
+          this.say(result.message);
           return;
         }
         if (result.error === 'busy') return;
-        return this.finish(result.message);
+        return this.finish(ended(result), result.error === 'denied' ? state.code : undefined);
       }
-      if (!result.state) return this.finish(request.action === 'handoff' ? 'Host transferred. You left the room.' : 'You left the room.');
+      if (!result.state) {
+        return this.finish(request.action === 'handoff' ? 'You left. The other driver has the room now.'
+          : request.action === 'close' || state.role === 'host' ? 'You closed the room.' : 'You left the room.');
+      }
       if (request.action === 'offer' || request.action === 'answer') this.offer = undefined;
       this.refresh = false;
       this.apply(result.state, sent, wall);
       // A slow poll can itself contain the promotion. Only a fresh guest decision can time out recovery.
       if (result.state.role === 'guest' && request.action === 'poll') {
         if (this.interrupted && (!this.lastCheckpoint || sent - this.interrupted > RECOVERY_MS)) {
-          return this.stop(this.note || 'The direct connection was lost.');
+          return this.stop(this.lost, true);
         }
         if (this.connected && sent - (this.lastCheckpoint || this.lastOpen) > RECOVERY_MS) {
-          return this.stop('The host stopped sending confirmed state.');
+          return this.stop('The host’s game stopped answering. Join again when they are back: the code is filled in.', true);
         }
       }
     } catch {
@@ -236,42 +307,51 @@ export class Room {
     }
   }
 
-  leave(handoff = false) {
-    if (!this.state || this.ended || this.exit) return;
-    if (handoff) {
+  /** `handoff` first makes sure that the other driver has this very moment. `close` ends the room for both. */
+  leave(how: 'leave' | 'close' | 'handoff' = 'leave') {
+    if (!this.state) return this.finish(''); // Still on the way in.
+    if (this.ended || this.exit) return;
+    if (how === 'handoff') {
       if (!this.active || this.state.role !== 'host' || !this.state.ready || !this.connected) return;
       const tick = this.drive.finalTick();
       if (tick === undefined || !this.peer?.sendReliable(transfer(this.state.epoch, tick, false))) {
-        this.note = 'Connection busy. Wait a moment before transferring.';
+        this.say('The connection is busy. Try again in a moment.');
         return;
       }
       this.transfer = { tick, until: performance.now() + TRANSFER_MS };
-    } else this.exit = 'leave';
+    } else this.exit = how;
     this.nextPoll = 0;
   }
 
   /** Best effort on navigation. Expiry covers a frozen tab, process exit, or a lost POST. */
-  stop(message: string) {
+  stop(message: string, rejoin = false) {
     if (this.ended) return;
-    if (this.state) void post({ action: 'leave', ...this.member(), epoch: this.state.epoch }, true).catch(() => {});
-    this.finish(message);
+    this.finish(message, rejoin ? this.state?.code : undefined, this.state);
   }
 
-  private finish(message: string) {
+  private goodbye({ code, token, epoch }: LobbyState) {
+    void this.service.ask({ action: 'leave', code, token, epoch }, true).catch(() => {}).finally(() => this.service.close());
+  }
+
+  /** `code`: the room can be joined again with it. `seat`: still ours, to be given back. */
+  private finish(message: string, code?: string, seat?: LobbyState) {
     if (this.ended) return;
     this.ended = true;
-    this.prepared?.close();
-    this.prepared = undefined;
     this.dropLink();
-    this.onEnd(message);
+    if (seat) this.goodbye(seat);
+    else this.service.close();
+    this.onEnd(message, code);
   }
 
   status() {
     const s = this.state;
     const ready = !!s?.ready && this.connected;
+    // No offer after some seconds: the host has not come back from sending the code yet.
+    const alone = s?.role === 'guest' && !this.linked && performance.now() - this.pairedAt > 5000;
     const message = !s ? 'Opening room' : this.transfer ? 'Confirming transfer' : this.exit ? 'Leaving room' : !s.paired ? 'Waiting for driver'
-      : this.interrupted ? 'Checking membership' : !this.connected ? 'Connecting'
+      : this.interrupted ? 'Checking membership' : alone ? 'Waiting for the host to come back to the game' : !this.connected ? 'Connecting'
       : !ready ? 'Synchronizing' : !this.drive.playable ? 'Waiting for host' : 'Tandem';
-    return { code: s?.code, role: s?.role, epoch: s?.epoch, paired: !!s?.paired, ready, message, note: this.note };
+    const note = performance.now() < this.noticeEnd ? this.notice : '';
+    return { code: s?.code, role: s?.role, epoch: s?.epoch, paired: !!s?.paired, ready, message, note };
   }
 }

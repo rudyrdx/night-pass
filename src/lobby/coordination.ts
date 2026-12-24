@@ -13,7 +13,8 @@ export type LobbyRequest =
   | { action: 'join'; code: string; match: string }
   | (LobbyMember & (
     | { action: 'poll'; epoch?: number; signaled?: boolean }
-    | { action: 'leave' | 'handoff' | 'ready'; epoch: number }
+    /** `leave` gives the room to a guest who is ready, `close` ends it for both. */
+    | { action: 'leave' | 'close' | 'handoff' | 'ready'; epoch: number }
     | { action: 'offer' | 'answer'; epoch: number; sdp: string }
   ));
 
@@ -25,9 +26,13 @@ export type LobbyState = LobbyMember & {
   ready: boolean;
   /** The other seat's description, if still needed. */
   sdp: string | null;
+  /** For a host who waits: somebody tried to join and could not be connected. */
+  trouble?: 'blocked';
 };
 
-export type LobbyError = 'invalid' | 'denied' | 'missing' | 'full' | 'mismatch' | 'stale' | 'unready' | 'busy';
+export type LobbyError = 'invalid' | 'denied' | 'missing' | 'full' | 'mismatch' | 'stale' | 'unready' | 'busy'
+  /** Over the public relays only: none of them can be reached; the two browsers cannot reach each other; this device's clock is wrong. */
+  | 'unavailable' | 'blocked' | 'clock';
 export type LobbyResponse =
-  | { ok: true; state: LobbyState | null } // null after leave or handoff
+  | { ok: true; state: LobbyState | null } // null after leave, close or handoff
   | { ok: false; error: LobbyError; message: string };

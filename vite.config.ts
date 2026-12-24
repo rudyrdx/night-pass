@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { lobbyAddress } from './tools/lobby/address.ts';
+import { sameGame } from './tools/lobby/same-game.ts';
 
 // Each agent runs its own dev server: set NP_PORT (and NP_CACHE to a private
 // folder under node_modules) so parallel servers do not collide.
@@ -11,17 +11,11 @@ const port = Number(process.env.NP_PORT ?? 5173);
 const folder = (process.env.NP_BASE ?? '').replace(/^\/+|\/+$/g, '');
 const base = folder ? `/${folder}/` : '/';
 
-// The address of the service that introduces two drivers to each other (docs/player-hosted-lobbies.md). Without it the
-// game is built without the lobby. Two drivers need the same build: its commit tells them apart, or else the moment.
-const lobby = lobbyAddress(process.env.VITE_LOBBY_URL);
-const revision = process.env.GITHUB_SHA?.slice(0, 12) || Date.now().toString(36);
 
 export default defineConfig({
   base,
-  define: {
-    'import.meta.env.VITE_LOBBY_URL': JSON.stringify(lobby),
-    ...(lobby && { 'import.meta.env.VITE_LOBBY_BUILD': JSON.stringify(revision) }),
-  },
+  // Two drivers in a lobby have to have the same game (docs/player-hosted-lobbies.md).
+  define: { 'import.meta.env.VITE_LOBBY_BUILD': JSON.stringify(sameGame()) },
   // 'three' and 'three/webgpu' are two separate builds of the library. A module
   // that imports the plain one would get its own copy of every class, and
   // instanceof checks and materials would silently fail against the renderer.
