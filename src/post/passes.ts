@@ -1,6 +1,6 @@
 import { FloatType, HalfFloatType, LinearFilter, NearestFilter, Node, NodeMaterial, NodeUpdateType, QuadMesh, RendererUtils, RenderTarget } from 'three/webgpu';
 import type { NodeBuilder, NodeFrame, Renderer, TextureNode, Vector2 } from 'three/webgpu';
-import { context, passTexture } from 'three/tsl';
+import { context, passTexture, varying } from 'three/tsl';
 
 /** A small render target without depth. */
 export function smallTarget(name: string, options: { nearest?: boolean; float32?: boolean } = {}): RenderTarget {
@@ -21,6 +21,14 @@ export function quadMaterial(name: string, fragment: Node): NodeMaterial {
   material.name = `post_${name}`;
   material.fragmentNode = fragment as NodeMaterial['fragmentNode'];
   return material;
+}
+
+/**
+ * A value that is the same all over the picture (what the light meter says, the size of a texture, sums of settings): worked out at the
+ * three corners of the full-screen triangle and handed to the pixels as it is, instead of anew at every pixel.
+ */
+export function everywhere<T extends string>(value: Node<T>): Node<T> {
+  return (varying(value as Node) as unknown as { setInterpolation(type: 'flat'): Node }).setInterpolation('flat') as unknown as Node<T>;
 }
 
 export type Draw = (material: NodeMaterial, target: RenderTarget) => void;

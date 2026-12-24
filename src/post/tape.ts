@@ -5,7 +5,7 @@ import type { EffectInputs } from '../render/api';
 import type { LightNodes } from './light';
 import { NOISE_SIGMA, NOISE_SIZE } from './noise';
 import type { PostUniforms } from './uniforms';
-import { SidePasses, fit, quadMaterial, smallTarget } from './passes';
+import { SidePasses, everywhere, fit, quadMaterial, smallTarget } from './passes';
 
 type F = Node<'float'>;
 type V2 = Node<'vec2'>;
@@ -26,7 +26,7 @@ export interface Tape {
   /** Sideways shift of a line, in 1080-line pixels: no line starts at quite the same place as the one above it. */
   wobble(line: F): F;
   /** The recorded picture, as scene light. */
-  picture(at: V2, pixel: V2): V3;
+  picture(at: V2, pixel: V2, gain: F): V3;
   /** What the tape adds when it is played. `black` is the level that black is lifted to here. Levels (sRGB-encoded) in and out. */
   playBack(shown: V3, screen: V2, aspect: F, line: F, black: F): V3;
   dispose(): void;
@@ -41,7 +41,6 @@ export interface Tape {
 export function createTape(inputs: EffectInputs, light: LightNodes, noise: TextureNode, u: PostUniforms): Tape {
   const { p } = u;
   const { color } = inputs;
-  const gain = mix(p.manualGain, light.gain.load(ivec2(0, 0)).r, p.exposureOn).mul(u.huntGain);
 
   // Half-size copy in the levels a recorder sees: clipped, then square root. Blurring light instead would let
   // one lamp, thousands of times brighter than white, fill the whole width of the blur. Blurring the full-size
@@ -51,7 +50,8 @@ export function createTape(inputs: EffectInputs, light: LightNodes, noise: Textu
     'tape',
     Fn(() => {
       const here = uv();
-      const t = vec2(0.5).div(vec2(color.size(int(0)) as Node<'ivec2'>)).toVar();
+      const t = everywhere(vec2(0.5).div(vec2(color.size(int(0)) as Node<'ivec2'>)) as V2);
+      const gain = everywhere(mix(p.manualGain, light.gain.load(ivec2(0, 0)).r, p.exposureOn).mul(u.huntGain) as F);
       const sum = vec3(0).toVar();
       for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
         sum.addAssign(sqrt(color.sample(here.add(t.mul(vec2(x, y)))).rgb.mul(gain).clamp(0, 3)));
@@ -75,7 +75,7 @@ export function createTape(inputs: EffectInputs, light: LightNodes, noise: Textu
       .add(sin(line.mul(0.011).sub(u.noiseStep.mul(0.37))).mul(0.45))
       .mul(p.tapeJitter) as F,
 
-    picture(at, pixel) {
+    picture(at, pixel, gain) {
       const near = (x: F): V3 => recorded.sample(at.add(vec2(pixel.x.mul(x), 0))).level(int(0)).rgb as V3;
       const sum = vec3(0).toVar();
       ALONG.forEach((w, i) => sum.addAssign(near(p.tapeSoftness.mul(i - 2) as F).mul(w)));
