@@ -1,4 +1,5 @@
 import type { Controls } from '../core/types.ts';
+import type { VehicleTransfer } from './checkpoint.ts';
 import { clamp } from './drivetrain.ts';
 
 const DEG = Math.PI / 180;
@@ -252,6 +253,11 @@ export class Slide {
   private thrown = 0;
   private spent = false;
   private readonly thumb: Controls = { steer: 0, throttle: 0, brake: 0, handbrake: 0, shiftUp: false, shiftDown: false, analog: true };
+
+  /** The thumb input is overwritten on every analog tick. Slide forces survive fade-out. */
+  checkpoint(io: VehicleTransfer): void {
+    io.slide(this, k => this[k]);
+  }
 
   reset(): void {
     this.side = this.mix = this.turn = this.along = this.across = this.wheel = this.spin = this.angle = 0;
