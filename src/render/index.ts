@@ -18,6 +18,7 @@ import type {
 } from './api';
 import { neutralFrame } from './neutralFrame';
 import { QUALITY, type QualityAware, type QualitySettings } from './quality';
+import { Submissions } from './submissions';
 import { joinUniformWrites } from './uploads';
 import { JITTER, TemporalUpscaler } from './upscaler';
 import { beginMotionFrame, keepBackgroundMotion, sceneOutputs } from './velocity';
@@ -42,7 +43,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, opts: RendererOp
     throw new Error('WebGPU is not available: no adapter for this GPU.');
   }
   joinUniformWrites(three);
-  return new Renderer(canvas, three, opts);
+  return new Renderer(canvas, three, new Submissions(three), opts);
 }
 
 type StageKind = 'effects' | 'overlay' | 'finish';
@@ -94,7 +95,7 @@ class Renderer implements GameRenderer {
   private draws = 0;
   private triangles = 0;
 
-  constructor(private readonly canvas: HTMLCanvasElement, readonly renderer: WebGPURenderer, opts: RendererOptions) {
+  constructor(private readonly canvas: HTMLCanvasElement, readonly renderer: WebGPURenderer, private readonly submissions: Submissions, opts: RendererOptions) {
     this.quality = QUALITY[opts.quality ?? 'medium'];
     this.scaleValue = clampScale(opts.quality ? this.quality.scale : opts.scale ?? this.quality.scale);
     this.maxPixelRatio = opts.maxPixelRatio ?? 1;
@@ -259,9 +260,18 @@ class Renderer implements GameRenderer {
 
   render(frame: FrameContext): void {
     const start = performance.now();
-    const { renderer: three, camera } = this;
     this.beginFrame(frame);
-    const { gpu } = this;
+    this.submissions.hold();
+    try {
+      this.draw(frame);
+    } finally {
+      this.submissions.release();
+    }
+    this.cpuMs += (performance.now() - start - this.cpuMs) * 0.1;
+  }
+
+  private draw(frame: FrameContext): void {
+    const { renderer: three, camera, gpu } = this;
     gpu.beginFrame(this.frameNumber);
 
     // What the wet road mirrors, from last frame's picture. Before the jitter and before that picture is replaced.
@@ -284,6 +294,7 @@ class Renderer implements GameRenderer {
     three.render(this.scene, camera);
     three.setMRT(null);
     gpu.end();
+    this.submissions.flush(); // The card draws the scene while the rest is written down.
     three.setRenderTarget(null);
     let sceneDraws = three.info.render.drawCalls - drawsBefore;
 
@@ -334,7 +345,6 @@ class Renderer implements GameRenderer {
     this.lastView.copy(camera.matrixWorldInverse);
     this.lastProjection.set(this.projection.elements[0]!, this.projection.elements[5]!);
     this.frameNumber++;
-    this.cpuMs += (performance.now() - start - this.cpuMs) * 0.1;
   }
 
   stats(): RenderStats {
