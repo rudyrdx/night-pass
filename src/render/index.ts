@@ -18,6 +18,7 @@ import type {
 } from './api';
 import { neutralFrame } from './neutralFrame';
 import { QUALITY, type QualityAware, type QualitySettings } from './quality';
+import { joinUniformWrites } from './uploads';
 import { JITTER, TemporalUpscaler } from './upscaler';
 import { beginMotionFrame, keepBackgroundMotion, sceneOutputs } from './velocity';
 
@@ -40,6 +41,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, opts: RendererOp
     three.dispose();
     throw new Error('WebGPU is not available: no adapter for this GPU.');
   }
+  joinUniformWrites(three);
   return new Renderer(canvas, three, opts);
 }
 
