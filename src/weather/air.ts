@@ -124,6 +124,8 @@ export function createAir(track: Track, nodes: SceneNodes | null): Air {
   material.name = 'rain';
   material.transparent = true;
   material.side = DoubleSide;
+  // Streaks and splashes add light without writing depth. Both windings can share one draw.
+  material.forceSinglePass = true;
   material.depthTest = false;
   material.depthWrite = false;
   material.fog = false;
