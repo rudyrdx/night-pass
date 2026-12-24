@@ -64,8 +64,8 @@ export function createPause(opts: PauseOptions): PausePanel {
   const track = new CharLine();
 
   const settings = opts.rows.map(settingStop);
-  // The picture has to be seen while this one is changed; the style sheet clears the panel for it.
-  settings[opts.rows.findIndex((r) => r.id === 'tapeLook')]?.element.classList.add('np-look');
+  // The picture has to be seen while one of these is changed; the style sheet clears the panel for it.
+  opts.rows.forEach(({ id }, i) => settings[i]!.element.classList.toggle('np-look', id === 'tapeLook' || id === 'fieldOfView'));
   const controller = opts.pad && createController(opts.pad, opts.setUpPad);
   const credits = buttonStop('Credits', opts.credits);
   const { feedbackUrl } = opts;

@@ -68,6 +68,7 @@ const isModule = (v: Any): string | null =>
   v && v.root && typeof v.update === 'function' ? null : 'not a SceneModule (needs root and update)';
 
 const params = new URLSearchParams(location.search);
+const tandem = import.meta.env.MODE === 'lobby' && params.get('lobby') !== '0';
 
 /** Longest wait for one module once nothing arrives any more, ms. */
 const PATIENCE = handheld ? PHONE.patience : 60000;
@@ -418,7 +419,8 @@ async function boot(): Promise<void> {
       const cap = capParam === null ? NaN : Number(capParam);
       const maxFps = cap === 0 ? Infinity : cap > 0 ? cap : undefined;
       // `map` keeps best laps, ghosts and targets apart per map.
-      game = gameMod.createGame({ settings: { renderScale }, track, sim, input, camera, audio, canvas, geometry, renderer, modules, music, moduleStatus, map: mapId, ...q, ...(maxFps ? { maxFps } : {}) });
+      game = gameMod.createGame({ settings: { renderScale }, track, sim, input, camera, audio, canvas, geometry, renderer, modules, music, moduleStatus, map: mapId, ...q, ...(maxFps ? { maxFps } : {}),
+        ...(tandem ? { storage: null, window: null } : {}) });
       const complaint = needsFunctions(game, ['onFrame', 'onEvent', 'run', 'start', 'stats']);
       if (complaint) throw new Error(complaint);
       realGame = true;
@@ -607,7 +609,7 @@ async function boot(): Promise<void> {
 
   await stage('ui');
   /** The car driving itself, lap after lap: see src/game/attract.ts. */
-  const demo = realGame && !PRACTICE_MAP_IDS.includes(mapId) && typeof gameMod?.createDemo === 'function' ? gameMod.createDemo(game, mapId) : null;
+  const demo = !tandem && realGame && !PRACTICE_MAP_IDS.includes(mapId) && typeof gameMod?.createDemo === 'function' ? gameMod.createDemo(game, mapId) : null;
   /** What createUI returned (it can show the benchmark panel); null with the stand-in overlay. */
   let ui: Any = null;
   // --- interface -------------------------------------------------------------------------------------
@@ -624,7 +626,13 @@ async function boot(): Promise<void> {
       onStart();
       game.start();
     });
-  if (realGame) {
+  if (tandem) {
+    if (!realGame || !realRenderer || brokenMap || [trackName, 'sim', 'input', 'camera', 'car', 'road', mapId === DEFAULT_MAP ? 'world' : 'world-' + mapId]
+      .some(name => bootReport[name]?.status !== 'real')) throw new Error('Tandem requires the selected map and the full driving modules.');
+    const { createLobby } = await import('./lobby/play');
+    ui = createLobby({ root: uiRoot, game, input, camera, renderer, map: mapId, onStart, onAction, onCut, drawFrame });
+    bootReport.ui = { status: 'real', ms: 0, note: 'Private tandem lobby' };
+  } else if (realGame) {
     const level = (get: () => number, set: (v: number) => void): { get(): number; set(v: number): void } => ({ get, set });
     let volume = 0.8;
     let musicVolume = 0.5;
@@ -774,6 +782,7 @@ async function boot(): Promise<void> {
   // while the player is actually driving: not in standby, not paused, not under automation.
   const automated = params.has('autostart') || params.has('autopilot');
   const isDriving = (): boolean => {
+    if (tandem) return false;
     if (automated || !started) return false;
     if (demo?.on) return false;
     if (realGame) return game.phase === 'driving' && !game.paused && (game.ignition?.state ?? 'running') === 'running';
@@ -792,6 +801,10 @@ async function boot(): Promise<void> {
   const times = bootTimes();
   w.__bootTimes = { stages: times, modules: Object.fromEntries(Object.entries(bootReport).map(([k, v]) => [k, Math.round(v.ms)])) };
   console.info('[boot] ' + Object.entries(times).map(([k, v]) => `${k} ${v} ms`).join(', '));
+  if (tandem) {
+    ui.run();
+    return;
+  }
   if (realGame) game.run();
   else game.start();
   if (params.has('autostart')) {

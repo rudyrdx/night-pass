@@ -15,6 +15,7 @@ import {
   type WheelState,
 } from '../core/types.ts';
 import { Slide, SLIDE, type SlideInput } from './arcade.ts';
+import type { VehicleTransfer } from './checkpoint.ts';
 import { CAR, type CarParams } from './params.ts';
 import { clamp, Drivetrain } from './drivetrain.ts';
 import { DriverShaper } from './steering.ts';
@@ -404,6 +405,44 @@ export class Vehicle implements VehicleSim {
 
   setPower(hp: number): void {
     this.drive.setPower(hp / STANDARD_POWER);
+  }
+
+  /** @internal Tick boundary only. Keep the existing public state and wheel objects live. */
+  checkpoint(io: VehicleTransfer): void {
+    if (this.evCount !== 0) throw new Error('Drain vehicle events before checkpointing');
+    const a = this.assists;
+    const tangent = this.frame.tangent;
+    const acc = this.state.localAcceleration;
+    const extra = {
+      mode: io.modes.indexOf(a.drive), drift: a.driftAssist ?? false,
+      barrier: io.barriers.indexOf(this.scrapeKind), running: this.state.engine.running,
+      // pivotOffWall uses the previous tick's road frame before prepareWalls refreshes it.
+      tangentX: tangent[0], tangentZ: tangent[2], ax: acc[0], ay: acc[1], az: acc[2],
+    };
+    io.body(this, k => this[k]);
+    io.road(this.body);
+    io.settings(a);
+    io.extra(extra);
+    io.corners(this.cornerS);
+    this.drive.checkpoint(io);
+    this.driver.checkpoint(io);
+    this.slide.checkpoint(io);
+    for (const w of this.w) io.wheel(w.index, w, k => w[k], w.sample);
+    if (io.restoring) {
+      if (extra.mode === 0) delete a.drive;
+      else a.drive = io.modes[extra.mode];
+      a.driftAssist = extra.drift;
+      this.scrapeKind = io.barriers[extra.barrier]!;
+      this.state.engine.running = extra.running;
+      tangent[0] = extra.tangentX;
+      tangent[2] = extra.tangentZ;
+      this.updateAxes();
+      this.writeState(0, 0, 0);
+      // These depend on the velocity before the tick, which is no longer available.
+      acc[0] = extra.ax;
+      acc[1] = extra.ay;
+      acc[2] = extra.az;
+    }
   }
 
   drainEvents(out: SimEvent[]): void {

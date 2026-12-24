@@ -47,6 +47,7 @@ export function createDemoGame(): DemoGame {
     masterVolume: 0.8,
     musicVolume: 0.5,
     cameraShake: 0.5,
+    fieldOfView: 85,
     assists,
     enginePower: 130,
   };
@@ -140,6 +141,7 @@ export function createDemoGame(): DemoGame {
     get paused() { return paused; },
     get targets() { return driveOf(lap) === 'arcade' ? [] : TARGETS; },
     practice: null,
+    cameraMount: 'head',
     drift,
     lap,
     best,

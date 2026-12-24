@@ -46,6 +46,6 @@ export default defineConfig({
   build: { target: 'es2022', sourcemap: true },
   test: {
     environment: 'node',
-    include: ['tests/**/*.test.ts', 'src/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', 'src/**/*.test.ts', 'tools/lobby/**/*.test.ts', 'tools/performance/**/*.test.mjs'],
   },
 });

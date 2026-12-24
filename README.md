@@ -37,7 +37,7 @@ If it runs slowly, try https://rudyrdx.github.io/night-pass/?quality=low, which 
 | Camera text on or off | H | D-pad up |
 | Horn | B | Left stick press |
 
-"Pause and settings" also leads to the settings for the controller, the volume and how worn the tape looks, and to these three for the car:
+"Pause and settings" also leads to the settings for the controller, the volume, how worn the tape looks and how wide the picture is ("Field of view": 65 to 110 degrees from the driver's seat, 85 to begin with; the other cameras follow in proportion), and to these three for the car:
 
 - **Drive mode.** Two cars to choose from; the start screen says which one is on.
   - **Arcade** (where everybody starts) is made for drifting: easy to get sideways, easy to hold there, hard to do perfectly. Slides score points.
@@ -89,6 +89,12 @@ Then open http://127.0.0.1:5173 in Chrome.
 `pnpm test` runs the tests, `pnpm typecheck` checks the types, and `pnpm build` writes the files for a web server to `dist/`. To serve them from a folder of a site instead of its root, set `NP_BASE` to the name of the folder when building.
 
 Most parts of the game have a page of their own under `demos/`, for example http://127.0.0.1:5173/demos/car.html.
+
+### Two-driver playtest
+
+Run `pnpm lobby` and open [Tandem](http://127.0.0.1:5190/?map=city&quality=low) in two visible windows. Create a room in one, then use its eight-character code in the other with the same course, handling and gearbox. Press **Esc** for room controls. This local experiment runs separately from the single-player site.
+
+See the [playtest and handoff guide](docs/player-hosted-lobbies.md) and [hardware-specific performance checks](docs/performance-checks.md).
 
 ## How it is built
 

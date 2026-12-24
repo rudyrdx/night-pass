@@ -6,6 +6,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "lobby": "vite --config tools/lobby/vite.config.ts --mode lobby --port 5190",
+    "lobby:build": "vite build --config tools/lobby/vite.config.ts --mode lobby --outDir dist-lobby",
+    "lobby:preview": "vite preview --config tools/lobby/vite.config.ts --outDir dist-lobby --port 5190",
+    "lobby:playtest": "node tools/lobby/playtest.mjs",
+    "lobby:conditions": "node --import tsx tools/lobby/conditions.mjs",
+    "lobby:recovery": "node --import tsx tools/lobby/recovery.mjs",
+    "perf:check": "node tools/performance/check.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
