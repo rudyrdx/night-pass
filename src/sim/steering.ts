@@ -94,10 +94,10 @@ export class DriverShaper {
   }
 
   /** Brake pressure after easing for a held steer key. */
-  brakeOut(analog: boolean): number {
+  brakeOut(analog: boolean, keep = this.p.brakeWithSteer): number {
     if (analog || this.lastKey === 0) return this.brake;
     const f = clamp(Math.abs(this.angle) / this.limit, 0, 1);
-    return this.brake * (1 - (1 - this.p.brakeWithSteer) * f);
+    return this.brake * (1 - (1 - keep) * f);
   }
 
   /**
@@ -108,9 +108,12 @@ export class DriverShaper {
    * yaw rate the grip can sustain. Turning faster than that, the tail is on its way out, so
    * the wheel eases off before it gets there.
    */
-  private slipLimit(side: number, turn: number, holds: number, peak: number): number {
+  private slipLimit(side: number, turn: number, holds: number, peak: number, arcadeSteer = 0, flickBoost = 0): number {
     const p = this.p;
-    return side + peak * (p.holdSlip - p.yawEase * clamp(turn / holds - 1, 0, 1));
+    if (arcadeSteer <= 0) return side + peak * (p.holdSlip - p.yawEase * clamp(turn / holds - 1, 0, 1));
+    const hold = p.holdSlip * (1 + 0.08 * arcadeSteer) + flickBoost;
+    const ease = p.yawEase * (1 - 0.12 * arcadeSteer);
+    return side + peak * (hold - ease * clamp(turn / holds - 1, 0, 1));
   }
 
   /**
@@ -133,6 +136,7 @@ export class DriverShaper {
     peak: number,
     help: number,
     drift: boolean,
+    arcadeSteer = 0,
   ): void {
     const p = this.p;
     const lock = p.maxRoadAngle;
@@ -175,7 +179,7 @@ export class DriverShaper {
       const against = rear * side > 0 ? front * side + peak * p.steerPeak : 0;
       // Kept at its stop for long, the limit becomes the one of a held key, or the car hunts.
       this.held = Math.abs(input) > 0.8 ? this.held + dt : 0;
-      const steady = base + (this.slipLimit(front * side, yaw * side, holds, peak) - base) * smooth(this.held, 1, 2.2) * aid;
+      const steady = base + (this.slipLimit(front * side, yaw * side, holds, peak, arcadeSteer) - base) * smooth(this.held, 1, 2.2) * aid;
       this.limit = clamp(Math.max(steady, against), 0.01, lock);
       this.dropCourse();
       this.lastKey = key;
@@ -230,7 +234,7 @@ export class DriverShaper {
       }
       // Straighten up: against what is left of the turn, so that the car stops turning when told to.
       want -= clamp(yaw * p.releaseYaw * moving, -0.05, 0.05) * (1 - out) * aid * settled;
-      rate = p.releaseRate * slow;
+      rate = (arcadeSteer > 0 ? p.releaseRate * (1 + 0.25 * arcadeSteer) : p.releaseRate) * slow;
       // Following a slide: let the wheel spin through the hands.
       rate += (1.2 - rate) * out;
       this.held = 0;
@@ -247,7 +251,8 @@ export class DriverShaper {
       // Against a slide the limit moves with the slide, so full opposite lock is always there.
       const opposite = side + peak * p.steerPeak;
       const plain = rear * key > 0 ? Math.max(base, opposite) : base;
-      let reach = plain + (this.slipLimit(side, yaw * key, holds, peak) - plain) * aid;
+      const flickBoost = arcadeSteer > 0 && this.flick ? 0.22 * arcadeSteer * clamp(1 - this.held / 0.35, 0, 1) : 0;
+      let reach = plain + (this.slipLimit(side, yaw * key, holds, peak, arcadeSteer, flickBoost) - plain) * aid;
       if (this.counter > 0.15) this.catching = true;
       if (this.catching) {
         reach = Math.max(reach, opposite);
@@ -271,19 +276,25 @@ export class DriverShaper {
         // As with a released wheel, aim for where the slide will be when the hands get there.
         const ahead = (front + this.swing * p.releaseLead * 1.5) * key;
         ask += (ahead + 0.9 * peak * (1 - yielding) - ask) * yielding;
+        if (arcadeSteer > 0) ask = Math.max(ask, 0.2 * base * arcadeSteer);
         this.gaveWay = 0.8;
       } else this.gaveWay = Math.max(0, this.gaveWay - dt);
       // At once to a small angle, wait there for as long as a tap lasts, then on to the limit.
-      const first = Math.min(ask, p.turnFirst * peak + p.turnTight * Math.min(tight, 0.25));
+      const first = arcadeSteer > 0
+        ? Math.min(ask, (p.turnFirst + 0.08 * arcadeSteer) * peak + (p.turnTight + 0.14 * arcadeSteer) * Math.min(tight, 0.35))
+        : Math.min(ask, p.turnFirst * peak + p.turnTight * Math.min(tight, 0.25));
       const now = this.angle * key;
       const wait = p.turnWait * (1 + p.turnWaitFast * fast);
+      const turnRate = arcadeSteer > 0 ? p.turnRate * (1 + 1.1 * arcadeSteer) : p.turnRate;
+      const steerOn = arcadeSteer > 0 ? p.steerOn * (1 - 0.45 * arcadeSteer) : p.steerOn;
+      const cross = arcadeSteer > 0 ? p.crossRate * (1 + 0.75 * arcadeSteer) : p.crossRate;
       const waiting = !this.flick && settled > 0 && this.held < wait;
       if (waiting && now < first + 0.002) want = key * first * amount;
       else want = key * ask * amount;
       const go = this.flick ? 1 : smooth(this.held, wait - 0.02, wait + p.turnBlend);
-      rate = now < first ? p.turnRate * slow : waiting ? p.turnCreep : (Math.max(0.03, this.limit - first) / p.steerOn) * slow * Math.max(0.15, go);
-      if (want * key < now) rate = Math.max(rate, 0.8);
-      if (now < -0.005) rate = Math.max(rate, p.crossRate);
+      rate = now < first ? turnRate * slow : waiting ? p.turnCreep : (Math.max(0.03, this.limit - first) / steerOn) * slow * Math.max(0.15, go);
+      if (want * key < now) rate = Math.max(rate, arcadeSteer > 0 ? 0.8 + 0.6 * arcadeSteer : 0.8);
+      if (now < -0.005) rate = Math.max(rate, cross);
       // Not fed in either.
       if (settled === 0) rate = Math.max(rate, 1.5);
       // Quick both ways: a wheel still turned out when the tail returns throws the car over.
@@ -296,7 +307,8 @@ export class DriverShaper {
       want = this.catchSlide(want, front, peak, slide);
       rate += Math.max(0, p.crossRate - rate) * this.guard;
     }
-    rate = Math.min(Math.max(1.5, p.crossRate), rate);
+    const maxRate = arcadeSteer > 0 ? Math.max(1.5, p.crossRate) * (1 + 0.75 * arcadeSteer) : Math.max(1.5, p.crossRate);
+    rate = Math.min(maxRate, rate);
     this.lastKey = key;
     want = clamp(want, -lock, lock);
     this.angle = approach(this.angle, want, dt * rate, dt * rate);
