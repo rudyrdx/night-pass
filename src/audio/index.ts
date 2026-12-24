@@ -7,7 +7,7 @@ import type { FrameContext, GameAudio, SimEvent, VehicleInfo, VehicleState } fro
 import { CAMERA_DEFAULTS, type CameraMicSettings } from './dsp/camera.ts';
 import { encodeWav16 } from './dsp/wav.ts';
 import { buildGraph, startIdle, type LayerName } from './graph.ts';
-import { computeMix, createTargets, MixMemory, musicKnobDb, OFF, volumeGain } from './mix.ts';
+import { computeMix, createTargets, dbToGain, MixMemory, musicKnobDb, OFF, volumeGain } from './mix.ts';
 import { loadSounds, type SoundSet } from './sounds.ts';
 import { STEREO_DB } from './stereo.ts';
 import { LapTones, type Beep, type ToneEvent } from './tones.ts';
@@ -104,13 +104,18 @@ export async function createAudio(opts: AudioOptions = {}): Promise<NightPassAud
   const ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
   const [sounds] = await Promise.all([loadSounds(ctx, base, opts.info, opts.forceStandIns), addWorklet(ctx, workletUrl)]);
 
-  const graph = buildGraph(ctx, sounds, { camera, meter: true });
+  const graph = buildGraph(ctx, sounds, { camera, meter: true, separateMusic: true });
   graph.setWorld(false);
   const master = ctx.createGain();
   master.gain.value = volumeGain(0.7);
+  /** Music bypasses the camera AGC and game master volume so Volume never changes Music. */
+  const musicOut = ctx.createGain();
+  musicOut.gain.value = dbToGain(3);
   /** Shut while the tab is hidden. */
   const visible = ctx.createGain();
-  graph.output.connect(master).connect(visible).connect(ctx.destination);
+  graph.output.connect(master).connect(visible);
+  graph.musicOutput.connect(musicOut).connect(visible);
+  visible.connect(ctx.destination);
   const onVisibility = (): void => {
     visible.gain.setTargetAtTime(document.hidden ? 0 : 1, ctx.currentTime, 0.05);
   };

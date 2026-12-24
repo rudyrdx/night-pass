@@ -334,8 +334,13 @@ describe('events and tones', () => {
 
   it('maps the two volume knobs', () => {
     expect(musicKnobDb(0)).toBe(OFF);
+    expect(musicKnobDb(0.01)).toBeLessThan(-50);
+    expect(musicKnobDb(0.05)).toBeLessThan(-30);
+    expect(musicKnobDb(0.01)).toBeLessThan(musicKnobDb(0.05));
+    expect(musicKnobDb(0.05)).toBeLessThan(musicKnobDb(0.25));
+    expect(musicKnobDb(0.25)).toBeLessThan(musicKnobDb(2 / 3));
     expect(musicKnobDb(2 / 3)).toBeCloseTo(0);
-    expect(musicKnobDb(1)).toBe(6);
+    expect(musicKnobDb(1)).toBeCloseTo(6);
     expect(20 * Math.log10(volumeGain(0.7))).toBeCloseTo(-6.2, 1);
   });
 });

@@ -75,12 +75,15 @@ export interface GraphOptions {
   solo?: readonly LayerName[];
   /** Offline checks: skip the camera microphone and hear the dry sum. */
   tapDry?: boolean;
+  /** Route the car stereo to `musicOutput` instead of mixing it into the camera/master path. */
+  separateMusic?: boolean;
 }
 
 export interface Graph {
   readonly output: AudioNode;
   readonly camera: AudioWorkletNode | null;
   readonly musicInput: AudioNode;
+  readonly musicOutput: AudioNode;
   apply(t: MixTargets): void;
   event(e: SimEvent, vehicle: VehicleState | null): void;
   setMusicKnob(v: number): void;
@@ -328,7 +331,7 @@ export function buildGraph(ctx: BaseAudioContext, sounds: SoundSet, opts: GraphO
 
   // Car stereo ----------------------------------------------------------------
   const stereo = buildCarStereo(ctx);
-  if (keep('music')) stereo.output.connect(dry);
+  if (keep('music') && !opts.separateMusic) stereo.output.connect(dry);
   let outside = 0;
   const stereoOutside = {
     set(v: number): void {
@@ -347,6 +350,7 @@ export function buildGraph(ctx: BaseAudioContext, sounds: SoundSet, opts: GraphO
     output,
     camera,
     musicInput: stereo.input,
+    musicOutput: stereo.output,
 
     apply(t) {
       rpm.set(t.engineRpm, 0.012);
