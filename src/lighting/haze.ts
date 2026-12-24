@@ -115,7 +115,8 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
         for (let k = 0; k < 4; k++) {
           const near = SLICES[k]!;
           const far = SLICES[k + 1]!;
-          let sum = float(0) as unknown as F;
+          // Accumulate as we march so the shader can release each step's temporary values.
+          const sum = float(0).toVar();
           const steps = STEPS[k]!;
           for (let i = 0; i < steps; i++) {
             const e0 = near * Math.pow(far / near, i / steps);
@@ -135,7 +136,7 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
             const lux = lit(headlights.leftPosition as unknown as V3, headlights.leftAim as unknown as Node<'vec2'>)
               .add(lit(headlights.rightPosition as unknown as V3, headlights.rightAim as unknown as Node<'vec2'>))
               .mul(exp(path.mul(density).negate()));
-            sum = sum.add(lux.mul(thickness(p)).mul(metres.mul(e1 - e0))) as unknown as F;
+            sum.addAssign(lux.mul(thickness(p)).mul(metres.mul(e1 - e0)));
           }
           total.push(sum);
         }

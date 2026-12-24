@@ -361,7 +361,7 @@ async function boot(): Promise<void> {
     effects = await build<Any>(
       'post',
       (m) => {
-        const fx = quality ? m.createBodycamEffects({ quality }) : m.createBodycamEffects();
+        const fx = m.createBodycamEffects(quality === 'low' ? { motionTaps: QUALITY.low.blurTaps } : undefined);
         r.setEffects(fx.build);
         return fx;
       },

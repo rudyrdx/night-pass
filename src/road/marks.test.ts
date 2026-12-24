@@ -6,11 +6,32 @@ const style: RoadStyle = { lanes: 3, edgeLines: 'solid', centreLine: 'double', l
 const track = { length: 400, frameAt: (_s: number, out: TrackFrame) => ((out.halfWidth = 5.25), out) };
 const prop = (kind: string, s: number, d: number): PropInstance => ({ kind, s, d, position: [0, 0, 0], yaw: 0, scale: 1 });
 const read = (props: PropInstance[], row: number, s: number): number[] => {
-  const t = buildMarkTable(track, style, props).texture;
+  const t = buildMarkTable(track, style, props)!.texture;
   const img = t.image as { data: Float32Array; width: number };
   const o = (row * img.width + Math.floor(s / MARK_CELL)) * 4;
+  t.dispose();
   return [...img.data.slice(o, o + 4)];
 };
+
+test('a road with lane lines alone needs no mark texture or width samples', () => {
+  const noWidth = { length: track.length, frameAt: () => { throw Error('unnecessary width sample'); } };
+  expect(buildMarkTable(noWidth, style, [])).toBeNull();
+  expect(buildMarkTable(noWidth, style, [prop('lamp', 60, 0), prop('timing_loop', 80, 0)])).toBeNull();
+});
+
+test('only arrows and stop lines need the width of a mixed road', () => {
+  const sampled: number[] = [];
+  const marks = buildMarkTable({
+    length: track.length,
+    frameAt(s, out) {
+      sampled.push(s);
+      return track.frameAt(s, out);
+    },
+  }, style, [prop('lamp', 10, 0), prop('Zebra', 30, 0), prop('lane-arrow', 50, 0), prop('stop_line', 70, 0)]);
+  expect(marks?.count).toBe(3);
+  expect(sampled).toEqual([50, 70]);
+  marks?.texture.dispose();
+});
 
 test('a narrow street gets fewer lanes than the widest part of the road', () => {
   expect(lanesAt(style, 5.25)).toBe(3);

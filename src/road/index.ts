@@ -119,7 +119,9 @@ export async function createRoad(deps: RoadDeps, options: RoadOptions = {}): Pro
   const patches = vertexColors ? patchesFromMeshes(roads, halfWidthAt) : inventPatches(track.length, 3.6, 17);
   // The second row holds saw-cuts of timing loops, or invented cut-outs on courses without colours.
   const loops = geometry.props.filter((p) => p.kind === 'timing_loop').map((p) => ({ s0: p.s - 0.02, s1: p.s + 0.02, d0: -20, d1: 20 }));
-  const patchTable = buildPatchTable(track.length, patches, vertexColors ? loops : inventCutouts(track.length, 3.4, 29));
+  const patchTable = vertexColors && !loops.length
+    ? buildPatchTable(track.length, patches)
+    : buildPatchTable(track.length, patches, vertexColors ? loops : inventCutouts(track.length, 3.4, 29));
 
   const map = vertexColors ? buildSurfaceMap(roads, track.length) : null;
 
@@ -146,7 +148,12 @@ export async function createRoad(deps: RoadDeps, options: RoadOptions = {}): Pro
   };
 
   if (roads.length > 0) {
-    const m = new WetSurfaceMaterial('wet road', createRoadSurface(tex, patchTable, { map, city: style && marks ? { style, marks: marks.texture } : null }), mirror);
+    const surface = createRoadSurface(tex, patchTable, {
+      map,
+      timingLoops: loops.length > 0,
+      city: style ? { style, marks: marks?.texture ?? null } : null,
+    });
+    const m = new WetSurfaceMaterial('wet road', surface, mirror);
     materials.push(m);
     groups(roads, ROAD_DRAWS).forEach((g, i) => add(mergeRoad(g, track, lanes), m, `road ${i}`));
     if (mirror === roadReflections.mirror) for (const c of root.children) forget.push(roadReflections.addSurface(c as Mesh));

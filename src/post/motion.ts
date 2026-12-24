@@ -25,6 +25,10 @@ export interface MotionStage {
  * right; on a moving one it is left out, or a sharp copy of the wall would shine through its own smear.
  */
 export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: PostUniforms, taps: number): MotionStage {
+  // Reduce each row in parallel, then combine the row winners in the original scan order.
+  // Preserve full precision until the winning vector for the whole tile is known.
+  const rows = smallTarget('motion rows', { nearest: true, float32: true });
+  rows.setSize(TILES_X, TILES_Y * TILE_TAPS);
   const tile = smallTarget('motion tiles', { nearest: true });
   const near = smallTarget('motion around tiles', { nearest: true });
   tile.setSize(TILES_X, TILES_Y);
@@ -32,14 +36,15 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
   const tiles = vec2(TILES_X, TILES_Y);
   const toPx = vec2(u.output.x.div(u.output.y), 1).mul(1080);
 
-  const tileMaterial = quadMaterial(
-    'motion_tiles',
+  const rowMaterial = quadMaterial(
+    'motion_rows',
     Fn(() => {
       const corner = uv().mul(tiles).floor().div(tiles).toVar();
+      const row = uv().y.mul(TILES_Y * TILE_TAPS).floor().mod(TILE_TAPS).toVar();
       const best = vec2(0).toVar();
       const bestLength = float(0).toVar();
-      Loop({ start: int(0), end: int(TILE_TAPS * TILE_TAPS), type: 'int', condition: '<' }, ({ i }) => {
-        const cell = vec2(float(i.mod(int(TILE_TAPS))), float(i.div(int(TILE_TAPS))));
+      Loop({ start: int(0), end: int(TILE_TAPS), type: 'int', condition: '<' }, ({ i }) => {
+        const cell = vec2(float(i), row);
         const p = corner.add(cell.add(0.5).div(tiles.mul(TILE_TAPS)));
         const v = inputs.motion(p as Node<'vec2'>).toVar();
         const l = length(v.mul(toPx)).toVar();
@@ -49,6 +54,22 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
         });
       });
       return vec4(best, bestLength, 1);
+    })(),
+  );
+
+  const rowNode = texture(rows.texture);
+  const tileMaterial = quadMaterial(
+    'motion_tiles',
+    Fn(() => {
+      const first = ivec2(uv().mul(tiles).floor().mul(vec2(1, TILE_TAPS))).toVar();
+      const best = vec4(0).toVar();
+      Loop({ start: int(0), end: int(TILE_TAPS), type: 'int', condition: '<' }, ({ i }) => {
+        const v = rowNode.load(first.add(ivec2(0, i)) as Node<'ivec2'>).toVar();
+        If(v.z.greaterThan(best.z), () => {
+          best.assign(v);
+        });
+      });
+      return best;
     })(),
   );
 
@@ -72,9 +93,12 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
   );
 
   const passes = new SidePasses('Bodycam motion', (draw) => {
+    draw(rowMaterial, rows);
     draw(tileMaterial, tile);
     draw(nearMaterial, near);
   });
+  passes.addMaterial(rowMaterial);
+  passes.own(rows);
   passes.addMaterial(tileMaterial);
   passes.addMaterial(nearMaterial);
   passes.own(tile);
