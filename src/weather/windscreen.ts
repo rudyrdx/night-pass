@@ -184,11 +184,14 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
   /** The wiper blades: position 0..1, the way they move (+1 out, -1 back, 0 parked), strokes per second. */
   const blade = uniform(new Vector4()).setGroup(renderGroup);
   const glint = uniform(1).setGroup(renderGroup);
-  const passes: GlassPassNode[] = [];
+  const passes = new Set<GlassPassNode>();
 
-  const overlay: OverlayBuilder = (inputs) => {
+  const overlay: OverlayBuilder = ({ onDispose, ...inputs }) => {
     const pass = new GlassPassNode(inputs, glass, water, outsideCar);
-    passes.push(pass);
+    passes.add(pass);
+    onDispose?.(() => {
+      if (passes.delete(pass)) pass.dispose();
+    });
     const outside = pass.getTextureNode() as unknown as ReturnType<typeof texture>;
     const map = texture(water.target.texture);
     const ages = texture(water.age);
@@ -537,7 +540,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
     outsideCar,
     dispose(): void {
       for (const p of passes) p.dispose();
-      passes.length = 0;
+      passes.clear();
     },
   };
 }

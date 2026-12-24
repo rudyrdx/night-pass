@@ -65,6 +65,7 @@ class Renderer implements GameRenderer {
   private hasOverlayObjects = false;
   private effects: EffectsBuilder | null = null;
   private overlays: OverlayBuilder[] = [];
+  private readonly overlayDisposers: Array<() => void> = [];
   private stages: { quad: QuadMesh; target: RenderTarget | null; kind: StageKind }[] = [];
   private stale = true;
 
@@ -452,7 +453,8 @@ class Renderer implements GameRenderer {
     }
     if (this.overlays.length > 0) {
       let below = color as unknown as Vec4Node;
-      for (const build of this.overlays) below = build({ ...inputs(), below });
+      const onDispose = (release: () => void) => { this.overlayDisposers.push(release); };
+      for (const build of this.overlays) below = build({ ...inputs(), below, onDispose });
       this.stage('overlay', vec4(below.rgb, 1), this.overlayTarget);
       color = texture(this.overlayTarget.texture);
     }
@@ -475,6 +477,8 @@ class Renderer implements GameRenderer {
   private clearStages(): void {
     for (const s of this.stages) (s.quad.material as NodeMaterial).dispose();
     this.stages = [];
+    for (const release of this.overlayDisposers) release();
+    this.overlayDisposers.length = 0;
   }
 
   private markTransparent(root: Object3D): void {

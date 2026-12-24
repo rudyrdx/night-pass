@@ -91,6 +91,8 @@ export interface OverlayInputs extends SceneNodes {
   color: TextureNode;
   /** This pixel after the overlays registered before this one. Start from it if you only add or tint. */
   below: Vec4Node;
+  /** Register cleanup for this build. Called when the renderer rebuilds or discards the overlay stage. */
+  onDispose?(release: () => void): void;
 }
 
 export interface EffectStages {
