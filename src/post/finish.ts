@@ -1,5 +1,5 @@
 import type { DataTexture, Node, TextureNode } from 'three/webgpu';
-import { Fn, If, exp2, hash, int, ivec2, log2, luminance, max, min, mix, smoothstep, sqrt, tanh, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, If, exp2, hash, int, ivec2, log2, luminance, max, min, mix, smoothstep, sqrt, sRGBTransferOETF, tanh, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { EffectInputs } from '../render/api';
 import { createHaze } from './haze';
 import type { LightNodes } from './light';
@@ -12,7 +12,7 @@ type V2 = Node<'vec2'>;
 type V3 = Node<'vec3'>;
 
 export interface FinishStage {
-  /** Display-linear colour, 0..1. */
+  /** The levels a screen is sent, 0..1, sRGB-encoded. */
   node: Node<'vec4'>;
   dispose(): void;
 }
@@ -138,12 +138,12 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
       curve.assign(mix(x, bent, x.greaterThan(vec3(p.knee)).select(vec3(1), vec3(0))));
     });
     const floor = p.blackFloor.mul(p.exposureOn);
-    const shown = mix(x, curve, p.exposureOn).clamp(0, 1).mul(floor.oneMinus()).add(floor).toVar();
+    const shown = (sRGBTransferOETF(mix(x, curve, p.exposureOn).clamp(0, 1).mul(floor.oneMinus()).add(floor)) as V3).toVar();
     If(p.look.greaterThan(0), () => {
       const near = luminance(scattered).mul(gain).toVar();
       const uneven = pane.g.mul(0.6).add(near.div(near.add(0.02))).sub(0.35).mul(p.hazeUneven).add(1);
       const black = mix(p.cabinBlack, p.tapeBlack.mul(uneven), pane.r);
-      shown.assign(tape.playBack(shown as unknown as V3, screen as V2, aspect as F, line as F, black as F));
+      shown.assign(tape.playBack(shown, screen as V2, aspect as F, line as F, black as F));
     });
     return vec4(shown, 1);
   })() as Node<'vec4'>;

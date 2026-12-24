@@ -1,6 +1,6 @@
 import type { Node, TextureNode } from 'three/webgpu';
 import { Vector2 } from 'three/webgpu';
-import { Fn, hash, int, ivec2, max, mix, sRGBTransferEOTF, sRGBTransferOETF, sin, smoothstep, sqrt, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, hash, int, ivec2, max, mix, sin, smoothstep, sqrt, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { EffectInputs } from '../render/api';
 import type { LightNodes } from './light';
 import { NOISE_SIGMA, NOISE_SIZE } from './noise';
@@ -27,7 +27,7 @@ export interface Tape {
   wobble(line: F): F;
   /** The recorded picture, as scene light. */
   picture(at: V2, pixel: V2): V3;
-  /** What the tape adds when it is played. `black` is the level that black is lifted to here. Display-linear in and out. */
+  /** What the tape adds when it is played. `black` is the level that black is lifted to here. Levels (sRGB-encoded) in and out. */
   playBack(shown: V3, screen: V2, aspect: F, line: F, black: F): V3;
   dispose(): void;
 }
@@ -95,9 +95,8 @@ export function createTape(inputs: EffectInputs, light: LightNodes, noise: Textu
     },
 
     playBack(shown, screen, aspect, line, black) {
-      const e = (sRGBTransferOETF(shown) as V3).toVar();
-      const y = e.dot(LUMA).toVar();
-      const tint = e.sub(y).mul(smoothstep(0.72, 0.98, y).mul(p.tapeWhite).oneMinus()).toVar();
+      const y = shown.dot(LUMA).toVar();
+      const tint = shown.sub(y).mul(smoothstep(0.72, 0.98, y).mul(p.tapeWhite).oneMinus()).toVar();
 
       // Brightness noise lies along the lines; colour comes in bigger patches that drift and fade over.
       const px = screen.mul(vec2(aspect, 1)).mul(1080 / NOISE_SIZE).toVar();
@@ -121,7 +120,7 @@ export function createTape(inputs: EffectInputs, light: LightNodes, noise: Textu
       const lost = here.select(along.oneMinus().mul(u.dropout.w).mul(ragged), 0).toVar();
       y.assign(mix(y, 0.62, lost));
       tint.mulAssign(lost.oneMinus());
-      return sRGBTransferEOTF(vec3(y).add(tint).clamp(0, 1)) as V3;
+      return vec3(y).add(tint).clamp(0, 1) as V3;
     },
 
     dispose: () => passes.dispose(),

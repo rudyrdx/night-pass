@@ -15,7 +15,8 @@
  *      what is behind the scene with `nodes.viewDistance(screenUV)`. Unlit, transparent materials only.
  *   6. OVERLAY NODES  builders from addOverlay(): windscreen water. May sample the image anywhere.
  *   7. FINISH  the `finish` stage returned by the effects builder: lens, exposure, tone curve, noise.
- *   8. sRGB encoding + output dithering to the canvas. Nobody else may do these two.
+ *   8. sRGB encoding + output dithering to the canvas. Nobody else may do these two, except a `finish` stage that
+ *      works in encoded levels anyway: it says so (`encoded`) and spares every pixel the way there and back.
  *
  * All colour before step 7 is LINEAR scene light in cd/m², unexposed (visual-spec section 0). All uv are 0..1 with y DOWN
  * (three's `uv()` in a full-screen pass, same as `screenUV`).
@@ -103,6 +104,8 @@ export interface EffectStages {
    * already exposed and tone-mapped, NOT sRGB-encoded. Omit to use a plain fixed exposure and shoulder.
    */
   finish?: (inputs: EffectInputs) => Vec4Node;
+  /** True: `finish` ends in the levels a screen is sent, already sRGB-encoded. Step 8 then only dithers. */
+  encoded?: boolean;
 }
 
 /**
