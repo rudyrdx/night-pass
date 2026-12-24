@@ -36,6 +36,7 @@ import { LINE_ROWS, ROW } from './blades';
 import { Glare } from './glare';
 import { ATLAS_HEIGHT, ATLAS_WIDTH, type Glass } from './glass';
 import type { LensWater } from './lens';
+import { limitMipLevels } from './mipmaps';
 import { NEVER, NICKS, type GlassWater } from './water';
 
 const quad = /*@__PURE__*/ new QuadMesh(new NodeMaterial());
@@ -78,6 +79,8 @@ const ripple = (x: Node<'float'>): Node<'float'> => {
 
 /** Brightest value kept in the copy, cd/m2: about 40 times what clips the camera, enough to light a drop. */
 const LAMP_LIMIT = 200;
+// The droplet interior uses the coarsest view. Discs, streaks and film use levels below it.
+const INSIDE_LEVEL = 4;
 
 /** Owns the small passes that must run before the full-screen one. */
 class GlassPassNode extends NodeBase {
@@ -117,6 +120,7 @@ class GlassPassNode extends NodeBase {
     saved = RendererUtils.resetRendererState(renderer, saved as never);
     renderer.getDrawingBufferSize(size);
     this.outside.setSize(Math.max(2, size.x >> 1), Math.max(2, size.y >> 1));
+    limitMipLevels(this.outside, INSIDE_LEVEL);
     this.water.render(renderer as never, quad.camera);
     renderer.autoClear = true;
     renderer.setRenderTarget(this.outside);
@@ -469,7 +473,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           // a third of the view, so it carries a glint of any lamp within about 25 degrees.
           // The faces of a strand are long and shallow: it moves the picture about, a bead turns it over.
           const seen = at.sub(toImage(n).mul(bend).mul(joined.mul(-0.68).add(1))).toVar();
-          const inside = look(seen, float(4)).mul(steep.smoothstep(0.6, 1).mul(-0.35).add(1.15)).min(vec3(GLINT));
+          const inside = look(seen, float(INSIDE_LEVEL)).mul(steep.smoothstep(0.6, 1).mul(-0.35).add(1.15)).min(vec3(GLINT));
           // Water does not glow and does not look like dirt: a bead shows only when it catches a light.
           // From a dashcam, centimetres away, the same bead is a big soft lens and plainly bends the picture.
           // So does a strand of water a finger wide: the road bends and wavers in it.

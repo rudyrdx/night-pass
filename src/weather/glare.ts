@@ -35,6 +35,7 @@ import {
 import { Fn, If, float, renderGroup, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { OverlayInputs } from '../render/api';
 import type { Glass } from './glass';
+import { limitMipLevels } from './mipmaps';
 import type { GlassWater } from './water';
 
 /** Powers of two, so that every mip level is an exact average and a moving lamp does not pulse. */
@@ -82,6 +83,8 @@ export class Glare {
     const s = this.sources.texture;
     s.name = 'bright sources';
     s.generateMipmaps = true;
+    // The streak reads up to level 5, the veil up to the coarsest LEVELS entry.
+    limitMipLevels(this.sources, Math.max(5, ...LEVELS));
     s.minFilter = LinearMipmapLinearFilter;
     s.magFilter = LinearFilter;
     const v = this.spread.texture;
