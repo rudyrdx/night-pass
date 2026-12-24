@@ -422,7 +422,9 @@ describe('what it leaves alone', () => {
 });
 
 describe('braking', () => {
-  it('stops much shorter from 120 km/h in Arcade than in Realistic while staying straight', () => {
+  // Outside a slide the Arcade car has about a dry road's grip on the wet one. Twice the tyres was tried and driven:
+  // a dab of brake between two slides killed the speed, and never sliding became far faster than sliding.
+  it('stops shorter from 120 km/h in Arcade than in Realistic, but not twice as hard, while staying straight', () => {
     const stopFrom = (drive: 'arcade' | 'realistic') => {
       const { sim, c } = car(120, { aids: { drive } });
       c.brake = 1;
@@ -432,7 +434,8 @@ describe('braking', () => {
     };
     const arcade = stopFrom('arcade');
     const realistic = stopFrom('realistic');
-    expect(arcade.dist).toBeLessThan(realistic.dist * 0.65);
+    expect(arcade.dist).toBeLessThan(realistic.dist * 0.8);
+    expect(arcade.dist).toBeGreaterThan(realistic.dist * 0.65);
     expect(arcade.x).toBeLessThan(0.5);
   });
 
@@ -455,7 +458,7 @@ describe('braking', () => {
     };
     const arcade = trail('arcade');
     const realistic = trail('realistic');
-    expect(arcade.speed).toBeLessThan(realistic.speed - 3);
+    expect(arcade.speed).toBeLessThan(realistic.speed - 2);
     expect(arcade.degPerM).toBeGreaterThan(realistic.degPerM);
     expect(arcade.mostSlide).toBeLessThan(9);
   });
@@ -464,7 +467,7 @@ describe('braking', () => {
 describe('non-slide steering', () => {
   const thumb = (way: number) => applyCurve(DEFAULT_PAD_SETTINGS.steeringCurve, way);
 
-  it('turns much sharper on keys at speed before a slide starts, without kicking into a slide', () => {
+  it('turns sharper on keys at speed before a slide starts, but not twice as sharp, without kicking into a slide', () => {
     const turn = (drive: 'arcade' | 'realistic') => {
       const { sim, c } = car(90, { aids: { drive } });
       c.throttle = 0.5;
@@ -479,12 +482,13 @@ describe('non-slide steering', () => {
     };
     const arcade = turn('arcade');
     const realistic = turn('realistic');
-    expect(arcade.turned).toBeGreaterThan(realistic.turned * 1.65);
+    expect(arcade.turned).toBeGreaterThan(realistic.turned * 1.4);
+    expect(arcade.turned).toBeLessThan(realistic.turned * 1.8);
     expect(arcade.mostSlide).toBeLessThan(9);
     expect(arcade.mostSliding).toBe(0);
   });
 
-  it('turns much sharper on a half-over stick at speed before a slide starts', () => {
+  it('turns sharper on a half-over stick at speed before a slide starts', () => {
     const turn = (drive: 'arcade' | 'realistic') => {
       const { sim, c } = car(80, { aids: { drive } });
       c.analog = true;
@@ -498,7 +502,7 @@ describe('non-slide steering', () => {
     };
     const arcade = turn('arcade');
     const realistic = turn('realistic');
-    expect(arcade.turned).toBeGreaterThan(realistic.turned * 1.5);
+    expect(arcade.turned).toBeGreaterThan(realistic.turned * 1.2);
     expect(arcade.mostSlide).toBeLessThan(6);
   });
 });
