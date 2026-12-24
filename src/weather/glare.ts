@@ -119,16 +119,19 @@ export class Glare {
       const at = uv();
       const h = glass.hit(at);
       const sum = vec3(0).toVar();
-      for (let j = -1; j <= 1; j++) {
-        for (let i = -1; i <= 1; i++) {
-          const p = at.add(vec2(i / (3 * SOURCES[0]), j / (3 * SOURCES[1]))).toVar();
-          const c = color.sample(p).level(float(0)).rgb.max(vec3(0)).min(vec3(60000)).toVar();
-          const peak = c.r.max(c.g).max(c.b).toVar();
-          const kept = peak.sub(KNEE).max(0).min(BRIGHTEST).div(peak.max(1e-3));
-          sum.addAssign(c.mul(kept));
-        }
-      }
       const outside = viewDistance(at).greaterThan(h.t).select(float(1), float(0)).max(outsideCar);
+      // The centre mask applies to the whole footprint, even at the edge of a pillar.
+      If(outside.greaterThan(0), () => {
+        for (let j = -1; j <= 1; j++) {
+          for (let i = -1; i <= 1; i++) {
+            const p = at.add(vec2(i / (3 * SOURCES[0]), j / (3 * SOURCES[1]))).toVar();
+            const c = color.sample(p).level(float(0)).rgb.max(vec3(0)).min(vec3(60000)).toVar();
+            const peak = c.r.max(c.g).max(c.b).toVar();
+            const kept = peak.sub(KNEE).max(0).min(BRIGHTEST).div(peak.max(1e-3));
+            sum.addAssign(c.mul(kept));
+          }
+        }
+      });
       return vec4(sum.div(9).mul(outside), 1);
     })();
 
