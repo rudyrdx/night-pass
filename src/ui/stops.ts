@@ -48,7 +48,7 @@ function levelStop(setting: Row & { kind: 'level' }): Stop {
     refresh();
   });
   const element = row(chars(setting.label), input, value.element);
-  if (setting.format) element.classList.add('np-longer');
+  if (format(max).length > 4) element.classList.add('np-longer'); // More than "100%".
   return {
     element,
     focus: () => input.focus(),

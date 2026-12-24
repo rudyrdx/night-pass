@@ -674,6 +674,11 @@ export interface CameraRig {
    * the camera-motion setting; a rig without it ignores the setting.
    */
   setIntensity?(value: number): void;
+  /**
+   * The player's field of view, degrees across the driver's view; the other
+   * mounts follow in proportion. A rig without it ignores the setting.
+   */
+  setFieldOfView?(degrees: number): void;
   /** Forget all motion, after the car was moved (restart, respawn, jump). */
   reset?(): void;
   /**

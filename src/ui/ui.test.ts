@@ -256,6 +256,40 @@ describe('tape look', () => {
   });
 });
 
+describe('field of view', () => {
+  const setUp = (stored: Record<string, unknown> = {}, cameraMount: UiGame['cameraMount'] = 'head') => {
+    const saved = new Map(Object.entries(stored));
+    const store = { get: (k: string) => saved.get(k), set: (k: string, v: unknown) => void saved.set(k, v) };
+    const settings = { assists: { steeringHelp: 0.7 }, fieldOfView: 85 };
+    const game = { settings, cameraMount, setAssists() {}, setSettings: (s: object) => void Object.assign(settings, s) };
+    const row = createSettings(game as unknown as UiGame, store).find((r) => r.id === 'fieldOfView');
+    if (row?.kind !== 'level') throw new Error('not a level');
+    return { saved, settings, game, row };
+  };
+  it('goes from 65 to 110 degrees in fives, and is remembered', () => {
+    const { row, saved, settings } = setUp();
+    expect([row.label, row.min, row.max, row.step, row.get(), saved.size]).toEqual(['Field of view', 65, 110, 5, 85, 0]);
+    expect([stepped(85, 1, 65, 110, 5), stepped(85, -1, 65, 110, 5), stepped(110, 1, 65, 110, 5)]).toEqual([90, 80, 110]);
+    row.set(100);
+    expect([settings.fieldOfView, saved.get('fieldOfView')]).toEqual([100, 100]);
+    expect(setUp(Object.fromEntries(saved)).settings.fieldOfView).toBe(100);
+  });
+  it('starts where the picture was designed without a stored one, and takes no nonsense', () => {
+    const stored = (value: unknown) => setUp({ fieldOfView: value }).settings.fieldOfView;
+    expect([stored(undefined), stored(5000), stored(1), stored('wide'), stored(null), stored(NaN)]).toEqual([85, 110, 65, 85, 85, 85]);
+  });
+  it('shows the degrees of the view in use', () => {
+    const { row, game } = setUp();
+    const shown = () => [row.min!, 85, row.max!].map((v) => row.format!(v));
+    expect(shown()).toEqual(['65°', '85°', '110°']);
+    game.cameraMount = 'dash';
+    expect(shown()).toEqual(['61°', '80°', '104°']);
+    game.cameraMount = 'bumper';
+    expect(shown()).toEqual(['76°', '100°', '129°']);
+    expect(printable('129°')).toBe('129°');
+  });
+});
+
 describe('drive mode and gear mode in words', () => {
   const assists = { abs: true, tractionControl: true, stability: false, autoShift: true, autoClutch: true, steeringHelp: 0.6 };
   it('names both for the start screen', () => {
