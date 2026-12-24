@@ -49,7 +49,14 @@ export interface MarkTable {
   count: number;
 }
 
-export function buildMarkTable(track: Pick<Track, 'length' | 'frameAt'>, style: RoadStyle, props: readonly PropInstance[]): MarkTable {
+export function buildMarkTable(track: Pick<Track, 'length' | 'frameAt'>, style: RoadStyle, props: readonly PropInstance[]): MarkTable | null {
+  // A styled road can have lane lines without any prop-based paint.
+  const marks = props.filter((p) => {
+    const k = clean(p.kind);
+    return isCrossing(k) || isStopLine(k) || isArrow(k);
+  });
+  if (!marks.length) return null;
+
   const w = Math.max(1, Math.ceil(track.length / MARK_CELL));
   const h = ARROW_ROW + MAX_LANES;
   const data = new Float32Array(w * h * 4);
@@ -66,28 +73,29 @@ export function buildMarkTable(track: Pick<Track, 'length' | 'frameAt'>, style: 
       data.set(v, (row * w + c) * 4);
     }
   };
-  let count = 0;
   /** Stop lines of neighbouring lanes stand at the same place: one entry, one bit per lane. */
   const stops: { s: number; mask: number }[] = [];
-  for (const p of props) {
+  for (const p of marks) {
     const k = clean(p.kind);
     const scale = p.scale || 1;
+    if (isCrossing(k)) {
+      claim(0, p.s, [p.s, 2 * scale, 0, 0]);
+      continue;
+    }
     const hw = track.frameAt(p.s, frame).halfWidth;
     const n = lanesAt(style, hw);
     const lane = (hw * 2) / n;
-    if (isCrossing(k)) claim(0, p.s, [p.s, 2 * scale, 0, 0]);
-    else if (isStopLine(k)) {
+    if (isStopLine(k)) {
       const i = Math.min(n - 1, Math.max(0, Math.floor((p.d + hw) / lane)));
       const full = k.includes('full') || (Math.abs(p.d) < 0.05 && n % 2 === 1);
       const mask = full ? 2 ** n - 1 : 2 ** i;
       const same = stops.find((q) => Math.abs(q.s - p.s) < 1);
       if (same) same.mask |= mask;
       else stops.push({ s: p.s, mask });
-    } else if (isArrow(k)) {
+    } else {
       const i = Math.min(MAX_LANES - 1, Math.max(0, Math.floor((p.d + hw) / lane)));
       claim(ARROW_ROW + i, p.s, [p.s, p.d, arrowCode(p.kind), scale]);
-    } else continue;
-    count++;
+    }
   }
   for (const q of stops) claim(1, q.s, [q.s, 0.2, q.mask, 0]);
   const texture = new DataTexture(data, w, h, RGBAFormat, FloatType);
@@ -95,5 +103,5 @@ export function buildMarkTable(track: Pick<Track, 'length' | 'frameAt'>, style: 
   texture.minFilter = texture.magFilter = NearestFilter;
   texture.generateMipmaps = false;
   texture.needsUpdate = true;
-  return { texture, count };
+  return { texture, count: marks.length };
 }

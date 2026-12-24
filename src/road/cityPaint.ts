@@ -36,7 +36,7 @@ export interface CityPaint {
   fromLine: N;
 }
 
-export function cityPaint(style: RoadStyle, table: Texture, lanes: LaneCoords, d: N, s: N, hw: N, fd: N, fs: N, dash: N, ragged: N): CityPaint {
+export function cityPaint(style: RoadStyle, table: Texture | null, lanes: LaneCoords, d: N, s: N, hw: N, fd: N, fs: N, dash: N, ragged: N): CityPaint {
   const width = hw.mul(2);
   const w = 0.12;
 
@@ -62,6 +62,7 @@ export function cityPaint(style: RoadStyle, table: Texture, lanes: LaneCoords, d
       : lineCover(hw.sub(abs(d)).add(ragged).sub(width.mul((M.edgeOuter + M.edgeInner) / 2)), width.mul(M.edgeInner - M.edgeOuter), fd);
 
   // --- marks that stand in one place
+  if (!table) return { painted: min(max(edge, inner), 1), fromLine: abs(off) };
   const marks = texture(table) as N;
   const cell = s.div(MARK_CELL).toInt();
   const cross = marks.load(ivec2(cell, 0)).toVar() as N; // s, half length

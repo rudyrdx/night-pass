@@ -122,7 +122,9 @@ export interface RoadSurfaceOptions {
   /** The track's own puddle / patch / polish colours, or null when it has none. */
   map: SurfaceMap | null;
   /** Lanes and marks of a track with a `roadStyle`. Null draws the mountain road. */
-  city?: { style: RoadStyle; marks: Texture } | null;
+  city?: { style: RoadStyle; marks: Texture | null } | null;
+  /** Coloured roads only have a second table row when they carry timing loops. */
+  timingLoops: boolean;
 }
 
 export function createRoadSurface(tex: RoadTextures, patches: Texture, opts: RoadSurfaceOptions): () => N {
@@ -171,9 +173,9 @@ export function createRoadSurface(tex: RoadTextures, patches: Texture, opts: Roa
     // --- repairs
     const wobble = nFine.z.sub(0.5).mul(0.05).add(n1.w.sub(0.5).mul(0.08)).toVar();
     const pa = patchAt(patchTable, 0, d, s, wobble);
-    const pb = patchAt(patchTable, 1, d, s, colors ? float(0) : wobble);
-    const patchSd = (colors ? pa.sd : min(pa.sd, pb.sd)).toVar();
-    const patchId = (colors ? pa.id : pa.sd.lessThan(pb.sd).select(pa.id, pb.id)).toVar();
+    const pb = colors ? null : patchAt(patchTable, 1, d, s, wobble);
+    const patchSd = (pb ? min(pa.sd, pb.sd) : pa.sd).toVar();
+    const patchId = (pb ? pa.sd.lessThan(pb.sd).select(pa.id, pb.id) : pa.id).toVar();
     const fp = max(fd, fs).toVar();
     const patch = float(0.5).sub(patchSd.div(fp.max(0.012))).clamp().toVar();
     const patchSeam = lineCover(patchSd, float(0.035).add(n1.z.sub(0.5).mul(0.05)).max(0.012), fp.max(0.015)).toVar();
@@ -209,7 +211,10 @@ export function createRoadSurface(tex: RoadTextures, patches: Texture, opts: Roa
     const tarEdge = nFine.w.sub(0.5).mul(0.5).add(height.mul(0.35));
     const tar = max(ck.y.mul(smoothstep(0.52, 0.6, n2.z)).mul(notPatch), patchSeam.mul(step(0.35, patchId)).mul(0.9)).sub(tarEdge.max(0)).mul(1.4).clamp().toVar();
     // Timing loops: a 4 cm saw-cut across the road, filled with sealant.
-    if (colors) tar.assign(max(tar, lineCover(pb.sd.add(0.02), float(0.04), fs).mul(0.85)));
+    if (colors && opts.timingLoops) {
+      const loop = patchAt(patchTable, 1, d, s, float(0));
+      tar.assign(max(tar, lineCover(loop.sd.add(0.02), float(0.04), fs).mul(0.85)));
+    }
     crack.assign(max(crack, joint.mul(0.8)));
 
     // --- paint
