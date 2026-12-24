@@ -8,7 +8,7 @@ import { CAR } from './params.ts';
 import { STANDARD_POWER, Vehicle } from './vehicle.ts';
 
 export type VehicleCheckpoint = readonly number[];
-export const VEHICLE_CHECKPOINT_VERSION = 1;
+export const VEHICLE_CHECKPOINT_VERSION = 2;
 
 type Check = (n: number) => boolean;
 const range = (lo: number, hi: number): Check => n => lo <= n && n <= hi;
@@ -71,6 +71,7 @@ const slide = fields({
   nose: angle, swing: symmetric(10), key: symmetric(1), edge: range(0, 3), lean: seconds, swapping: bit,
   age: seconds, held: seconds, heldSide: sign, flick: bit, gone: seconds, goneSide: sign, goneHeld: seconds,
   down: seconds, both: seconds, lifted: seconds, pulled: seconds, quiet: seconds, thrown: seconds, spent: bit,
+  carried: bit, crossed: bit, flung: bit,
 });
 const wheels = Array.from({ length: 4 }, () => ({
   tyre: fields({

@@ -87,6 +87,30 @@ describe('vehicle checkpoint', () => {
     expect(captureVehicle(copy)).toStrictEqual(captureVehicle(car));
   });
 
+  it('resumes a swing on its way through the middle into the next slide', () => {
+    const track = straight({ grip: 0.75 });
+    const car = createVehicleSim(track, { assists: { drive: 'arcade' } });
+    car.reset({ s: 0, d: 0, speed: 20 });
+    // A thumb that goes on from side to side, never far enough to be a throw right across.
+    const controls = (n: number): Controls => ({
+      ...keys(), analog: true, throttle: 1, handbrake: n > 10 && n < 30 ? 1 : 0,
+      steer: n < 40 ? 1 : Math.floor((n - 40) / 100) % 2 ? 0.6 : -0.6,
+    });
+    const copies: VehicleSim[] = [];
+    for (let n = 0; n < 480; n++) {
+      const events = tick(car, controls(n));
+      for (const copy of copies) {
+        expect(tick(copy, controls(n))).toStrictEqual(events);
+        expect(copy.state).toStrictEqual(car.state);
+      }
+      if (n >= 60 && n < 360 && n % 12 === 11) {
+        const copy = createVehicleSim(track);
+        resume(car, copy);
+        copies.push(copy);
+      }
+    }
+  });
+
   it('resumes a manual shift, shaped controls and drift assist on a different power setting', () => {
     const track = straight({ grip: 0.75, grade: 0.03 });
     const car = createVehicleSim(track, { power: 260, assists: { autoShift: false, driftAssist: true, tractionControl: false } });
