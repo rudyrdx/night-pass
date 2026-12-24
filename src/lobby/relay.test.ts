@@ -294,6 +294,18 @@ it('says why nothing comes of it: no relay, no direct route, a wrong clock', asy
   expect(await settle(relayService(net.api).open('ABCDEFGH'))).toMatchObject({ error: 'clock' });
 });
 
+it('tells a waiting owner that somebody could not get through, and stops when it is over', async () => {
+  const { service, seat } = await create();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(await poll(service, seat)).not.toHaveProperty('trouble');
+  net.fail('peer-connect-failed');
+  expect(await poll(service, seat)).toMatchObject({ role: 'host', paired: false, trouble: 'blocked' });
+  await vi.advanceTimersByTimeAsync(4000);
+  await poll(service, seat);
+  await join(seat.code);
+  expect(await poll(service, seat)).not.toHaveProperty('trouble');
+});
+
 it('stops looking when the player gives up', async () => {
   const service = relayService(net.api);
   const open = service.open('ABCDEFGH');
