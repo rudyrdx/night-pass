@@ -69,12 +69,10 @@ const isModule = (v: Any): string | null =>
 
 const params = new URLSearchParams(location.search);
 /**
- * Whether this build has the lobby for two drivers: a build that knows the address of its service, or a `lobby` build,
- * which is served together with one of its own (tools/lobby). In any other build nothing of it is left.
+ * The lobby for two drivers instead of the game for one: ?lobby=1, and not on a phone. `pnpm lobby` (tools/lobby), which
+ * introduces the two by itself, starts with it. Its code is a file of its own that nobody else fetches.
  */
-const LOBBY = import.meta.env.MODE === 'lobby' || !!import.meta.env.VITE_LOBBY_URL;
-/** The lobby instead of the game for one: only when asked for, and not on a phone. A `lobby` build starts with it. */
-const tandem = LOBBY && !handheld && (import.meta.env.MODE === 'lobby' ? params.get('lobby') !== '0' : asked('lobby'));
+const tandem = !handheld && (import.meta.env.MODE === 'lobby' ? params.get('lobby') !== '0' : asked('lobby'));
 
 /** Longest wait for one module once nothing arrives any more, ms. */
 const PATIENCE = handheld ? PHONE.patience : 60000;
@@ -616,6 +614,11 @@ async function boot(): Promise<void> {
   await stage('ui');
   /** The car driving itself, lap after lap: see src/game/attract.ts. */
   const demo = !tandem && realGame && !PRACTICE_MAP_IDS.includes(mapId) && typeof gameMod?.createDemo === 'function' ? gameMod.createDemo(game, mapId) : null;
+  // How much the picture looks like tape, 0 to 1. The interface keeps the player's choice; without
+  // the parameter in the post module there is no such setting.
+  const tapeLook = typeof effects?.params?.look === 'number'
+    ? { get: (): number => effects.params.look, set: (v: number): void => { effects.params.look = v; } }
+    : undefined;
   /** What createUI returned (it can show the benchmark panel); null with the stand-in overlay. */
   let ui: Any = null;
   // --- interface -------------------------------------------------------------------------------------
@@ -636,7 +639,7 @@ async function boot(): Promise<void> {
     if (!realGame || !realRenderer || brokenMap || [trackName, 'sim', 'input', 'camera', 'car', 'road', mapId === DEFAULT_MAP ? 'world' : 'world-' + mapId]
       .some(name => bootReport[name]?.status !== 'real')) throw new Error('Tandem requires the selected map and the full driving modules.');
     const { createLobby } = await import('./lobby/play');
-    ui = createLobby({ root: uiRoot, game, input, camera, renderer, map: mapId, onStart, onAction, onCut, drawFrame });
+    ui = createLobby({ root: uiRoot, game, input, camera, renderer, map: mapId, onStart, onAction, onCut, drawFrame, look: tapeLook });
     bootReport.ui = { status: 'real', ms: 0, note: 'Private tandem lobby' };
   } else if (realGame) {
     const level = (get: () => number, set: (v: number) => void): { get(): number; set(v: number): void } => ({ get, set });
@@ -706,9 +709,7 @@ async function boot(): Promise<void> {
           }
         },
       },
-      // How much the picture looks like tape, 0 to 1. The interface keeps the player's choice; without
-      // the parameter in the post module there is no such setting.
-      look: typeof effects?.params?.look === 'number' ? level(() => effects.params.look, (v) => { effects.params.look = v; }) : undefined,
+      look: tapeLook,
       demo: demo && {
         get on(): boolean {
           return demo.on;
@@ -722,6 +723,16 @@ async function boot(): Promise<void> {
         },
         stop: () => demo.stop(),
         ...(choices ? { back: () => location.replace(choices) } : {}),
+      },
+      // Two drivers: the page starts again as the lobby (src/lobby), on the same course. Not on a phone.
+      lobby: handheld ? undefined : {
+        open(): void {
+          const next = new URL(import.meta.env.BASE_URL, location.href);
+          next.searchParams.set('lobby', '1');
+          next.searchParams.set('map', mapId);
+          for (const kept of ['quality', 'cap', 'report']) if (params.has(kept)) next.searchParams.set(kept, params.get(kept)!);
+          location.assign(next);
+        },
       },
       /** Where the game's source can be read. For the credits. */
       sourceUrl: SOURCE_URL,
@@ -807,17 +818,14 @@ async function boot(): Promise<void> {
   const times = bootTimes();
   w.__bootTimes = { stages: times, modules: Object.fromEntries(Object.entries(bootReport).map(([k, v]) => [k, Math.round(v.ms)])) };
   console.info('[boot] ' + Object.entries(times).map(([k, v]) => `${k} ${v} ms`).join(', '));
-  if (tandem) {
-    ui.run();
-    return;
-  }
-  if (realGame) game.run();
+  if (tandem) ui.run();
+  else if (realGame) game.run();
   else game.start();
-  if (params.has('autostart')) {
+  if (params.has('autostart') && !tandem) {
     onStart();
     game.start();
   }
-  if (params.has('autopilot')) game.setAutopilot(true);
+  if (params.has('autopilot') && !tandem) game.setAutopilot(true);
   if (asked('demo') && demo) {
     onStart();
     await demo.start();

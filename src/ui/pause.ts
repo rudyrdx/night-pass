@@ -55,6 +55,7 @@ export interface PauseOptions {
   setUpPad(): void;
   resume(): void;
   credits(): void;
+  lobby?: UiOptions['lobby'];
   feedbackUrl?: string;
 }
 
@@ -74,9 +75,10 @@ export function createPause(opts: PauseOptions): PausePanel {
   const feedback = feedbackUrl ? [buttonStop('Feedback', () => window.open(feedbackUrl, '_blank', 'noopener'))] : [];
   const { demo } = opts;
   const watch = demo ? [buttonStop(() => (demo.on ? 'Drive yourself' : 'Watch demo'), () => (demo.on ? demo.stop() : demo.start()))] : [];
+  const lobby = opts.lobby ? [buttonStop('Drive with a friend', opts.lobby.open)] : [];
   const resume = buttonStop(() => (demo?.on ? 'Keep watching' : 'Keep driving'), opts.resume);
   /** From top to bottom. The controller's rows come and go with it. */
-  const stops = (): Stop[] => [...settings, ...(controller?.stops ?? []), ...watch, ...feedback, credits, resume];
+  const stops = (): Stop[] => [...settings, ...(controller?.stops ?? []), ...lobby, ...watch, ...feedback, credits, resume];
   const settingRows = settings.map((s) => s.element);
   if (music) {
     const at = opts.rows.findIndex((r) => r.id === 'musicVolume');
@@ -106,6 +108,7 @@ export function createPause(opts: PauseOptions): PausePanel {
     ...settingRows,
     ...(controller ? [el('div', 'np-gap'), controller.element] : []),
     el('div', 'np-gap'),
+    ...lobby.map((s) => s.element),
     ...watch.map((s) => s.element),
     ...feedback.map((s) => s.element),
     credits.element,

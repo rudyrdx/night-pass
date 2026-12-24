@@ -163,8 +163,8 @@
 .np-centred > i { left: 50%; width: 50%; }
 
 /* Many rows with a controller: a little closer together, so that the way back to the car stays on the screen. */
-.np-wide { padding-top: 13vh; }
-.np-wide .np-row { height: calc(var(--char) * 1.1); }
+.np-wide { padding-top: 12vh; padding-bottom: 5vh; }
+.np-wide .np-row { height: calc(var(--char) * 1.05); }
 .np-wide .np-silent { display: none; }
 .np-wide .np-track { margin-top: calc(var(--char) * -0.15); }
 
