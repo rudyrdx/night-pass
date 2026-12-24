@@ -109,14 +109,19 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
     const lamp = vec3(meter.b, 0, meter.a).toVar();
     const turn = exp2(lamp.mul(p.whiteBalance).mul(vec3(p.whiteBalanceWarmth.oneMinus(), 1, 1)).negate()).toVar();
     const lampLight = exp2(lamp).toVar();
-    const hue = vec2(log2(signal.r.add(0.01).div(signal.g.add(0.01))), log2(signal.b.add(0.01).div(signal.g.add(0.01)))).toVar();
-    const alike = hue.dot(meter.ba).div(max(hue.length().mul(meter.ba.length()), 1e-3)).toVar(); // 1 = the hue of the main light
+    // Hue uses the sensor signal before white balance, but clipping depends on the balanced channels.
+    const raw = vec3(signal).toVar();
     signal.mulAssign(turn.mul(luminance(lampLight).div(luminance(lampLight.mul(turn)))));
     // Where two channels clip, a light of that colour is recorded as white; around it a rim of colour is left.
     const most = max(max(signal.r, signal.g), signal.b).toVar();
     const middle = signal.r.add(signal.g).add(signal.b).sub(most).sub(min(min(signal.r, signal.g), signal.b));
-    const burnt = smoothstep(0.75, 3.6, middle).mul(smoothstep(0.5, 0.9, alike)).mul(p.clipFade);
-    signal.assign(mix(signal, vec3(most), burnt));
+    // Below the start of the fade the hue cannot affect the result.
+    If(middle.greaterThan(0.75), () => {
+      const hue = vec2(log2(raw.r.add(0.01).div(raw.g.add(0.01))), log2(raw.b.add(0.01).div(raw.g.add(0.01)))).toVar();
+      const alike = hue.dot(meter.ba).div(max(hue.length().mul(meter.ba.length()), 1e-3)).toVar();
+      const burnt = smoothstep(0.75, 3.6, middle).mul(smoothstep(0.5, 0.9, alike)).mul(p.clipFade);
+      signal.assign(mix(signal, vec3(most), burnt));
+    });
     const level = luminance(signal).toVar();
     const push = min(gain.div(u.gainNoise), 1.5).toVar(); // how hard the camera amplifies; 1 = the noise as listed
     const keep = mix(p.darkSaturation, p.saturation, smoothstep(0.02, 0.25, level));
@@ -126,9 +131,12 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
 
     // --- CAMERA CURVE: straight, then a short hard shoulder; every channel clips on its own
     const x = max(signal, vec3(0)).toVar();
-    const room = p.knee.oneMinus();
-    const bent = tanh(min(x.sub(p.knee).div(room), vec3(8))).mul(room).add(p.knee);
-    const curve = mix(x, bent, x.greaterThan(vec3(p.knee)).select(vec3(1), vec3(0)));
+    const curve = vec3(x).toVar();
+    If(max(max(x.r, x.g), x.b).greaterThan(p.knee), () => {
+      const room = p.knee.oneMinus();
+      const bent = tanh(min(x.sub(p.knee).div(room), vec3(8))).mul(room).add(p.knee);
+      curve.assign(mix(x, bent, x.greaterThan(vec3(p.knee)).select(vec3(1), vec3(0))));
+    });
     const floor = p.blackFloor.mul(p.exposureOn);
     const shown = mix(x, curve, p.exposureOn).clamp(0, 1).mul(floor.oneMinus()).add(floor).toVar();
     If(p.look.greaterThan(0), () => {
