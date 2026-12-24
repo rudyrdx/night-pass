@@ -86,6 +86,7 @@ Packages named in `package.json`. This table is part of the game:
 | --- | --- | --- |
 | [@strudel/web](https://www.npmjs.com/package/@strudel/web) | 1.4.0 | AGPL-3.0-or-later |
 | [three](https://www.npmjs.com/package/three) | 0.188.0 | MIT |
+| [trystero](https://www.npmjs.com/package/trystero) | 0.27.0 | MIT |
 
 These are only used to build and test it:
 

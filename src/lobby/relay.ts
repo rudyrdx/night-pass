@@ -25,6 +25,8 @@ const SILENT_MS = LEASE_MS - 1600;
 const LAST_EPOCH = 1e6;
 /** The relays pass on what is a minute old at most, by each browser's own clock. */
 const CLOCK_MS = 60_000;
+/** How long a waiting owner is told that somebody could not get through. */
+const NOTICE_MS = 20_000;
 
 const SELF = 'self';
 const OWNER = 'owner?';
@@ -121,6 +123,8 @@ export function relayService(net = { joinRoom, getRelaySockets }): LobbyService 
   let seat: LobbyState | undefined;
   let confirmed = false;
   let unanswered = 0;
+  /** When a direct connection to somebody last failed. */
+  let blocked = 0;
   let shut = false;
   let closed = false;
   let link: (ReturnType<typeof openChannels> & { id: string }) | undefined;
@@ -184,14 +188,14 @@ export function relayService(net = { joinRoom, getRelaySockets }): LobbyService 
       const clock = clockError();
       const { name, password } = await meeting(code);
       if (closed) return trouble('missing');
-      let failed: Trouble | undefined, blocked = 0;
+      let failed: Trouble | undefined;
       try {
         // No identity is kept, and no more is taken in than a question or an answer needs.
         meet = net.joinRoom({ appId: APP, password, identity: 'none', maxReceiveBytes: 4096,
           relayConfig: { warnOnRelayFailure: false, ...(relayUrls() && { urls: relayUrls() }) } }, name);
         meet.onError(({ code: reason }) => {
           if (reason === 'relay-failed') failed = 'unavailable';
-          else if (reason === 'peer-connect-failed') blocked ||= performance.now();
+          else if (reason === 'peer-connect-failed') blocked = performance.now();
         });
         meet.onPeerLeave(({ peerId }) => left(peerId));
         desk = meet.makeAction<string, string>('desk', { kind: 'request' });
@@ -208,7 +212,7 @@ export function relayService(net = { joinRoom, getRelaySockets }): LobbyService 
 
       let result: LobbyFailure | null = null;
       if (invite) {
-        // Somebody whose page hung may fail while the owner's is still to come.
+        // It may have been somebody else, whose page hung. Give the owner's a moment more.
         result = await find(() => failed ?? (blocked && performance.now() - blocked > 3000 ? 'blocked' : undefined));
       } else {
         rooms = createRooms(Date.now, 1, () => code);
@@ -231,7 +235,9 @@ export function relayService(net = { joinRoom, getRelaySockets }): LobbyService 
         if ((request as { action: string }).action === 'close' && result.ok && guest) {
           await Promise.race([notice.send(CLOSED, { target: guest }).catch(() => {}), sleep(300)]);
         }
-        return result;
+        // Somebody found this room and could not get through. The owner would wait and never know.
+        const missed = result.ok && result.state && !result.state.paired && blocked && performance.now() - blocked < NOTICE_MS;
+        return missed ? { ok: true, state: Object.assign(result.state!, { trouble: 'blocked' }) } : result;
       }
       if (request.action === 'ready') confirmed = true;
       unanswered ||= performance.now();
