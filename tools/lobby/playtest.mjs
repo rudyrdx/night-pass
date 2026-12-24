@@ -1,11 +1,11 @@
 // Run after pnpm lobby:build. Two independent, temporary Chrome contexts. No external signaling.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { preview } from 'vite';
 import { launchChrome } from '../harness/lib/browser.mjs';
 import { acquire } from '../harness/lib/lock.mjs';
+import { loadGuard, monitor, quiet } from '../performance/load.mjs';
 
 const dir = 'dist-lobby-checks';
 const expiry = process.argv.includes('--expiry');
@@ -13,21 +13,11 @@ const closed = process.argv.includes('--close');
 const map = process.argv.find(a => a.startsWith('--map='))?.slice(6) ?? 'city';
 assert(['city', 'mountain', 'yard'].includes(map));
 assert(!['NP_LOBBY_HOST', 'NP_LOBBY_CERT', 'NP_LOBBY_KEY'].some(k => k in process.env), 'Use loopback for tests.');
-const unlock = acquire('two-driver lobby', 240000);
+const unlock = acquire('two-driver lobby', 420000);
 if (!unlock) throw new Error('Another Night Pass measurement is running.');
-let server, chrome, guard, busy = 0;
+let server, chrome, guard;
 const errors = [];
 const pages = [];
-
-const cpu = () => os.cpus().reduce(([idle, sum], c) =>
-  [idle + c.times.idle, sum + Object.values(c.times).reduce((a, b) => a + b, 0)], [0, 0]);
-let previous = cpu();
-function activity() {
-  const [idle, sum] = cpu();
-  const load = Math.round(100 * (1 - (idle - previous[0]) / (sum - previous[1])));
-  previous = [idle, sum];
-  return load;
-}
 
 async function driver(name) {
   const page = await chrome.browser.newPage({ viewport: { width: 800, height: 450 }, deviceScaleFactor: 1 });
@@ -61,14 +51,13 @@ async function sample(page) {
 
 try {
   fs.mkdirSync(dir, { recursive: true });
-  await sleep(2000);
-  if (activity() > 42 || os.freemem() < 4 * 2 ** 30) throw new Error('Laptop busy, try again later.');
+  await quiet();
   server = await preview({ configFile: 'tools/lobby/vite.config.ts', build: { outDir: 'dist-lobby' },
     preview: { host: '127.0.0.1', port: 5257, strictPort: true, open: false } });
   chrome = await launchChrome();
+  const take = monitor(), overloaded = loadGuard();
   guard = setInterval(() => {
-    busy = activity() > 74 ? busy + 1 : 0;
-    if (busy >= 2 || os.freemem() < 3.6 * 2 ** 30) {
+    if (overloaded(take())) {
       clearInterval(guard);
       errors.push('Laptop load limit exceeded.');
       for (const page of pages) void page.close().catch(() => {});

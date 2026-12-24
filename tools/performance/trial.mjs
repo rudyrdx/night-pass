@@ -7,32 +7,9 @@ import { readAdapter } from '../harness/lib/browser.mjs';
 import { bot } from './guest.mjs';
 import { prepare, record, warmSolo, capture } from './capture.mjs';
 import { summarize } from './metrics.mjs';
+import { loadGuard, monitor } from './load.mjs';
 
 export const digest = data => createHash('sha256').update(data).digest('hex');
-
-function monitor() {
-  let previous;
-  const take = () => {
-    const [idle, total] = os.cpus().reduce(([a, b], core) =>
-      [a + core.times.idle, b + Object.values(core.times).reduce((x, y) => x + y, 0)], [0, 0]);
-    const load = previous ? 100 * (1 - (idle - previous.idle) / (total - previous.total)) : null;
-    previous = { idle, total };
-    return { load, freeGiB: os.freemem() / 2 ** 30 };
-  };
-  take();
-  return take;
-}
-
-export async function quiet() {
-  const take = monitor();
-  for (let i = 0; i < 4; i++) {
-    await sleep(i ? 10000 : 2300);
-    const sample = take();
-    if (sample.load <= 42 && sample.freeGiB >= 4) return sample;
-    console.log('Waiting for background load to settle.', sample);
-  }
-  throw Error('System busy. Close other workloads or try again later.');
-}
 
 // Browser callback cadence in this Chrome session. It can differ from physical panel refresh.
 export async function cadence(browser) {
@@ -123,7 +100,7 @@ export async function trial({ browser, build, height, workload, paired, counters
   const server = await preview({ configFile: 'tools/lobby/vite.config.ts', build: { outDir: build },
     preview: { host: '127.0.0.1', port: 5258, strictPort: true, open: false } });
   const errors = [], load = [];
-  let guard, deadline, page, guest, stopped, busy = 0;
+  let guard, deadline, page, guest, stopped;
   try {
     const url = server.resolvedUrls.local[0];
     assert(url.startsWith('http://127.0.0.1:5258/'));
@@ -136,12 +113,11 @@ export async function trial({ browser, build, height, workload, paired, counters
       void page.close().catch(() => {});
     };
     deadline = setTimeout(() => abort('Trial exceeded three minutes.'), 180000);
-    const take = monitor();
+    const take = monitor(), overloaded = loadGuard();
     guard = setInterval(() => {
       const sample = take();
       load.push(sample);
-      busy = sample.load > 74 ? busy + 1 : 0;
-      if (busy >= 2 || sample.freeGiB < 3.6) abort('Stopped due to system load.');
+      if (overloaded(sample)) abort('Stopped due to system load.');
     }, 3000);
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => {

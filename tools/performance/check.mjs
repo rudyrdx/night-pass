@@ -7,7 +7,8 @@ import { parseArgs, isDeepStrictEqual } from 'node:util';
 import { launchChrome } from '../harness/lib/browser.mjs';
 import { acquire } from '../harness/lib/lock.mjs';
 import { compare } from './budget.mjs';
-import { digest, quiet, trial } from './trial.mjs';
+import { quiet } from './load.mjs';
+import { digest, trial } from './trial.mjs';
 
 const string = { type: 'string' }, boolean = { type: 'boolean' };
 const usage = `pnpm perf:check --candidate DIST [--reference DIST | --record | --against BASELINE.json]
