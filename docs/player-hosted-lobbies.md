@@ -29,7 +29,7 @@ Run one workload at a time. The browser tests use the installed Chrome with temp
 
 | Command | Evidence |
 | --- | --- |
-| `pnpm test --maxWorkers=1 src/lobby src/sim/checkpoint.test.ts tools/lobby tools/performance` | Packets, playout, presentation, handoff, coordinator, checkpoint and performance rules |
+| `pnpm test --maxWorkers=1 src/lobby src/sim/checkpoint tools/lobby tools/performance` | Packets, playout, presentation, handoff, coordinator, checkpoint and performance rules |
 | `pnpm lobby:recovery` | Restore real checkpoints across maps, power levels and handling modes, then compare later ticks and events |
 | `pnpm lobby:conditions` | Deterministic short latency, jitter, loss and burst cases. Reliable traffic is delayed in order. This excludes congestion and retransmit timing |
 | `pnpm lobby:build` then `pnpm lobby:playtest` | Two Chrome contexts with a real coordinator and WebRTC. Movement, reset, explicit handoff, rejoin and departure |
