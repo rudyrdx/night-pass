@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { LEASE_MS, LOBBY_PATH, type LobbyResponse } from '../../src/lobby/coordination.ts';
-import { createRooms, failure, MAX_BODY, network, STATUS } from './rooms.ts';
+import { createRooms, failure, MAX_BODY, network, STATUS } from '../../src/lobby/rooms.ts';
 
 /** Bodies still on their way, from one address and from all. A slow sender can only use up its own share. */
 const OPEN_PER_CALLER = 16;

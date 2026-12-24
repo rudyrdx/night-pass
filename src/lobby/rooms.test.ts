@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, expect, it } from 'vitest';
-import { LEASE_MS, type LobbyResponse, type LobbyState } from '../../src/lobby/coordination';
+import { LEASE_MS, type LobbyResponse, type LobbyState } from './coordination';
 import { createRooms, network } from './rooms';
 
 const match = 'build|city|arcade';
@@ -23,8 +23,8 @@ const create = (caller?: string) => state(ask({ action: 'create', match }, calle
 const join = (code: string, caller?: string) => state(ask({ action: 'join', code, match }, caller));
 
 it('needs nothing from Node or the page it is reached from', () => {
-  const source = ['tools/lobby/rooms.ts', 'src/lobby/coordination.ts'].map(f => readFileSync(f, 'utf8')).join();
-  expect([...source.matchAll(/from '([^']+)'/g)].map(m => m[1])).toEqual(['../../src/lobby/coordination.ts']);
+  const source = ['src/lobby/rooms.ts', 'src/lobby/coordination.ts'].map(f => readFileSync(f, 'utf8')).join();
+  expect([...source.matchAll(/from '([^']+)'/g)].map(m => m[1])).toEqual(['./coordination.ts']);
   expect(source).not.toMatch(/\b(process|Buffer|NodeJS|window|document|setTimeout|console)\b/);
 });
 
@@ -117,6 +117,27 @@ it('closes a room for both drivers, on the word of the owner only', () => {
   expect(ask({ ...at, token: host.token, action: 'close' })).toEqual({ ok: true, state: null });
   expect(ask({ ...at, token: guest.token, action: 'poll' })).toMatchObject({ error: 'missing' });
   expect(rooms.sweep()).toBe(0);
+});
+
+it('goes on under the same code in another place, and seats a replacement there', () => {
+  const host = create(), guest = join(host.code, 'friend');
+  const next = createRooms(() => time, 1);
+  next.take(guest, match, 'home');
+  const poll = { ...seat(guest), action: 'poll' };
+  const late = JSON.stringify({ ...seat(guest), action: 'ready' });
+  expect(next.answer(late, 'home')).toMatchObject({ error: 'stale' });
+  const invite = JSON.stringify({ action: 'join', code: host.code, match });
+  expect(next.answer(invite, 'third')).toMatchObject({ error: 'busy' }); // Not before the new owner knows.
+  const owner = state(next.answer(JSON.stringify(poll), 'home'));
+  expect(owner).toMatchObject({ role: 'host', epoch: guest.epoch + 1, token: guest.token, paired: false, ready: false });
+  next.answer(JSON.stringify({ ...poll, epoch: owner.epoch }), 'home');
+  expect(state(next.answer(invite, 'third'))).toMatchObject({ role: 'guest', epoch: guest.epoch + 2 });
+  expect(next.guest(host.code)).toBe('third');
+  next.gone('home');
+  expect(next.guest(host.code)).toBe('third');
+  next.gone('third');
+  expect(next.guest(host.code)).toBeUndefined();
+  expect(state(next.answer(JSON.stringify(poll), 'home'))).toMatchObject({ paired: false, epoch: owner.epoch + 2 });
 });
 
 it('forgets a room when both leases have run out', () => {

@@ -1,12 +1,13 @@
 /**
  * The rooms: who sits in which seat, for how long, and what may be passed on to the other seat.
- * It knows nothing of Node, Vite or how a request got here. Its home (coordinator.ts for local play) checks the origin,
- * reads the body and says who is calling. Everything lives in memory and is gone when a room ends.
+ * It knows nothing of Node, Vite or how a request got here. It has two homes: the owner's page (relay.ts) and, for play
+ * on one machine, the local server (tools/lobby/coordinator.ts). They read the request and say who is calling.
+ * Everything lives in memory and is gone when a room ends.
  */
 import {
   CODE_ALPHABET, CODE_LENGTH, LEASE_MS, MAX_MATCH_LENGTH, MAX_SDP_LENGTH,
-  type LobbyError, type LobbyMember, type LobbyRequest, type LobbyResponse,
-} from '../../src/lobby/coordination.ts';
+  type LobbyError, type LobbyMember, type LobbyRequest, type LobbyResponse, type LobbyState,
+} from './coordination.ts';
 
 export const MAX_BODY = 96 * 1024; // Also allow JSON escapes in the description.
 export const STATUS: Record<string, number> = { invalid: 400, denied: 403, missing: 404, full: 409, mismatch: 409, stale: 409, unready: 409, busy: 429 };
@@ -43,7 +44,9 @@ interface Room {
   answer: string | null;
 }
 
-export function failure(error: LobbyError, message: string): LobbyResponse {
+export type LobbyFailure = Extract<LobbyResponse, { ok: false }>;
+
+export function failure(error: LobbyError, message: string): LobbyFailure {
   return { ok: false, error, message };
 }
 
@@ -109,7 +112,12 @@ function valid(body: unknown): body is Request {
   return action === 'leave' || action === 'handoff' || action === 'ready' || action === 'close';
 }
 
-export function createRooms(now: () => number = Date.now, most = 32) {
+// The alphabet has 32 characters, so five bits of a byte pick one evenly.
+export const newCode = () => Array.from(random(CODE_LENGTH), b => CODE_ALPHABET[b & 31]).join('');
+
+export type Rooms = ReturnType<typeof createRooms>;
+
+export function createRooms(now: () => number = Date.now, most = 32, pick = newCode) {
   const rooms = new Map<string, Room>();
   const requests = allowance(1000, REQUESTS_PER_SECOND);
   const invites = allowance(10_000, INVITES_PER_10_S);
@@ -140,10 +148,8 @@ export function createRooms(now: () => number = Date.now, most = 32) {
     if (own >= ROOMS_PER_CALLER) return failure('busy', 'Too many rooms are open from your network. Close one first.');
     if (rooms.size >= most) return failure('busy', 'All lobby slots are in use. Try again shortly.');
     let code: string;
-    do {
-      // The alphabet has 32 characters, so five bits of a byte pick one evenly.
-      code = Array.from(random(CODE_LENGTH), b => CODE_ALPHABET[b & 31]).join('');
-    } while (rooms.has(code));
+    do code = pick();
+    while (rooms.has(code));
     const host = seat(time, caller);
     rooms.set(code, { match, epoch: 1, host, ready: false, promoting: false, offer: null, answer: null });
     return { ok: true, state: { code, token: host.token, role: 'host', epoch: 1, paired: false, ready: false, sdp: null } };
@@ -260,6 +266,20 @@ export function createRooms(now: () => number = Date.now, most = 32) {
       const time = now();
       sweep(time);
       return admit(body, caller, time) ?? dispatch(body, caller, time);
+    },
+
+    /** The guest of an owner who is gone goes on with the same code and seat, as if the owner had left here. */
+    take({ code, token, epoch }: LobbyState, match: string, caller: string): void {
+      const time = now();
+      rooms.set(code, { match, epoch: epoch + 1, host: { ...seat(time, caller), token }, ready: false, promoting: true, offer: null, answer: null });
+    },
+
+    /** Who sits in the guest's seat of this room. */
+    guest: (code: string) => rooms.get(code)?.guest?.caller,
+
+    /** This caller's connection has ended. No need to wait until the lease of a guest's seat runs out. */
+    gone(caller: string): void {
+      for (const room of rooms.values()) if (room.guest?.caller === caller) changePair(room);
     },
 
     /** Drops what has run out. Returns the number of rooms still open. */
