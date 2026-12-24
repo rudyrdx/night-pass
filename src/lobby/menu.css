@@ -1,0 +1,102 @@
+.tandem {
+  color: #f6f3e8;
+  font: 15px/1.4 'Lucida Console', Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  --accent: #ffb450;
+  --line: #ffffff55;
+}
+.tandem * { box-sizing: border-box }
+.tandem [hidden] { display: none !important }
+.tandem p, .tandem h1, .tandem h2 { margin: 0 }
+.td-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: auto;
+  pointer-events: auto;
+  background: linear-gradient(90deg, #05080bf2, #05080bc9 min(480px, 88vw), #05080b0d max(65%, 570px));
+}
+.td-screen section { width: min(100%, 500px); margin: auto 0; padding: 28px clamp(20px, 5vw, 70px) 28px clamp(20px, 5vw, 70px) }
+.tandem .td-tag, .td-role { color: var(--accent); font-weight: bold; text-transform: uppercase; letter-spacing: .12em; font-size: .88em }
+.tandem h1, .tandem h2 { font: bold clamp(36px, 8vw, 62px)/1.1 Arial, sans-serif; letter-spacing: -.055em; margin: 5px 0 }
+.td-home form, .td-panel, .td-controls { display: grid; gap: 11px }
+.td-home form { margin: 20px 0 10px }
+.td-panel { gap: 18px }
+.td-controls { gap: 8px }
+.td-invite { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px }
+.td-invite label { min-width: 0 }
+.td-invite input.td-share {
+  display: block;
+  margin-top: 4px;
+  height: 44px;
+  padding: 0 4px;
+  color: var(--accent);
+  font-size: clamp(16px, 5vw, 21px);
+  font-weight: bold;
+  user-select: all;
+}
+.td-feedback, .td-alert { color: var(--accent); font-size: 14px }
+.td-feedback:not(:empty) { padding-top: 6px }
+.td-alert:empty { display: none }
+.td-alert { background: #251b10ef; padding: 9px 12px; border-left: 3px solid var(--accent) }
+.td-hint { color: #bac0c6 }
+.td-panel .td-small { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 12px; margin: 0 }
+.tandem .td-hint, .td-intro, .td-details, .td-config { line-height: 1.5; font-size: 14px }
+.tandem label { font-size: 13px; color: #d0d1d2 }
+.td-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px }
+.tandem :is(select, button, input) {
+  font: inherit;
+  color: #fbf8ef;
+  background: #10151bd9;
+  border: 1px solid var(--line);
+  width: 100%;
+  min-width: 0;
+  padding: 11px 10px;
+  border-radius: 3px;
+  min-height: 44px;
+  pointer-events: auto;
+}
+.tandem select { display: block; margin: 4px 0 2px; font-size: 15px }
+.tandem button, .tandem select { cursor: pointer }
+.tandem button { font-size: 14px; font-weight: bold }
+.tandem .td-primary { color: #17120c; background: var(--accent); border-color: var(--accent) }
+.td-home .td-primary { margin-top: 6px }
+.tandem button:hover { border-color: #fff; filter: brightness(1.15) }
+.tandem :disabled { opacity: .6; cursor: progress }
+.tandem :focus-visible { outline: 2px solid #fff; outline-offset: 3px }
+.tandem input { text-transform: uppercase; letter-spacing: .08em; text-align: center }
+.tandem input::placeholder { letter-spacing: .01em; color: #bbc1c6; font-size: 13px }
+.td-note { color: var(--accent); font-size: 14px }
+.td-note:not(:empty) { padding: 6px 0 }
+.tandem .td-small { margin-top: 13px; color: #bac0c6; font: 14px/1.48 system-ui, sans-serif }
+.td-links { display: flex; gap: 24px; margin-top: 18px }
+.td-links a { color: #ede9e2; text-underline-offset: 4px; font-size: 14px }
+.td-hud {
+  position: absolute;
+  inset: max(16px, 3.4vh) max(16px, 3.4vw);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto 1fr auto;
+  text-shadow: 0 2px 2px #000, 0 0 6px #000;
+  font-size: clamp(14px, 1.5vw, 22px);
+  font-weight: bold;
+}
+.td-hud .td-code { user-select: all; pointer-events: auto; letter-spacing: .08em }
+.td-hud .td-room { width: auto; align-self: start; min-height: 36px; padding: 7px 12px }
+.td-hud .td-status { font-size: .82em }
+.td-speed { align-self: end; grid-row: 3 }
+.td-notice { grid-column: 1 / -1; grid-row: 2; align-self: end; color: var(--accent); margin-bottom: 12px }
+@media (max-width: 525px) {
+  .td-screen { background: #080d12cf }
+  .td-home form { margin-top: 12px }
+  .td-panel { gap: 12px }
+  .td-invite input.td-share { letter-spacing: .04em }
+}
+@media (max-height: 560px) and (min-width: 640px) {
+  .td-screen section { width: min(850px, 100%); padding: 16px 32px }
+  .td-screen { background: #080d12cf }
+  .td-home form { grid-template-columns: 1fr 1fr; align-items: end; margin: 8px 0 }
+  .td-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px 24px }
+  .td-invite input.td-share { font-size: 18px }
+  .tandem h1, .tandem h2 { font-size: 34px }
+}

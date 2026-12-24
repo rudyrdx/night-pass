@@ -90,6 +90,12 @@ Then open http://127.0.0.1:5173 in Chrome.
 
 Most parts of the game have a page of their own under `demos/`, for example http://127.0.0.1:5173/demos/car.html.
 
+### Two-driver playtest
+
+Run `pnpm lobby` and open [Tandem](http://127.0.0.1:5190/?map=city&quality=low) in two visible windows. Create a room in one, then use its eight-character code in the other with the same course, handling and gearbox. Press **Esc** for room controls. This local experiment runs separately from the single-player site.
+
+See the [playtest and handoff guide](docs/player-hosted-lobbies.md) and [hardware-specific performance checks](docs/performance-checks.md).
+
 ## How it is built
 
 - Rendering: [three.js](https://threejs.org) with its WebGPU renderer and shaders written in TSL.

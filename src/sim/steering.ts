@@ -1,4 +1,5 @@
 import type { CarParams } from './params.ts';
+import type { VehicleTransfer } from './checkpoint.ts';
 import { clamp } from './drivetrain.ts';
 
 const G = 9.81;
@@ -58,6 +59,10 @@ export class DriverShaper {
 
   constructor(p: CarParams) {
     this.p = p;
+  }
+
+  checkpoint(io: VehicleTransfer): void {
+    io.driver(this, k => this[k]);
   }
 
   reset(): void {

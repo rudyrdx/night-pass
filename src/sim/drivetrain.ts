@@ -1,4 +1,5 @@
 import type { CarParams } from './params.ts';
+import type { VehicleTransfer } from './checkpoint.ts';
 
 const RPM = 60 / (2 * Math.PI);
 /** Torque table spacing, rpm. */
@@ -103,6 +104,11 @@ export class Drivetrain {
   setPower(times: number): void {
     this.power = times;
     for (let i = 0; i < this.wot.length; i++) this.wot[i] = this.standard[i]! * times;
+  }
+
+  checkpoint(io: VehicleTransfer): void {
+    io.drive(this, k => this[k]);
+    if (io.restoring) this.setPower(this.power);
   }
 
   get rpm(): number {
