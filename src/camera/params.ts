@@ -6,6 +6,8 @@
  * 1.7 px in the middle of the picture.
  */
 const DEG = Math.PI / 180;
+/** The driver's view, degrees across a 16:9 picture. */
+const DRIVER_FOV = 85;
 
 export const CAMERA = {
   /** Used when the caller gives no intensity. 1 is the full, strong version. */
@@ -32,7 +34,7 @@ export const CAMERA = {
       offset: [0, 0.02, 0] as const,
       pitch: -6 * DEG,
       /** Horizontal field of view at 16:9, at rest, and what is added at full speed. */
-      fovX: 85 * DEG,
+      fovX: DRIVER_FOV * DEG,
       speedWiden: 1 * DEG,
       engine: 1,
       road: 1,
@@ -41,6 +43,12 @@ export const CAMERA = {
     dash: { worn: false, offset: [0, 0, 0] as const, pitch: -6 * DEG, fovX: 80 * DEG, speedWiden: 2 * DEG, engine: 1.2, road: 1, knock: 0.7 },
     bumper: { worn: false, offset: [0, 0, 0] as const, pitch: -2 * DEG, fovX: 100 * DEG, speedWiden: 4 * DEG, engine: 0.6, road: 1.7, knock: 1.3 },
   },
+  /**
+   * The player's field of view setting, in degrees of the driver's view; see fov.ts. The step is that of the keys and
+   * the controller, the mouse goes by single degrees. Not wider than this: the dashcam then sees glass 5.5 cm away,
+   * and the renderer cuts off what is nearer than 5.
+   */
+  fieldOfView: { standard: DRIVER_FOV, min: 65, max: 110, step: 5 },
   bumper: {
     /** Metres above the road, and in front of the body so that no part of the car is in the picture. */
     height: 0.5,

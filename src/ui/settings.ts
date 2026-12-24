@@ -3,6 +3,7 @@
  * choices are kept here, because the game does not store them. The map is the
  * assembler's: it has to know it before there is an interface.
  */
+import { degreesAcross, FOV, fovOf } from '../camera/fov';
 import { DRIVE_MODES, GEAR_MODES, type DriveMode, type GearMode } from '../core/types';
 import { driveOf, POWER, powerOf } from '../game/car';
 import type { Hints } from './controls';
@@ -94,11 +95,29 @@ export function createSettings(
   if (store.get('drivingAids') !== undefined) store.set('drivingAids', undefined);
   const power = store.get('enginePower');
   if (typeof power === 'number') game.setSettings({ enginePower: powerOf(power) });
+  const fov = store.get('fieldOfView');
+  if (typeof fov === 'number') game.setSettings({ fieldOfView: fovOf(fov) });
 
   return [
     own('masterVolume', 'Volume'),
     own('musicVolume', 'Music'),
     own('cameraShake', 'Camera shake'),
+    {
+      kind: 'level',
+      id: 'fieldOfView',
+      label: 'Field of view',
+      min: FOV.min,
+      max: FOV.max,
+      step: FOV.step,
+      fine: 1,
+      // The setting is the driver's view; shown is what the view in use makes of it.
+      format: (value) => `${Math.round(degreesAcross(value, game.cameraMount))}°`,
+      get: () => game.settings.fieldOfView,
+      set(value) {
+        game.setSettings({ fieldOfView: fovOf(value) });
+        store.set('fieldOfView', fovOf(value));
+      },
+    },
     ...(look
       ? [
           level('tapeLook', 'Tape look', look.get, (value) => {

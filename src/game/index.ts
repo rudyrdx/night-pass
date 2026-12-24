@@ -29,6 +29,7 @@ import {
   type VehicleInfo,
   type VehicleSim,
 } from '../core/types';
+import { FOV, fovOf } from '../camera/fov';
 import type {
   BestTimes,
   ControlRecording,
@@ -82,6 +83,7 @@ const DEFAULT_SETTINGS: Omit<GameSettings, 'assists'> = {
   rain: 0.5,
   mist: 0.3,
   enginePower: POWER.standard,
+  fieldOfView: FOV.standard,
 };
 
 /** What a new player drives. The gear mode is the simulation's own default, automatic. */
@@ -384,7 +386,16 @@ class NightPass implements Game {
     if (rest.masterVolume !== undefined) audio?.setVolume(settings.masterVolume);
     if (rest.musicVolume !== undefined) audio?.setMusicVolume?.(settings.musicVolume);
     if (rest.cameraShake !== undefined) camera.setIntensity?.(settings.cameraShake);
+    if (rest.fieldOfView !== undefined) {
+      settings.fieldOfView = fovOf(rest.fieldOfView);
+      this.setLens();
+    }
     this.stillFrames = STILL_FRAMES;
+  }
+
+  /** The player's field of view belongs to the player's driving. What is shown of a lent car is a designed picture. */
+  private setLens(): void {
+    this.deps.camera.setFieldOfView?.(this.driver === 'player' ? this.settings.fieldOfView : FOV.standard);
   }
 
   setCamera(mount: CameraMount): void {
@@ -896,6 +907,7 @@ class NightPass implements Game {
     if (driver === this.driver) return;
     this.driver = driver;
     if (driver !== 'player') this.lapDriver = driver;
+    this.setLens();
     this.emit({ type: 'driver', driver });
   }
 

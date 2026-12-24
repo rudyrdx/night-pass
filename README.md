@@ -37,7 +37,7 @@ If it runs slowly, try https://rudyrdx.github.io/night-pass/?quality=low, which 
 | Camera text on or off | H | D-pad up |
 | Horn | B | Left stick press |
 
-"Pause and settings" also leads to the settings for the controller, the volume and how worn the tape looks, and to these three for the car:
+"Pause and settings" also leads to the settings for the controller, the volume, how worn the tape looks and how wide the picture is ("Field of view": 65 to 110 degrees from the driver's seat, 85 to begin with; the other cameras follow in proportion), and to these three for the car:
 
 - **Drive mode.** Two cars to choose from; the start screen says which one is on.
   - **Arcade** (where everybody starts) is made for drifting: easy to get sideways, easy to hold there, hard to do perfectly. Slides score points.

@@ -1,6 +1,6 @@
 /** The demo: the car drives itself until somebody takes the wheel. */
 import { describe, expect, it, vi } from 'vitest';
-import { SIM_DT, type VehicleState } from '../../src/core/types';
+import { SIM_DT, type CameraState, type VehicleState } from '../../src/core/types';
 import { createDemo, type Game, type GameDeps } from '../../src/game';
 import type { StateRecording } from '../../src/game/api';
 import { makeGame, makeSim, makeTrack } from './setup';
@@ -58,6 +58,20 @@ describe('demo', () => {
     demo.stop();
     expect([demo.on, game.driver, game.settings.ghost, game.lap.phase]).toEqual([false, 'player', true, 'waiting']);
     expect(game.sim.state.speed).toBeCloseTo(80 / 3.6, 0);
+  });
+
+  it('keeps the field of view the picture was designed with, whatever the player has chosen', async () => {
+    for (const lap of [null, record(4)]) {
+      const set: number[] = [];
+      const camera = { update: (_v: unknown, _p: unknown, _c: unknown, _dt: number, out: CameraState) => out, look() {}, setFieldOfView: (v: number) => void set.push(v) };
+      const game = makeGame(undefined, { camera, settings: { fieldOfView: 110 } });
+      const demo = demoOf(game, lap);
+      await demo.start();
+      game.setSettings({ fieldOfView: 100 });
+      expect([game.driver === 'player', set.at(-1), game.settings.fieldOfView]).toEqual([false, 85, 100]);
+      demo.stop();
+      expect([game.driver, set.at(-1)]).toEqual(['player', 100]);
+    }
   });
 
   it('ends when the player restarts the lap', async () => {

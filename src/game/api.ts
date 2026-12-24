@@ -101,6 +101,11 @@ export interface GameSettings extends CoreGameSettings {
   mist: number;
   /** Horsepower, see POWER in ./car. A change takes effect at the next restart: `LapStatus.power` is what is being driven. */
   enginePower: number;
+  /**
+   * Degrees across the driver's view, see FOV in ../camera/fov; the other views follow in proportion. Only for the
+   * player's own driving: the demo, a replay and the autopilot are shown as the picture was designed.
+   */
+  fieldOfView: number;
 }
 
 // ---------------------------------------------------------------------------

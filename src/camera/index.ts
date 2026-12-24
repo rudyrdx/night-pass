@@ -24,6 +24,7 @@ import type {
 } from '../core/types';
 import { DASHCAM_MOUNT, DRIVER_EYE } from '../car/layout';
 import { LowPass, Spring, clamp, finite, smoothstep, softClip } from './filters';
+import { fovOf, fovScale } from './fov';
 import { noise, shiver } from './noise';
 import { CAMERA as C } from './params';
 
@@ -72,6 +73,11 @@ export interface CameraRig {
   readonly intensity: number;
   /** May be changed at any time. Mouse look and the resting pitch are not affected. */
   setIntensity(value: number): void;
+  /**
+   * The player's setting, in degrees of the driver's view (CAMERA.fieldOfView): every mount is widened or narrowed by
+   * the same factor. `framing` stays as it was designed. May be changed at any time.
+   */
+  setFieldOfView(degrees: number): void;
   /** Forget all motion. A car that jumps to another place is noticed without this. */
   reset(): void;
 }
@@ -89,6 +95,7 @@ class Rig implements CameraRig {
   private readonly framings: Record<CameraMount, Framing>;
   private cut = false;
   private amount = 0;
+  private lensScale = 1;
   private readonly seed: number;
   private readonly track: Track;
   private readonly idleRpm: number;
@@ -199,6 +206,10 @@ class Rig implements CameraRig {
     this.amount = clamp(finite(value), 0, 1);
   }
 
+  setFieldOfView(degrees: number): void {
+    this.lensScale = fovScale(fovOf(degrees));
+  }
+
   reset(): void {
     this.started = false;
   }
@@ -260,7 +271,7 @@ class Rig implements CameraRig {
     this.cut = false;
     this.remember(vehicle);
 
-    const fovX = this.framing.fovX + C.mounts[this.mount].speedWiden * this.widen.x * this.amount;
+    const fovX = this.framing.fovX * this.lensScale + C.mounts[this.mount].speedWiden * this.widen.x * this.amount;
     this.fovY = 2 * Math.atan(Math.tan(fovX / 2) / C.lens.aspect);
     this.shutter = step > 0 ? Math.min(1, C.lens.exposure / step) : 1;
     this.started = true;
