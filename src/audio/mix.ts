@@ -525,8 +525,13 @@ export function eventLevelDb(e: SimEvent): number {
 /** Closing speed above which an impact also stuns the microphone and jolts the tape. */
 export const HARD_IMPACT = 6;
 
-/** Stereo volume knob 0..1: off at 0, then -12 to +6 dB. Two thirds is the default (0 dB). */
-export const musicKnobDb = (v: number): number => (v <= 0 ? OFF : -12 + 18 * clamp01(v));
+const MUSIC_TAPER = 6 / Math.log(1.5);
+/** Stereo volume knob 0..1: smooth taper from off at 0, 0 dB at 2/3, +6 dB at 1. */
+export const musicKnobDb = (v: number): number => {
+  const x = clamp01(v);
+  if (x <= 0) return OFF;
+  return Math.max(OFF, MUSIC_TAPER * Math.log(1.5 * x));
+};
 /** Master volume slider 0..1, square law. The default 0.7 is -6 dB. */
 export const volumeGain = (v: number): number => clamp01(v) * clamp01(v);
 export { dbToGain };
