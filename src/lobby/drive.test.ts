@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { straight } from '../../tests/sim/tracks';
 import { SIM_HZ } from '../core/types';
 import { newPose } from '../game/maths';
@@ -13,8 +13,8 @@ const track = straight();
 const rules = { ...DEFAULT_ASSISTS, autoShift: false };
 const throttle = { ...newControls(), throttle: 1 };
 
-function seat(role: 'host' | 'guest', epoch = 1) {
-  const drive = new Drive(track, createVehicleSim(track), rules, role);
+function seat(role: 'host' | 'guest', epoch = 1, assists = rules) {
+  const drive = new Drive(track, createVehicleSim(track), assists, role);
   drive.membership(epoch, role);
   const fast: ArrayBuffer[] = [], reliable: ArrayBuffer[] = [];
   const collect = (queue: ArrayBuffer[]): Link['sendFast'] => bytes => {
@@ -173,6 +173,67 @@ it('promotes only the last delivered checkpoint, discarding speculative driving 
   expect(g.playable).toBe(true);
   g.step(throttle, false);
   expect(g.stats().tick).toBe(49);
+});
+
+it.each([true, false])('keeps the room when the guest shifts up before reverse is in (automatic: %s)', autoShift => {
+  const host = seat('host', 1, { ...rules, autoShift }), guest = seat('guest', 1, { ...rules, autoShift });
+  const g = guest.drive;
+  expect(g.reliable(host.reliable.shift()!)).toBe(true);
+  for (let n = 1; n <= 240; n++) {
+    g.step({ ...throttle, throttle: n > 150 ? 1 : 0, shiftDown: n === 20, shiftUp: n === 26 || n === 150 }, false);
+    for (const bytes of guest.fast.splice(0)) host.drive.fast(bytes, n * 1000 / SIM_HZ);
+    host.drive.step(throttle, false);
+    for (const bytes of host.reliable.splice(0)) expect(g.reliable(bytes)).toBe(true);
+    if (n === 120) expect(g.car.state.gear).toBe(0);
+  }
+  expect(host.drive.stats().skipped).toBe(0);
+  expect(g.stats()).toMatchObject({ generation: 0, correctionMetres: 0 });
+  expect(g.car.state.gear).toBe(1);
+  expect(g.car.state.speed).toBeGreaterThan(1);
+});
+
+it('keeps driving when the guest car cannot be copied, and puts it on the grid after a second of that', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const host = seat('host'), guest = seat('guest');
+    const g = guest.drive;
+    expect(g.reliable(host.reliable.shift()!)).toBe(true);
+    let held = 0;
+    const run = (ticks: number) => {
+      for (let n = 0; n < ticks; n++) {
+        if (!g.playable) held++;
+        g.step(throttle, false);
+        for (const bytes of guest.fast.splice(0)) host.drive.fast(bytes, 0);
+        host.drive.step(throttle, false);
+        for (const bytes of host.reliable.splice(0)) expect(g.reliable(bytes)).toBe(true);
+      }
+    };
+    run(120);
+    // Any state outside the limits will do. Half a second of it goes by unnoticed.
+    const other = host.drive['other']!;
+    other.setAssists({ steeringHelp: 2 });
+    run(60);
+    expect(host.drive.stats().skipped).toBe(5);
+    expect(host.drive.finalTick()).toBeUndefined(); // No transfer on a copy that does not exist.
+    other.setAssists({ steeringHelp: rules.steeringHelp });
+    run(60);
+    expect(held).toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(g.stats().generation).toBe(0);
+    const far = g.car.state.position[2];
+
+    other.setAssists({ steeringHelp: 2 });
+    run(240);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(g.stats().generation).toBe(1);
+    expect(Math.abs(g.car.state.position[2])).toBeLessThan(Math.abs(far)); // From the grid again.
+    expect(g.playable).toBe(true);
+    expect(g.car.getAssists()).toStrictEqual({ ...rules });
+    expect(host.drive.finalTick()).toBe(host.drive.stats().tick);
+    expect(host.drive.car.state.speed).toBeGreaterThan(5);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it('requires a checkpoint for takeover and rejects old epoch traffic on both channels', () => {

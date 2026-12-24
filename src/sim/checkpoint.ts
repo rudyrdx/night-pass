@@ -17,7 +17,8 @@ const bit: Check = n => n === 0 || n === 1;
 const unit = range(0, 1);
 const sign: Check = n => n === -1 || bit(n);
 const angle = symmetric(Math.PI);
-const gear: Check = n => Number.isInteger(n) && (n === -1 || (n >= 1 && n <= CAR.gearRatios.length));
+// 0 is neutral. Shift up before reverse is in leaves the gearbox there.
+const gear: Check = n => Number.isInteger(n) && n >= -1 && n <= CAR.gearRatios.length;
 const metres = symmetric(100_000);
 const velocity = symmetric(500);
 const rate = symmetric(5_000);

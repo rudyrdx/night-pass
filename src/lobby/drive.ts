@@ -12,6 +12,7 @@ import { correction, inputs, pose, readCorrection, readInputs, readPose, type Co
 
 const SEND_EVERY = SIM_HZ / 30;
 const CONFIRM_EVERY = SIM_HZ / 10;
+const COPY_TRIES = 10; // One second of confirmations.
 const IDLE = newControls();
 export interface Link {
   sendFast(bytes: ArrayBuffer): boolean;
@@ -31,6 +32,7 @@ export class Drive {
   private readonly offset = [0, 0, 0];
   private readonly silent: SimEvent[] = [];
   private otherGeneration = 0;
+  private uncopied = 0;
   private sequence = 0;
   private generation = 0;
   private cycle = 0;
@@ -81,7 +83,7 @@ export class Drive {
     this.pending.length = 0;
     this.buffer.clear();
     this.commands = new Commands();
-    this.sequence = this.otherGeneration = this.cycle = 0;
+    this.sequence = this.otherGeneration = this.uncopied = this.cycle = 0;
   }
 
   connect(link: Link) {
@@ -105,9 +107,31 @@ export class Drive {
     return ok;
   }
 
+  /** A guest's car that cannot be copied must not cost the owner the room. Skip that confirmation and drive on. */
+  private copyOther(other: VehicleSim) {
+    try {
+      const car = captureVehicle(other);
+      this.uncopied = 0;
+      return car;
+    } catch (error) {
+      if (this.uncopied++ === 0) console.warn('[lobby] could not copy the guest car, trying again', error);
+      if (this.uncopied < COPY_TRIES) {
+        this.drops++;
+        return;
+      }
+    }
+    // The guest is waiting for a confirmation by now. The grid is the one state that can always be copied.
+    this.initialize(other, 'guest');
+    this.otherGeneration++;
+    this.uncopied = 0;
+    return captureVehicle(other);
+  }
+
   private confirm() {
     if (!this.other) return;
-    const state = { tick: this.tick, ack: this.commands.ack, generation: this.otherGeneration, car: captureVehicle(this.other) };
+    const car = this.copyOther(this.other);
+    if (!car) return;
+    const state = { tick: this.tick, ack: this.commands.ack, generation: this.otherGeneration, car };
     if (this.send(correction(this.epoch, state), true)) return this.tick;
   }
 

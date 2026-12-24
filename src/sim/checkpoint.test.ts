@@ -59,6 +59,23 @@ describe('vehicle checkpoint', () => {
     expect(copy.state.speed).toBeLessThan(0);
   });
 
+  it.each([true, false])('carries a car in neutral (automatic: %s)', autoShift => {
+    const track = straight();
+    const car = createVehicleSim(track, { assists: { autoShift } });
+    const copy = createVehicleSim(track);
+    // Shift up before reverse is in: the gearbox stops between the two, and stays there.
+    for (let n = 0; n < 60; n++) tick(car, { ...keys(), shiftDown: n === 0, shiftUp: n === 6 });
+    expect(car.state.gear).toBe(0);
+    resume(car, copy);
+    for (let n = 0; n < 120; n++) {
+      const c = { ...keys(), throttle: 1, shiftUp: n === 20 };
+      expect(tick(copy, c)).toStrictEqual(tick(car, c));
+      expect(copy.state).toStrictEqual(car.state);
+    }
+    expect(copy.state.gear).toBe(1);
+    expect(copy.state.speed).toBeGreaterThan(0);
+  });
+
   it('restarts during a handbrake slide and after a city barrier impact', () => {
     const track = createCityTrack();
     const car = createVehicleSim(track, { assists: { drive: 'arcade' } });
