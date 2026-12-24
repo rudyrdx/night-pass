@@ -2,7 +2,7 @@ import type { Controls, VehicleState } from '../core/types';
 import { isVehicleCheckpoint, VEHICLE_CHECKPOINT_LENGTH, type VehicleCheckpoint } from '../sim/checkpoint';
 import type { RemotePose } from './interpolation';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 export const BATCH = 12; // Four new commands and up to two previous bundles.
 export type Command = Controls & { reset: boolean };
 export interface Correction {
@@ -109,7 +109,8 @@ export function readCorrection(bytes: ArrayBuffer, epoch: number): Correction | 
   if (!data || bytes.byteLength !== STATE_BYTES) return null;
   const tick = data.getUint32(8, true), ack = data.getUint32(12, true);
   const generation = data.getUint32(16, true);
-  if (ack > tick || generation > ack) return null;
+  // An owner who makes up for a stall drives more commands than ticks. Drive checks both against what it knows.
+  if (generation > ack) return null;
   const car = Array.from({ length: VEHICLE_CHECKPOINT_LENGTH }, (_, i) => data.getFloat64(20 + i * 8, true));
   return isVehicleCheckpoint(car) ? { tick, ack, generation, car } : null;
 }

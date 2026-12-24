@@ -63,12 +63,18 @@
 .td-home .td-primary { margin-top: 6px }
 .tandem button:hover { border-color: #fff; filter: brightness(1.15) }
 .tandem :disabled { opacity: .6; cursor: progress }
-.tandem :focus-visible { outline: 2px solid #fff; outline-offset: 3px }
+.tandem :focus-visible, .td-pad :is(select, button, input, a):focus { outline: 2px solid #fff; outline-offset: 3px }
 .tandem input { text-transform: uppercase; letter-spacing: .08em; text-align: center }
 .tandem input::placeholder { letter-spacing: .01em; color: #bbc1c6; font-size: 13px }
 .td-note { color: var(--accent); font-size: 14px }
 .td-note:not(:empty) { padding: 6px 0 }
 .tandem .td-small { margin-top: 13px; color: #bac0c6; font: 14px/1.48 system-ui, sans-serif }
+.td-privacy { font-size: 14px; line-height: 1.45; color: #ede9e2; margin-top: 4px !important }
+.td-home .td-cancel { margin-top: 10px }
+/* The room code by controller. Eight letters across: ACROSS in ./remote. */
+.td-letters { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px }
+.tandem .td-letters button { padding: 0; min-height: 38px; font-size: 16px }
+.td-letters p { grid-column: 1 / -1; color: #bac0c6; font-size: 14px }
 .td-links { display: flex; gap: 24px; margin-top: 18px }
 .td-links a { color: #ede9e2; text-underline-offset: 4px; font-size: 14px }
 .td-hud {
@@ -96,6 +102,7 @@
   .td-screen section { width: min(850px, 100%); padding: 16px 32px }
   .td-screen { background: #080d12cf }
   .td-home form { grid-template-columns: 1fr 1fr; align-items: end; margin: 8px 0 }
+  .td-letters { grid-column: 1 / -1 }
   .td-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px 24px }
   .td-invite input.td-share { font-size: 18px }
   .tandem h1, .tandem h2 { font-size: 34px }

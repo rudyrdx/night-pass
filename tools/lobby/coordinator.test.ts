@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { connect } from 'node:net';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CODE_ALPHABET, CODE_LENGTH, LEASE_MS, MAX_MATCH_LENGTH, MAX_SDP_LENGTH,
   type LobbyMember, type LobbyRequest, type LobbyResponse, type LobbyState } from '../../src/lobby/coordination';
 import { createCoordinator } from './coordinator';
@@ -158,4 +159,32 @@ it('rejects cross-origin, malformed, oversized and query-based requests and pass
   expect(await send({ action: 'create', match: 'x'.repeat(MAX_MATCH_LENGTH + 1) })).toMatchObject({ error: 'invalid' });
   const { host } = await pair();
   expect(await send({ ...auth(host), action: 'offer', sdp: 'x'.repeat(MAX_SDP_LENGTH + 1) })).toMatchObject({ error: 'invalid' });
+});
+
+it('still answers the drivers while a stranger holds open every request it can', async () => {
+  const lobby = createCoordinator(() => time, req => String(req.headers['x-caller'] ?? 'home'));
+  const shared = createServer((req, res) => lobby(req, res, () => res.writeHead(404).end()));
+  await new Promise<void>(resolve => shared.listen(0, '127.0.0.1', resolve));
+  const { port } = shared.address() as { port: number };
+  const host = '127.0.0.1:' + port;
+  let refused = 0;
+  const held = Array.from({ length: 80 }, () => {
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    socket.on('data', data => { if (String(data).startsWith('HTTP/1.1 429')) refused++; });
+    socket.write(`POST /_lobby HTTP/1.1\r\nHost: ${host}\r\nOrigin: http://${host}\r\nX-Caller: stranger\r\n`
+      + 'Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{');
+    return socket;
+  });
+  try {
+    await vi.waitFor(() => expect(refused).toBe(80 - 16));
+    const response = await fetch(`http://${host}/_lobby`, {
+      method: 'POST', headers: { Origin: `http://${host}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create', match }),
+    });
+    expect(await response.json()).toMatchObject({ ok: true, state: { role: 'host' } });
+  } finally {
+    for (const socket of held) socket.destroy();
+    await new Promise<void>(resolve => shared.close(() => resolve()));
+  }
 });

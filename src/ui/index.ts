@@ -72,6 +72,7 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
     setUpPad: () => openSetup(false),
     resume: () => game.resume(),
     credits: () => show('credits'),
+    lobby: options.lobby,
     feedbackUrl: webAddress(options.feedbackUrl),
   });
   const credits = createCredits(hints, () => show(resting()), options);

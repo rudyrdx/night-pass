@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { sameGame } from './tools/lobby/same-game.ts';
 
 // Each agent runs its own dev server: set NP_PORT (and NP_CACHE to a private
 // folder under node_modules) so parallel servers do not collide.
@@ -10,8 +11,11 @@ const port = Number(process.env.NP_PORT ?? 5173);
 const folder = (process.env.NP_BASE ?? '').replace(/^\/+|\/+$/g, '');
 const base = folder ? `/${folder}/` : '/';
 
+
 export default defineConfig({
   base,
+  // Two drivers in a lobby have to have the same game (docs/player-hosted-lobbies.md).
+  define: { 'import.meta.env.VITE_LOBBY_BUILD': JSON.stringify(sameGame()) },
   // 'three' and 'three/webgpu' are two separate builds of the library. A module
   // that imports the plain one would get its own copy of every class, and
   // instanceof checks and materials would silently fail against the renderer.

@@ -66,7 +66,8 @@ describe('lobby packets', () => {
     expect(copy.state).toStrictEqual(sim.state);
     expect(readCorrection(wire, epoch + 1)).toBeNull();
     expect(readCorrection(wire.slice(0, -1), epoch)).toBeNull();
-    expect(readCorrection(correction(epoch, { ...state, ack: 11 }), epoch)).toBeNull();
+    // More commands than ticks is what an owner sends who makes up for a stall. The limits are in Drive.
+    expect(readCorrection(correction(epoch, { ...state, ack: 11 }), epoch)?.ack).toBe(11);
     expect(readCorrection(correction(epoch, { ...state, generation: 9 }), epoch)).toBeNull();
     new DataView(wire).setFloat64(28, Infinity, true);
     expect(readCorrection(wire, epoch)).toBeNull();
@@ -112,5 +113,38 @@ describe('host command playout', () => {
     queue.add(13, Array.from({ length: 8 }, neutral));
     expect(queue.next()).toStrictEqual(neutral());
     expect(queue.ack).toBe(13);
+  });
+
+  it('leaves a short queue alone and shortens one that has been too long for a second', () => {
+    const queue = new Commands();
+    let sent = 0;
+    const drive = (ticks: number) => {
+      let extra = 0;
+      for (let n = 0; n < ticks; n++) {
+        if (n % 4 === 0) queue.add(sent + 1, Array.from({ length: 4 }, neutral)), sent += 4;
+        expect(queue.next()).toStrictEqual(neutral());
+        if (queue.extra()) extra++;
+      }
+      return extra;
+    };
+    queue.add(1, Array.from({ length: 4 }, neutral));
+    sent = 4;
+    expect(drive(480)).toBe(0);
+    queue.add(sent + 1, Array.from({ length: 40 }, neutral)); // What came in while this page stood still.
+    sent += 40;
+    expect(drive(119)).toBe(0);
+    expect(Math.abs(drive(240) - 40)).toBeLessThanOrEqual(1);
+    expect(queue).toMatchObject({ gaps: 0 });
+    expect(sent - queue.ack).toBeLessThanOrEqual(8);
+  });
+
+  it('drops a reset that follows another within half a second', () => {
+    const queue = new Commands();
+    const resets = [];
+    for (let id = 1; id <= 240; id++) {
+      queue.add(id, [{ ...neutral(), reset: true }]);
+      if (queue.next()?.reset) resets.push(queue.ack);
+    }
+    expect(resets).toEqual([1, 61, 121, 181]);
   });
 });
