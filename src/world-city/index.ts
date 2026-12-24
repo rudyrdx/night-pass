@@ -9,9 +9,10 @@
  * Draws every TrackGeometry mesh except `road`, `kerb` and `shoulder`. Adds no
  * lights. Nine materials, all made here. Luminance in cd/m2.
  */
-import { Group, Mesh, SphereGeometry, Vector3, type BufferGeometry, type Material, type Object3D } from 'three/webgpu';
+import { Group, Mesh, Vector3, type BufferGeometry, type Material, type Object3D } from 'three/webgpu';
 import type { QualityLevel } from '../core/project';
 import type { SceneModule } from '../core/scene';
+import { createSkyDome } from '../render/sky';
 import type { CityGeometry } from '../track-city';
 import type { FrameContext, PropInstance, Track, TrackGeometry } from '../core/types';
 import { blinkLevel, hazeDensity } from '../lighting/shared';
@@ -159,10 +160,8 @@ export async function createCityWorld(deps: CityWorldDeps): Promise<CityWorldMod
   lights.renderOrder = 2;
 
   sky.brightSide.value.copy(brightSide(props.sources, track));
-  const dome = add(new SphereGeometry(50, 32, 20), sky.material, 'sky');
-  dome.frustumCulled = false;
-  dome.renderOrder = -1000;
-  dome.matrixAutoUpdate = true;
+  const dome = createSkyDome(sky.material, 32, 20);
+  root.add(dome);
 
   const all = [...Object.values(materials), signMaterial, retroMaterial, glowMaterial, sky.material];
 

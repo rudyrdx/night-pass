@@ -1,11 +1,12 @@
 /** The five materials of the yard's scenery, and the builder for everything that gives light. Luminance in cd/m2. */
 import {
-  AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, DoubleSide, MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Texture, type Vector3,
+  AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Texture, type Vector3,
 } from 'three/webgpu';
 import {
   Fn, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, float, fract, fwidth, mix, normalWorldGeometry, positionWorld, renderGroup, screenSize,
   smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
+import { SkyMaterial } from '../render/sky';
 import { headlightIlluminanceFrom, headlights } from '../lighting/shared';
 
 // Checked by the shader compiler, as in src/road.
@@ -181,12 +182,8 @@ export function createYardMaterials(noiseMap: Texture, prints: Texture) {
   }
 
   // --- low cloud over flat country, lit by the masts below and by two far towns
-  const sky = new MeshBasicNodeMaterial();
+  const sky = new SkyMaterial();
   sky.name = 'yard sky';
-  sky.side = BackSide;
-  sky.depthTest = false;
-  sky.depthWrite = false;
-  sky.fog = false;
   {
     const d = (positionWorld as N).sub(cameraPosition).normalize().toVar();
     const flat = d.xz.div(d.xz.length().max(1e-4)).toVar();

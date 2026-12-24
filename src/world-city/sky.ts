@@ -1,17 +1,14 @@
 /** Material 8, `sky`: low cloud lit from below, the far skyline, searchlights. */
-import { BackSide, MeshBasicNodeMaterial, Vector3, type Texture } from 'three/webgpu';
+import { Vector3, type Texture } from 'three/webgpu';
 import { cameraPosition, float, fract, mix, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl';
+import { SkyMaterial } from '../render/sky';
 import { COLOURS, SKY_GLOW } from './palette';
 import { rgb, sat, type CityShading, type F, type V2, type V3 } from './shading';
 import { SKYLINE_FOOT, SKYLINE_TOP, WINDOW_LIGHT } from './skyline';
 
-export function createSkyMaterial(skyline: Texture, sh: CityShading): { material: MeshBasicNodeMaterial; brightSide: { value: Vector3 } } {
-  const m = new MeshBasicNodeMaterial();
+export function createSkyMaterial(skyline: Texture, sh: CityShading): { material: SkyMaterial; brightSide: { value: Vector3 } } {
+  const m = new SkyMaterial();
   m.name = 'city sky';
-  m.side = BackSide;
-  m.depthTest = false;
-  m.depthWrite = false;
-  m.fog = false;
   const brightSide = uniform(new Vector3(0, 0, -1));
   const t = sh.time;
   const d = positionWorld.sub(cameraPosition).normalize().toVar();

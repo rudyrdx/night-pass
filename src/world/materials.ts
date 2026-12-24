@@ -15,7 +15,6 @@
  */
 import {
   AdditiveBlending,
-  BackSide,
   DoubleSide,
   MeshBasicNodeMaterial,
   MeshLambertNodeMaterial,
@@ -54,6 +53,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
+import { SkyMaterial } from '../render/sky';
 import { headlightIlluminanceFrom, headlights } from '../lighting/shared';
 import { CARD_HEIGHT, CARD_WIDTH } from './cards';
 import { GLOW_MODE } from './lamps';
@@ -96,7 +96,7 @@ export interface WorldMaterials {
   terrain: MeshStandardNodeMaterial;
   retro: MeshStandardNodeMaterial;
   card: MeshLambertNodeMaterial;
-  sky: MeshBasicNodeMaterial;
+  sky: SkyMaterial;
   glow: MeshBasicNodeMaterial;
   /** 0 dry .. 1 soaked: how wet the open-air surfaces look. */
   wetness: { value: number };
@@ -520,12 +520,8 @@ export function createWorldMaterials(
   }
 
   // ----------------------------------------------------------------------- sky
-  const sky = new MeshBasicNodeMaterial();
+  const sky = new SkyMaterial();
   sky.name = 'world sky';
-  sky.side = BackSide;
-  sky.depthTest = false;
-  sky.depthWrite = false;
-  sky.fog = false;
   {
     const d = positionWorld.sub(cameraPosition).normalize().toVar();
     const flat = d.xz.div(d.xz.length().max(1e-4)).toVar();
