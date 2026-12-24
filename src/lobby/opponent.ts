@@ -1,10 +1,15 @@
 /** The other driver's saloon, in the same centre-of-mass frame as the cabin. */
-import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
-import { attribute, positionGeometry, uniform, vec3 } from 'three/tsl';
+import { BoxGeometry, CylinderGeometry, DoubleSide, Group, Matrix4, Mesh, MeshBasicNodeMaterial, MeshStandardNodeMaterial, Quaternion, Vector3 } from 'three/webgpu';
+import type { Node, Object3D } from 'three/webgpu';
+import {
+  attribute, cameraProjectionMatrix, Fn, frontFacing, interleavedGradientNoise, normalView, positionGeometry, positionLocal, positionView, positionViewDirection,
+  screenCoordinate, smoothstep, uniform, vec2, vec3, vec4,
+} from 'three/tsl';
 import { loft, PartBuilder, type Ring, type Surf } from '../car/geo';
 import { DOOR_MIRROR, REAR, SIDE } from '../car/layout';
 import { headlightLocalPosition } from '../core/headlights';
-import type { Quat, Vec3, VehicleInfo } from '../core/types';
+import type { Pose, Quat, Vec3, VehicleInfo } from '../core/types';
+import { around, CABIN, gap, GHOST, solidity } from './overlap';
 
 export interface OpponentPose {
   position: Readonly<Vec3>;
@@ -94,6 +99,76 @@ function saloon(info: VehicleInfo) {
   return { shell: body.build('saloon'), lamps: lenses.build('lenses'), tyre: tyre.build('front wheel') };
 }
 
+/**
+ * How the materials of the other car make room for the player's own: see ./overlap for the numbers.
+ *
+ * Thinning out is a screen door, not a blend. Single dots of the car are left away, other ones in every frame, and the
+ * upscaler, the shutter and the tape's own noise melt them together. So it stays an opaque car to everything else: it
+ * needs no sorting, its lamps glow less because there is less of them, and what shows through keeps its own motion.
+ */
+function passage(info: VehicleInfo) {
+  const solid = uniform(1);
+  const eye = uniform(new Vector3());
+  const tick = uniform(0);
+  const fromWorld = new Matrix4();
+  const placed = new WeakMap<Object3D, Matrix4>();
+  // Multiplied here, in double precision: far from the middle of the map the graphics card would make the cut tremble.
+  const toOwn = uniform(new Matrix4()).onObjectUpdate(({ object }) => {
+    const mesh = object as Object3D;
+    let m = placed.get(mesh);
+    if (!m) placed.set(mesh, m = new Matrix4());
+    return m.multiplyMatrices(fromWorld, mesh.matrixWorld);
+  });
+  const at = toOwn.mul(vec4(positionLocal, 1)).xyz.toVarying('v_inOwnCar') as Node<'vec3'>;
+
+  const near = smoothstep(GHOST.nearGone, GHOST.nearWhole, at.sub(eye).length());
+
+  /** Which dots are drawn. */
+  const mask = Fn(() => {
+    const outside = CABIN.map(([x, y, z, d]) => at.dot(vec3(x, y, z)).sub(d)).reduce((a, b) => a.max(b));
+    const share = solid.mul(near);
+    const dot = interleavedGradientNoise(screenCoordinate.xy.floor().add(vec2(tick.mul(5.588238))));
+    return outside.greaterThan(0).and(dot.lessThan(share));
+  })();
+
+  /** Behind everything of the own car, where it would cover some of it. */
+  const depth = Fn(() => {
+    const { size, centre } = around(info.bodyHalfExtents);
+    const way = at.sub(eye).add(1e-6).toConst(); // Never exactly nought.
+    const leaves = vec3(...centre).add(way.sign().mul(vec3(...size))).sub(eye).div(way).toConst();
+    const far = leaves.x.min(leaves.y).min(leaves.z).toConst();
+    const clip = cameraProjectionMatrix.mul(vec4(positionView.mul(far.sub(far.sub(1).mul(GHOST.keep)).max(1)), 1)).toConst();
+    return clip.z.div(clip.w);
+  })();
+
+  /**
+   * Light of its own, that comes as the paint goes. The saloon is nearly black at night: thinned out, nothing would say
+   * where it is. Most of it lies along the outline, where a surface is seen edge on. From within there is less of it,
+   * or its floor and roof would lie over the road like a veil.
+   */
+  const edge = normalView.dot(positionViewDirection).abs().oneMinus();
+  const glow = vec3(...GHOST.glow).mul(edge.pow(GHOST.edge).mul(GHOST.outline).add(GHOST.fill)).mul(frontFacing.select(1, GHOST.within)).mul(solid.oneMinus().div(1 - GHOST.thinnest));
+
+  const place = new Vector3(), turn = new Quaternion(), one = new Vector3(1, 1, 1);
+  return {
+    glow,
+    /** For the lamps. They are so bright that single dots of them would be seen: they go dim as well. */
+    dim: solid.mul(near).mul(near),
+    apply(material: MeshStandardNodeMaterial | MeshBasicNodeMaterial): void {
+      material.maskNode = mask;
+      material.depthNode = depth;
+      material.side = DoubleSide; // From within, its far side is all there is to see of it.
+    },
+    update(pose: OpponentPose, own: Pick<Pose, 'position' | 'orientation'>, camera: Readonly<Vec3>): void {
+      fromWorld.compose(place.fromArray(own.position), turn.fromArray(own.orientation).normalize(), one).invert();
+      eye.value.fromArray(camera).applyMatrix4(fromWorld);
+      solid.value = solidity(gap(own, pose, info.bodyHalfExtents));
+      tick.value = (tick.value + 1) % 64;
+    },
+    get solid() { return solid.value; },
+  };
+}
+
 /** Four opaque draws. Independent wheel transforms let the scene pass track their motion. */
 export function createOpponent(info: VehicleInfo) {
   const root = new Group();
@@ -102,10 +177,13 @@ export function createOpponent(info: VehicleInfo) {
   const { shell, lamps, tyre } = saloon(info);
   const finish = new MeshStandardNodeMaterial();
   const albedo = attribute('color', 'vec3');
-  finish.colorNode = albedo;
+  // The shell is hollow. Its inside is there to be seen through, not for the player's own headlamps to light up.
+  finish.colorNode = frontFacing.select(albedo, vec3(0));
+  finish.roughnessNode = frontFacing.select(attribute('surf', 'vec4').x, 1);
+  const pass = passage(info);
+  pass.apply(finish);
   // A little sky fill keeps the outline readable alongside the car, outside the dipped beams.
-  finish.emissiveNode = albedo.mul(0.12);
-  finish.roughnessNode = attribute('surf', 'vec4').x;
+  finish.emissiveNode = albedo.mul(0.12).add(pass.glow);
   const body = new Mesh(shell, finish);
   const left = new Mesh(tyre, finish);
   const right = new Mesh(tyre, finish);
@@ -116,16 +194,21 @@ export function createOpponent(info: VehicleInfo) {
   const brake = uniform(0);
   const lit = new MeshBasicNodeMaterial();
   const red = positionGeometry.y.greaterThan(0.4).select(brake.mul(54), brake.mul(40).add(10));
-  lit.colorNode = positionGeometry.z.lessThan(0).select(vec3(36, 30, 22), vec3(1, 0.012, 0.007).mul(red));
+  lit.colorNode = positionGeometry.z.lessThan(0).select(vec3(36, 30, 22), vec3(1, 0.012, 0.007).mul(red)).mul(pass.dim);
+  pass.apply(lit);
   const lights = new Mesh(lamps, lit);
   root.add(body, left, right, lights);
   for (const mesh of root.children) mesh.userData.headlightShadow = false;
 
   return {
     root,
-    update(pose: OpponentPose | null): void {
+    /** How much of it is drawn, 0..1. */
+    get solid() { return pass.solid; },
+    /** `own`: the player's car as it is drawn, and `eye` the camera, in the world. */
+    update(pose: OpponentPose | null, own?: Pick<Pose, 'position' | 'orientation'>, eye?: Readonly<Vec3>): void {
       root.visible = pose !== null;
       if (!pose) return;
+      if (own && eye) pass.update(pose, own, eye);
       root.position.fromArray(pose.position);
       root.quaternion.fromArray(pose.orientation).normalize();
       left.rotation.y = right.rotation.y = -pose.steerAngle;

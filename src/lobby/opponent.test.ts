@@ -35,3 +35,19 @@ it('draws a remote saloon in body coordinates and releases shared wheel resource
   expect(root.parent).toBeNull();
   for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
 });
+
+it('thins out beside the player and is solid again further away', () => {
+  const { info } = createVehicleSim(createStubTrack());
+  const car = createOpponent(info);
+  const own = { position: [1000, 0, 500] as [number, number, number], orientation: [0, 0, 0, 1] as [number, number, number, number] };
+  const eye = [999.6, 0.7, 500.2] as const;
+  const at = (ahead: number) => {
+    car.update({ position: [1000, 0, 500 - ahead], orientation: [0, 0, 0, 1], steerAngle: 0, brake: 0 }, own, eye);
+    expect(car.root.visible).toBe(true); // Also right in one another.
+    return car.solid;
+  };
+  expect(at(12)).toBe(1);
+  expect(at(0)).toBeCloseTo(0.34, 2);
+  expect(at(4.4)).toBeGreaterThan(at(3));
+  car.dispose();
+});
