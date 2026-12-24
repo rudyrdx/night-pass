@@ -123,14 +123,16 @@ export async function trial({ browser, build, height, workload, paired, counters
   const server = await preview({ configFile: 'tools/lobby/vite.config.ts', build: { outDir: build },
     preview: { host: '127.0.0.1', port: 5258, strictPort: true, open: false } });
   const errors = [], load = [];
-  let guard, deadline, page, guest, busy = 0;
+  let guard, deadline, page, guest, stopped, busy = 0;
   try {
     const url = server.resolvedUrls.local[0];
     assert(url.startsWith('http://127.0.0.1:5258/'));
     page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
     const abort = reason => {
-      errors.push(reason);
-      console.error(reason);
+      if (stopped) return;
+      stopped = reason;
+      clearInterval(guard);
+      console.error(reason, load.slice(-2));
       void page.close().catch(() => {});
     };
     deadline = setTimeout(() => abort('Trial exceeded three minutes.'), 180000);
@@ -178,6 +180,9 @@ export async function trial({ browser, build, height, workload, paired, counters
     }
     const started = new Date().toISOString();
     const data = await page.evaluate(capture, { tape, solo, counters, guestStart });
+    if (stopped) throw Error(stopped);
+    clearInterval(guard);
+    clearTimeout(deadline);
     const peer = guest ? await guest.evaluate(() => __guest.stats()) : null;
     const raw = { data, peer, background, load };
     let metrics;
@@ -201,6 +206,10 @@ export async function trial({ browser, build, height, workload, paired, counters
       dpr: info.dpr, map: info.map, quality: info.quality, cap: 0, camera: data.camera, workload,
       route: digest(JSON.stringify(tape)), instrumentation: counters ? 'render-step-gpu-v1' : 'frames-only-v1' };
     return { profile, run: { ...metrics, valid: true, started, paired }, raw };
+  } catch (error) {
+    if (!stopped) throw error;
+    rejected?.({ valid: false, reason: stopped, background, load });
+    throw Error(stopped);
   } finally {
     clearInterval(guard);
     clearTimeout(deadline);

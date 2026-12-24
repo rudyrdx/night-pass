@@ -23,6 +23,8 @@ The default comparison runs A1, B1, B2, A2 with 17 seconds of rest between trial
 
 ### Keep a baseline on each test machine
 
+After a load cutoff, allow the machine to cool down. The rejected report keeps available load samples. For a fresh alternating comparison, `--tape dist-baseline-host/tape.json --cooldown 40` skips the recording boot and gives the machine 40 seconds of rest between drives. The cooldown can be extended to 120 seconds. Use a trusted tape from a previous run of the same course and physics. A saved baseline already includes its own tape. If a saved comparison fails, repeat with the two builds in alternating order before attributing the difference to code.
+
 ```sh
 # Record two valid local reference runs, then compare a later build
 pnpm perf:check --record --candidate dist-lobby --scenario host --out dist-baseline-host

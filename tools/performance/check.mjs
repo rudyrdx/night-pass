@@ -13,6 +13,8 @@ const string = { type: 'string' }, boolean = { type: 'boolean' };
 const usage = `pnpm perf:check --candidate DIST [--reference DIST | --record | --against BASELINE.json]
   --scenario solo|host|overhead    solo replay, paired host, or same-build unpaired vs paired
   --height 720|900                 City Low, 16:9, uncapped, DPR 1
+  --tape FILE                      reuse a trusted tape.json and skip recording
+  --cooldown SECONDS               rest between drives, 17–120 seconds (default 17)
   --out NEW_DIRECTORY              defaults to dist-performance-<timestamp>
   --require60                      require both candidate runs to meet the 60 FPS goal
   --frames-only                    disable CPU/GPU timing probes for an overhead check
@@ -38,10 +40,13 @@ function checkTape(tape) {
 async function main() {
   const { values: args } = parseArgs({ options: {
     candidate: string, reference: string, scenario: string, height: string, out: string, against: string,
-    require60: boolean, record: boolean, 'frames-only': boolean, help: boolean,
+    require60: boolean, record: boolean, 'frames-only': boolean, help: boolean, tape: string, cooldown: string,
   } });
   if (args.help) return console.log(usage);
   const workload = args.scenario ?? 'solo', height = Number(args.height ?? 720);
+  const cooldown = Number(args.cooldown ?? 17);
+  assert(Number.isInteger(cooldown) && cooldown >= 17 && cooldown <= 120, usage);
+  assert(args.tape === undefined || args.against === undefined, 'A saved baseline already includes its tape.');
   const overhead = workload === 'overhead';
   assert(['solo', 'host', 'overhead'].includes(workload) && [720, 900].includes(height) && args.candidate &&
     [args.reference, args.record, args.against, overhead].filter(Boolean).length === 1, usage);
@@ -60,6 +65,10 @@ async function main() {
     B: { runs: [], revision: revision(builds.B) } };
   const order = args.record ? 'AA' : baseline ? 'BB' : 'ABBA';
   let tape = baseline?.tape;
+  if (args.tape !== undefined) {
+    tape = JSON.parse(fs.readFileSync(args.tape, 'utf8'));
+    checkTape(tape);
+  }
   if (baseline) {
     checkTape(tape);
     assert(sets.A.profile?.height === height && sets.A.profile.instrumentation ===
@@ -73,7 +82,7 @@ async function main() {
   let chrome;
   try {
     fs.mkdirSync(output);
-    console.log('Saving', workload, order, 'in', output);
+    console.log('Saving', workload, order, 'in', output, 'with', cooldown, 'seconds between drives');
     await quiet();
     chrome = await launchChrome();
     const measure = async (side, recording = false) => {
@@ -83,14 +92,15 @@ async function main() {
         paired: workload === 'host' || (overhead && side === 'B'), tape: recording ? undefined : tape,
         rejected: raw => save(side + (sets[side].runs.length + 1) + '-invalid', raw) });
     };
-    if (!baseline) {
+    if (!tape) {
       tape = await measure('A', true);
       checkTape(tape);
+      await sleep(cooldown * 1000);
     }
     console.log('Replay', tape.endHash, digest(JSON.stringify(tape)));
     save('tape', tape);
     for (const [i, side] of [...order].entries()) {
-      if (i) await sleep(17000);
+      if (i) await sleep(cooldown * 1000);
       const set = sets[side], label = side + (set.runs.length + 1);
       console.log(label, 'starting');
       const { profile, run, raw } = await measure(side);
@@ -107,10 +117,10 @@ async function main() {
     const result = compare(sets.A, args.record ? sets.A : sets.B, options);
     if (args.record) {
       // Validation here qualifies the baseline's samples. It does not test a change.
-      save('baseline', { reference: sets.A, tape, validation: result });
+      save('baseline', { reference: sets.A, tape, cooldown, validation: result });
       console.log('Baseline validation', result);
     } else {
-      save('comparison', { order, reference: sets.A, candidate: sets.B, result });
+      save('comparison', { order, cooldown, reference: sets.A, candidate: sets.B, result });
       console.log('Comparison', result);
     }
     process.exitCode = { pass: 0, fail: 1, inconclusive: 2 }[result.status];
