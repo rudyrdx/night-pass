@@ -66,6 +66,24 @@ const BLADE_HEIGHT = 0.018;
 /** Out of focus, metres: how wide the edge of a strand of water is. */
 const STRAND_SOFT = 0.0011;
 
+/**
+ * Where a wiper has anything to show, metres. The windscreen pass works a wiper out only there: that is most of the
+ * arithmetic of the pass, and much of the glass is out of reach of both.
+ */
+export const REACH = {
+  /** Water thrown past the tip lies within 18 mm of it, and the ridge along the arc, a bell of 4.5 mm, is nothing there. */
+  pastTip: 0.02,
+  /** From the inner end of the rubber towards the pivot. */
+  beforeInner: 0.01,
+  /** In front of a moving blade: its ridge of water ends at 60 mm. */
+  ahead: 0.07,
+  /** The ragged edge takes at most 6 mm off the tip of the arc and 20 mm off its end. Farther in than this it changes nothing. */
+  raggedTip: 0.03,
+  raggedEnd: 0.04,
+  /** The line a nick in the rubber leaves is a bell too; this is in units of its width. */
+  nick: 6,
+} as const;
+
 /** Radius of the defocus disc on the glass, in map uv (about 1.2 mm). */
 const BLUR_U = 1.6 / ATLAS_WIDTH;
 const BLUR_V = 1.4 / ATLAS_HEIGHT;
@@ -286,98 +304,129 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           });
         };
         If(h.front.greaterThan(0.5), () => {
+          /** The wave in a sheet of puddle water reaches far ahead of the blades: then nothing may be left out. */
+          const flooded = sheet.x.max(sheet.y).greaterThan(0.004).toVar();
+          /** From a blade's rubber to its top edge, which stands clear of the glass, as seen from here: metres along the glass. */
+          const lean = h.slip.mul(BLADE_HEIGHT).toVar();
+          /** A blade moves and hides nothing farther ahead of it than this, metres along its arc. */
+          const reach = lean.length().mul(Math.PI).add(REACH.ahead).toVar();
           for (let j = 0; j < 2; j++) {
             const w = spec.wipers[j]!;
+            const span = w.endAngle - w.parkAngle;
             const p = h.ab.sub(vec2(...w.pivot)).toVar();
             const r = p.length().toVar();
-            const th = p.y.atan(p.x);
-            const f = th.sub(w.parkAngle).div(w.endAngle - w.parkAngle).toVar();
-            // A blade is not a ruler: it bows under the arm's pressure and its edge leaves a ragged line.
-            const span = w.endAngle - w.parkAngle;
-            const u = r.sub(w.inner).div(w.outer - w.inner).clamp();
-            const bow = u.mul(u.oneMinus()).mul(0.02).add(ripple(r.mul(140)).mul(0.007)).add(ripple(r.mul(37)).mul(0.008));
-            const fromPark = f.mul(span).mul(r);
-            const fromEnd = float(1).sub(f).mul(span).mul(r).sub(bow);
-            const tip = float(w.outer).sub(r).sub(ripple(th.mul(70)).mul(0.006));
-            const band = r.smoothstep(w.inner, w.inner + 0.012).mul(tip.smoothstep(0, 0.011)).mul(fromPark.smoothstep(0, 0.008)).mul(fromEnd.smoothstep(0, 0.012)).toVar();
-            const age = ages.sample(vec2(f, (j + 0.5) / 2)).r;
-            sinceWiped.assign(sinceWiped.min(mix(float(NEVER), age, band)));
-            If(band.greaterThan(swept), () => {
-              swept.assign(band);
-              // Coarse enough to survive the camera: arcs 4 to 16 mm wide that come and go along the sweep.
-              grooves.assign(ripple(r.mul(210).add(f.mul(2.3)).add(j * 57)).mul(0.55).add(ripple(r.mul(63).sub(f.mul(1.7)).add(j * 31)).mul(0.75)));
-            });
-            // Water the blade pushed out lies along the edge of the arc and at the end of the stroke.
-            const outer = tip.sub(0.001).div(0.0045).toVar();
-            const onArc = fromPark.smoothstep(0.02, 0.06).mul(fromEnd.smoothstep(-0.004, 0.004));
-            ridge.assign(ridge.max(outer.mul(outer).negate().exp().mul(onArc).mul(0.45)));
+            // Most of the glass is out of reach of this wiper, much of it of both. Nothing below would add anything there.
+            If(r.lessThan(w.outer + REACH.pastTip).and(r.greaterThan(w.inner - REACH.beforeInner)), () => {
+              const th = p.y.atan(p.x).toVar();
+              const f = th.sub(w.parkAngle).div(span).toVar();
+              const over = p.add(lean).toVar();
+              /** Seen below its pivot a blade turns up on the other side: no short cuts there. */
+              const whole = flooded.or(over.y.lessThan(0)).toVar();
+              If(f.sub(1).mul(span).mul(r).lessThan(reach).or(whole), () => {
+                // A blade is not a ruler: it bows under the arm's pressure and its edge leaves a ragged line.
+                // The rags only show near the two ends.
+                const u = r.sub(w.inner).div(w.outer - w.inner).clamp();
+                const bow = u.mul(u.oneMinus()).mul(0.02).toVar();
+                const toEnd = float(1).sub(f).mul(span).mul(r).toVar();
+                If(toEnd.lessThan(REACH.raggedEnd), () => {
+                  bow.addAssign(ripple(r.mul(140)).mul(0.007));
+                  bow.addAssign(ripple(r.mul(37)).mul(0.008));
+                });
+                const fromPark = f.mul(span).mul(r).toVar();
+                const fromEnd = toEnd.sub(bow).toVar();
+                const tip = float(w.outer).sub(r).toVar();
+                If(tip.lessThan(REACH.raggedTip), () => {
+                  tip.subAssign(ripple(th.mul(70)).mul(0.006));
+                });
+                const band = r.smoothstep(w.inner, w.inner + 0.012).mul(tip.smoothstep(0, 0.011)).mul(fromPark.smoothstep(0, 0.008)).mul(fromEnd.smoothstep(0, 0.012)).toVar();
+                const age = ages.sample(vec2(f, (j + 0.5) / 2)).level(float(0)).r.toVar();
+                sinceWiped.assign(sinceWiped.min(mix(float(NEVER), age, band)));
+                If(band.greaterThan(swept), () => {
+                  swept.assign(band);
+                  // Coarse enough to survive the camera: arcs 4 to 16 mm wide that come and go along the sweep.
+                  grooves.assign(ripple(r.mul(210).add(f.mul(2.3)).add(j * 57)).mul(0.55).add(ripple(r.mul(63).sub(f.mul(1.7)).add(j * 31)).mul(0.75)));
+                });
+                // Water the blade pushed out lies along the edge of the arc and at the end of the stroke.
+                const outer = tip.sub(0.001).div(0.0045).toVar();
+                const onArc = fromPark.smoothstep(0.02, 0.06).mul(fromEnd.smoothstep(-0.004, 0.004));
+                ridge.assign(ridge.max(outer.mul(outer).negate().exp().mul(onArc).mul(0.45)));
 
-            // --- What the blade moves --------------------------------------------------------------
-            const outwards = p.div(r.max(0.01)).toVar();
-            /** Towards the far end of the stroke. */
-            const onwards = vec2(outwards.y.negate(), outwards.x).toVar();
-            const place = r.sub(w.inner).div(w.outer - w.inner).toVar();
-            const onBlade = place.smoothstep(-0.012, 0.012).mul(place.smoothstep(1.015, 0.99)).toVar();
-            If(onBlade.greaterThan(0.01), () => {
-              const way = blade.y;
-              const onGlass = f.sub(blade.x).mul(way).mul(span).mul(r).toVar();
-              // The same through the top of the blade, which stands clear of the glass.
-              const over = p.add(h.slip.mul(BLADE_HEIGHT)).toVar();
-              const front = onGlass.min(over.y.atan(over.x).sub(w.parkAngle).div(span).sub(blade.x).mul(way).mul(span).mul(r)).toVar();
-              If(way.abs().greaterThan(0.5).and(onGlass.greaterThan(-0.002)).and(front.lessThan(0.002)), () => {
-                open.assign(0);
-              });
-              If(way.abs().greaterThan(0.5).and(front.greaterThan(-0.02)), () => {
-                ahead.assign(ahead.min(front));
-                If(front.lessThan(0.06), () => {
-                  const q = line(place, ROW.ridge + j).toVar();
-                  // The lumps travel outwards with the water.
-                  const lump = ripple(r.sub(q.y).mul(125).add(j * 41 + 300)).mul(0.65).add(ripple(r.sub(q.y).mul(52).add(j * 17 + 200)).mul(0.35)).toVar();
-                  const width = q.x.mul(1e-3).mul(lump.mul(lump).mul(1.5).add(0.8)).toVar();
-                  const soft = blade.z.mul(span * RIDGE_SMEAR).mul(r).mul(0.5).add(blurred);
-                  lay(front, width, soft, onwards.mul(way) as unknown as Node<'vec2'>, outwards, lump, onBlade.mul(q.x.smoothstep(0.5, 1.8)) as unknown as Node<'float'>, true);
+                // --- What the blade moves --------------------------------------------------------------
+                const outwards = p.div(r.max(0.01)).toVar();
+                /** Towards the far end of the stroke. */
+                const onwards = vec2(outwards.y.negate(), outwards.x).toVar();
+                const place = r.sub(w.inner).div(w.outer - w.inner).toVar();
+                const onBlade = place.smoothstep(-0.012, 0.012).mul(place.smoothstep(1.015, 0.99)).toVar();
+                If(onBlade.greaterThan(0.01), () => {
+                  const way = blade.y;
+                  const onGlass = f.sub(blade.x).mul(way).mul(span).mul(r).toVar();
+                  If(way.abs().greaterThan(0.5).and(onGlass.greaterThan(-0.02)).and(onGlass.lessThan(reach).or(whole)), () => {
+                    // The same through the top of the blade.
+                    const front = onGlass.min(over.y.atan(over.x).sub(w.parkAngle).div(span).sub(blade.x).mul(way).mul(span).mul(r)).toVar();
+                    If(onGlass.greaterThan(-0.002).and(front.lessThan(0.002)), () => {
+                      open.assign(0);
+                    });
+                    If(front.greaterThan(-0.02), () => {
+                      ahead.assign(ahead.min(front));
+                      If(front.lessThan(0.06), () => {
+                        const q = line(place, ROW.ridge + j).toVar();
+                        // The lumps travel outwards with the water.
+                        const lump = ripple(r.sub(q.y).mul(125).add(j * 41 + 300)).mul(0.65).add(ripple(r.sub(q.y).mul(52).add(j * 17 + 200)).mul(0.35)).toVar();
+                        const width = q.x.mul(1e-3).mul(lump.mul(lump).mul(1.5).add(0.8)).toVar();
+                        const soft = blade.z.mul(span * RIDGE_SMEAR).mul(r).mul(0.5).add(blurred);
+                        lay(front, width, soft, onwards.mul(way) as unknown as Node<'vec2'>, outwards, lump, onBlade.mul(q.x.smoothstep(0.5, 1.8)) as unknown as Node<'float'>, true);
+                      });
+                    });
+                  });
+                  // Left where the blade turned round.
+                  const beyondEnd = f.sub(1).mul(span).mul(r).toVar();
+                  const beyondPark = f.negate().mul(span).mul(r).toVar();
+                  for (const [d, row, sign] of [[beyondEnd, ROW.end, 1], [beyondPark, ROW.park, -1]] as const) {
+                    If(d.greaterThan(-0.012).and(d.lessThan(0.034)), () => {
+                      const q = line(place, row + j).toVar();
+                      const lump = ripple(r.mul(83).add(row * 29 + j * 13)).toVar();
+                      lay(d.sub(q.y.mul(1e-3)), q.x.mul(1e-3).mul(lump.mul(lump).mul(1.4).add(0.6)), blurred, onwards.mul(sign) as unknown as Node<'vec2'>, outwards, lump, onBlade.mul(q.x.smoothstep(1, 4)) as unknown as Node<'float'>, false);
+                    });
+                  }
+                  // The film behind the blade: thin arcs that break up within a second, and the lines of a nicked edge, which last.
+                  If(band.greaterThan(0), () => {
+                    const fray = ripple(f.mul(13).add(r.mul(260)).add(j * 71)).mul(0.75).add(0.25).toVar();
+                    const film = age.mul(-2.4).exp().mul(ripple(r.mul(330).add(f.mul(1.6)).add(j * 57)).smoothstep(0.55, 1)).mul(fray).mul(0.6).toVar();
+                    for (const n of NICKS[j]!) {
+                      const line = place.sub(n).mul((w.outer - w.inner) / 0.0017).toVar();
+                      If(line.abs().lessThan(REACH.nick), () => {
+                        const off = line.add(ripple(f.mul(31)).sub(0.5)).toVar();
+                        film.assign(film.max(off.mul(off).negate().exp().mul(age.mul(-0.8).exp()).mul(ripple(f.mul(47).add(n * 90)).smoothstep(0.2, 0.7)).mul(1.5)));
+                      });
+                    }
+                    film.mulAssign(band.mul(wet));
+                    arcs.assign(arcs.max(film));
+                    const thin = film.min(1).mul(0.6).toVar();
+                    If(thin.greaterThan(strand), () => {
+                      strand.assign(thin);
+                      strandSlope.assign(outwards.mul(ripple(r.mul(420).add(j * 7)).sub(0.5).mul(1.6)));
+                      strandGlint.assign(0.02);
+                    });
+                  });
+                });
+                // Thrown past the tip: it lies along the arc.
+                const past = r.sub(w.outer).toVar();
+                If(past.greaterThan(-0.004).and(past.lessThan(0.018)).and(f.greaterThan(-0.01)).and(f.lessThan(1.01)), () => {
+                  const q = line(f, ROW.rim + j).toVar();
+                  const lump = ripple(f.mul(span * 74).add(j * 19)).mul(0.6).add(ripple(f.mul(span * 23).add(j * 5)).mul(0.4)).toVar();
+                  const inFan = f.smoothstep(-0.01, 0.01).mul(f.smoothstep(1.01, 0.99)).mul(q.x.smoothstep(1, 4));
+                  lay(past.sub(q.y.mul(1e-3)), q.x.mul(1e-3).mul(lump.mul(lump).mul(2).add(0.45)), blurred, outwards, onwards, lump, inFan as unknown as Node<'float'>, false);
+                });
+                // The rubber leaves water in fine arcs of uneven thickness.
+                If(band.greaterThan(0), () => {
+                  const lines = ripple(r.mul(850)).mul(0.6).add(ripple(r.mul(230).add(f.mul(1.5))).mul(0.6)).toVar();
+                  const fresh = age.mul(-4.5).exp().mul(0.6).add(0.03).mul(wet).mul(band).mul(lines.mul(0.9).add(0.4)).toVar();
+                  If(fresh.greaterThan(smearing), () => {
+                    smearing.assign(fresh);
+                    across.assign(outwards);
+                  });
                 });
               });
-              // Left where the blade turned round.
-              const beyondEnd = f.sub(1).mul(span).mul(r).toVar();
-              const beyondPark = f.negate().mul(span).mul(r).toVar();
-              for (const [d, row, sign] of [[beyondEnd, ROW.end, 1], [beyondPark, ROW.park, -1]] as const) {
-                If(d.greaterThan(-0.012).and(d.lessThan(0.034)), () => {
-                  const q = line(place, row + j).toVar();
-                  const lump = ripple(r.mul(83).add(row * 29 + j * 13)).toVar();
-                  lay(d.sub(q.y.mul(1e-3)), q.x.mul(1e-3).mul(lump.mul(lump).mul(1.4).add(0.6)), blurred, onwards.mul(sign) as unknown as Node<'vec2'>, outwards, lump, onBlade.mul(q.x.smoothstep(1, 4)) as unknown as Node<'float'>, false);
-                });
-              }
-              // The film behind the blade: thin arcs that break up within a second, and the lines of a nicked edge, which last.
-              const fray = ripple(f.mul(13).add(r.mul(260)).add(j * 71)).mul(0.75).add(0.25).toVar();
-              const film = age.mul(-2.4).exp().mul(ripple(r.mul(330).add(f.mul(1.6)).add(j * 57)).smoothstep(0.55, 1)).mul(fray).mul(0.6).toVar();
-              for (const n of NICKS[j]!) {
-                const off = place.sub(n).mul((w.outer - w.inner) / 0.0017).add(ripple(f.mul(31)).sub(0.5)).toVar();
-                film.assign(film.max(off.mul(off).negate().exp().mul(age.mul(-0.8).exp()).mul(ripple(f.mul(47).add(n * 90)).smoothstep(0.2, 0.7)).mul(1.5)));
-              }
-              film.mulAssign(band.mul(wet));
-              arcs.assign(arcs.max(film));
-              const thin = film.min(1).mul(0.6).toVar();
-              If(thin.greaterThan(strand), () => {
-                strand.assign(thin);
-                strandSlope.assign(outwards.mul(ripple(r.mul(420).add(j * 7)).sub(0.5).mul(1.6)));
-                strandGlint.assign(0.02);
-              });
-            });
-            // Thrown past the tip: it lies along the arc.
-            const past = r.sub(w.outer).toVar();
-            If(past.greaterThan(-0.004).and(past.lessThan(0.018)).and(f.greaterThan(-0.01)).and(f.lessThan(1.01)), () => {
-              const q = line(f, ROW.rim + j).toVar();
-              const lump = ripple(f.mul(span * 74).add(j * 19)).mul(0.6).add(ripple(f.mul(span * 23).add(j * 5)).mul(0.4)).toVar();
-              const inFan = f.smoothstep(-0.01, 0.01).mul(f.smoothstep(1.01, 0.99)).mul(q.x.smoothstep(1, 4));
-              lay(past.sub(q.y.mul(1e-3)), q.x.mul(1e-3).mul(lump.mul(lump).mul(2).add(0.45)), blurred, outwards, onwards, lump, inFan as unknown as Node<'float'>, false);
-            });
-            // The rubber leaves water in fine arcs of uneven thickness.
-            const lines = ripple(r.mul(850)).mul(0.6).add(ripple(r.mul(230).add(f.mul(1.5))).mul(0.6)).toVar();
-            const fresh = age.mul(-4.5).exp().mul(0.6).add(0.03).mul(wet).mul(band).mul(lines.mul(0.9).add(0.4)).toVar();
-            If(fresh.greaterThan(smearing), () => {
-              smearing.assign(fresh);
-              across.assign(p.div(r.max(0.01)));
             });
           }
         });
