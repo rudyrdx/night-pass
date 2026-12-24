@@ -12,6 +12,7 @@
     "lobby:playtest": "node tools/lobby/playtest.mjs",
     "lobby:conditions": "node --import tsx tools/lobby/conditions.mjs",
     "lobby:recovery": "node --import tsx tools/lobby/recovery.mjs",
+    "perf:check": "node tools/performance/check.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
