@@ -56,6 +56,34 @@ export class Biquad {
     return y;
   }
 
+  /**
+   * Four signals through a section each, in place: what `step` gives for every sample, to the bit. All four sections
+   * must have the same coefficients. The processor works on them side by side, where one signal has to wait for itself.
+   */
+  static four(sections: readonly Biquad[], signals: readonly Float64Array[], n: number): void {
+    const [p, q, r, s] = sections as [Biquad, Biquad, Biquad, Biquad];
+    const [w, x, y, z] = signals as [Float64Array, Float64Array, Float64Array, Float64Array];
+    const { b0, b1, b2, a1, a2 } = p;
+    let p1 = p.z1, p2 = p.z2, q1 = q.z1, q2 = q.z2, r1 = r.z1, r2 = r.z2, s1 = s.z1, s2 = s.z2;
+    for (let i = 0; i < n; i++) {
+      const pi = w[i]!, qi = x[i]!, ri = y[i]!, si = z[i]!;
+      const po = b0 * pi + p1, qo = b0 * qi + q1, ro = b0 * ri + r1, so = b0 * si + s1;
+      p1 = b1 * pi - a1 * po + p2;
+      q1 = b1 * qi - a1 * qo + q2;
+      r1 = b1 * ri - a1 * ro + r2;
+      s1 = b1 * si - a1 * so + s2;
+      p2 = b2 * pi - a2 * po;
+      q2 = b2 * qi - a2 * qo;
+      r2 = b2 * ri - a2 * ro;
+      s2 = b2 * si - a2 * so;
+      w[i] = po;
+      x[i] = qo;
+      y[i] = ro;
+      z[i] = so;
+    }
+    p.z1 = p1; p.z2 = p2; q.z1 = q1; q.z2 = q2; r.z1 = r1; r.z2 = r2; s.z1 = s1; s.z2 = s2;
+  }
+
   /** Magnitude of the response at f, linear. */
   magnitude(f: number, sampleRate: number): number {
     const w = (2 * Math.PI * f) / sampleRate;

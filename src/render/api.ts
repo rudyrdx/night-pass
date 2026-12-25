@@ -16,7 +16,8 @@
  *   6. OVERLAY NODES  builders from addOverlay(): windscreen water. May sample the image anywhere.
  *      An overlay that covers little of the picture may be blended over it in place instead, see OverlayPatch.
  *   7. FINISH  the `finish` stage returned by the effects builder: lens, exposure, tone curve, noise.
- *   8. sRGB encoding + output dithering to the canvas. Nobody else may do these two.
+ *   8. sRGB encoding + output dithering to the canvas. Nobody else may do these two, except a `finish` stage that
+ *      works in encoded levels anyway: it says so (`encoded`) and spares every pixel the way there and back.
  *
  * All colour before step 7 is LINEAR scene light in cd/m², unexposed (visual-spec section 0). All uv are 0..1 with y DOWN
  * (three's `uv()` in a full-screen pass, same as `screenUV`).
@@ -71,11 +72,17 @@ export interface FrameUniforms {
 export interface SceneNodes {
   /** Distance in front of the camera along the view axis, metres, positive. Empty sky returns camera.far. */
   viewDistance(uv?: Vec2Node): FloatNode;
+  /** 1 / viewDistance of one texel of `depth`: a straight line in what is stored there, so it costs no division. */
+  closeness(texel: Node<'ivec2'>): FloatNode;
   /**
    * How far the surface at `uv` moved across the image since the previous frame, in uv units:
    * it was at `uv - motion` one frame ago. Full frame interval: multiply by `u.shutter` for exposure.
    */
   motion(uv?: Vec2Node): Vec2Node;
+  /** The same for a place where nothing was drawn (`velocity.w` = 0): infinitely far away, it only moves because the camera turns. */
+  skyMotion(uv?: Vec2Node): Vec2Node;
+  /** Where `uv` lies in `depth` and `velocity`. */
+  texel(uv?: Vec2Node): Node<'ivec2'>;
   /** Raw textures, INTERNAL resolution, unfiltered. Prefer the two functions above. */
   depth: TextureNode;
   velocity: TextureNode;
@@ -117,6 +124,8 @@ export interface EffectStages {
    * already exposed and tone-mapped, NOT sRGB-encoded. Omit to use a plain fixed exposure and shoulder.
    */
   finish?: (inputs: EffectInputs) => Vec4Node;
+  /** True: `finish` ends in the levels a screen is sent, already sRGB-encoded. Step 8 then only dithers. */
+  encoded?: boolean;
 }
 
 /**

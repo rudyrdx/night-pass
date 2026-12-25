@@ -69,7 +69,7 @@ class Encoder {
 }
 const queue = {
   submit() { count('submit'); },
-  writeBuffer(_buffer, _at, data, from = 0, size) { count('writeBuffer'); count('bytes', (size ?? data.length ?? data.byteLength) * (data.BYTES_PER_ELEMENT ?? 1) - from); },
+  writeBuffer(_buffer, _at, data, from = 0, size) { count('writeBuffer'); count('bytes', (size ?? (data.length ?? data.byteLength) - from) * (data.BYTES_PER_ELEMENT ?? 1)); },
   writeTexture() { count('writeTexture'); },
   copyExternalImageToTexture() { count('copyImage'); },
   onSubmittedWorkDone: () => Promise.resolve(),

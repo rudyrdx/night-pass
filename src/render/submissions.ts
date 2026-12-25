@@ -172,10 +172,18 @@ export class Submissions {
   /** Whether anything drawn in a waiting pass reads this picture, or this attribute as vertices, index or storage. */
   private reads(texture?: Picture, attribute?: Attribute): boolean {
     if (this.waiting.length === 0) return false;
-    for (const object of this.drawn) {
+    const { drawn } = this;
+    // Counted loops: this goes through some 500 bindings a few times a frame.
+    for (let i = 0; i < drawn.length; i++) {
+      const object = drawn[i]!;
       if (attribute && (object.getIndex() === attribute || object.getVertexBuffers().includes(attribute))) return true;
-      for (const { bindings } of object.getBindings()) {
-        for (const binding of bindings) if (texture ? binding.texture === texture : binding.isStorageBuffer === true && binding.attribute === attribute) return true;
+      const groups = object.getBindings();
+      for (let g = 0; g < groups.length; g++) {
+        const { bindings } = groups[g]!;
+        for (let b = 0; b < bindings.length; b++) {
+          const binding = bindings[b]!;
+          if (texture ? binding.texture === texture : binding.isStorageBuffer === true && binding.attribute === attribute) return true;
+        }
       }
     }
     return false;
