@@ -7,6 +7,7 @@
 // Options: --maps, --drives, --query as in profile.mjs    --sizes low:1280x720,medium:1280x720    --mounts head,dash,bumper
 //          --settings '{"rain":1,"mist":1}'   game settings for all pictures (fieldOfView, rain, mist, ...)
 //          --run 16   frames in a row at each place, all of them compared
+//          --js       something to run in every page after the start; @file reads it from there
 //          --once     do not load A a second time, when it is known how far it is from itself
 // Exit code: 0 the same, 1 different, 2 could not run.
 import assert from 'node:assert/strict';
@@ -99,7 +100,7 @@ export function judge({ b, again }) {
 const inWords = ({ different, worst, most }, frames) => different ? `${different} of ${frames} frames, at most ${worst.channels} channels (${(100 * worst.share).toFixed(4)}%, ${(100 * worst.brighter).toFixed(0)}% of them brighter), by ${most} at most` : 'none';
 
 async function main() {
-  const o = options(process.argv.slice(2), { a: '', b: '', maps: MAPS.join(), sizes: 'low:1280x720,medium:1280x720', mounts: MOUNTS.join(), run: '16', settings: '', drives: '', query: '', out: '', json: '', wait: '10', once: false });
+  const o = options(process.argv.slice(2), { a: '', b: '', maps: MAPS.join(), sizes: 'low:1280x720,medium:1280x720', mounts: MOUNTS.join(), run: '16', settings: '', drives: '', query: '', out: '', json: '', wait: '10', once: false, js: '' });
   const results = [];
   const verdicts = new Set();
   await quietWindow('picture comparison', async (browser) => {
@@ -109,6 +110,8 @@ async function main() {
         const [quality, text] = spec.split(':'), size = sized(text), games = [];
         try {
           games.push(...await Promise.all((o.once ? [o.a, o.b] : [o.a, o.b, o.a]).map((build) => openBuild(browser, build, { map, quality, ...size, query: o.query }))));
+          const js = o.js.startsWith('@') ? fs.readFileSync(o.js.slice(1), 'utf8') : o.js;
+          if (js) for (const g of games) await g.page.evaluate((code) => { new Function(code)(); }, js);
           const lines = await compareViews(games, tape, { mounts: o.mounts.split(','), run: Number(o.run), settings: o.settings ? JSON.parse(o.settings) : null, folder: o.out, label: `${map}-${quality}`, size });
           for (const l of lines) {
             const verdict = judge(l);
