@@ -9,7 +9,7 @@
  * (metres), w = 1 where geometry was drawn.
  */
 import { BlendMode, MaterialBlending, Matrix4, Vector2 } from 'three/webgpu';
-import type { Material, MRTNode, Node, NodeBuilder, NodeMaterial, Object3D } from 'three/webgpu';
+import type { Material, MRTNode, Node, NodeBuilder, NodeMaterial, Object3D, WebGPURenderer } from 'three/webgpu';
 import { Fn, mrt, output, positionLocal, positionPrevious, positionView, renderGroup, uniform, vec4 } from 'three/tsl';
 
 interface ObjectMotion {
@@ -80,6 +80,32 @@ export function sceneOutputs(): MRTNode {
   outputs.setBlendMode('velocity', new BlendMode(MaterialBlending));
   outputs.setClearColor('velocity', 0x000000, 0);
   return outputs;
+}
+
+/**
+ * See-through things leave the motion behind them as it is: whatever blending they use, it adds 0 to 1 times what is
+ * there. Left to blend, the card still reads and writes the 8 bytes of motion of every pixel of mist, glow and glass to
+ * come to that. three cannot switch one target of a material off, so it is done where the pipeline is made: a pass
+ * into colour and motion whose motion would be blended does not write motion at all.
+ */
+export function leaveMotionAlone(renderer: WebGPURenderer): void {
+  const { device } = renderer.backend as unknown as { device: Record<'createRenderPipeline' | 'createRenderPipelineAsync', (d: Pipeline) => unknown> };
+  for (const name of ['createRenderPipeline', 'createRenderPipelineAsync'] as const) {
+    const make = device[name].bind(device);
+    device[name] = (descriptor) => {
+      const targets = descriptor.fragment?.targets;
+      // Both have the blending of the material: that is sceneOutputs() above and nothing else.
+      if (targets?.length === 2 && targets[1]!.blend && targets[1]!.blend === targets[0]!.blend) {
+        targets[1]!.blend = undefined;
+        targets[1]!.writeMask = 0;
+      }
+      return make(descriptor);
+    };
+  }
+}
+
+interface Pipeline {
+  fragment?: { targets: { blend?: object; writeMask?: number }[] };
 }
 
 const keep = mrt({ velocity: vec4(0) });

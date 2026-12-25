@@ -18,7 +18,7 @@ import {
   Vector3, Vector4, type Texture,
 } from 'three/webgpu';
 import {
-  attribute, dot, exp, float, Fn, If, max, mix, normalLocal, positionLocal, pow, reflect, renderGroup, smoothstep, step, texture, uniform, uniformArray,
+  attribute, dot, exp, float, Fn, If, max, mix, normalLocal, positionLocal, reflect, renderGroup, smoothstep, step, texture, uniform, uniformArray,
   uv, varying, vec2, vec3, vec4, frontFacing, select, wgslFn,
 } from 'three/tsl';
 import { ATLAS, GLOW } from './atlas';
@@ -293,6 +293,12 @@ const outsideGlow = (u: CabinUniforms) =>
 // Shared lighting
 // ---------------------------------------------------------------------------
 
+/** Schlick's fifth power, without a logarithm. */
+const fifth = (x: N): N => {
+  const x2 = x.mul(x).toVar();
+  return x2.mul(x2).mul(x);
+};
+
 interface SurfaceIn { p: N; n: N; v: N; albedo: N; rough: N; spec: N; outside: N }
 interface Windows { mask: N; drops: (p: N, d: N, wanted: N) => N }
 
@@ -324,7 +330,7 @@ function cabinLight(s: SurfaceIn, u: CabinUniforms, { mask, drops }: Windows, gl
           const dd = nh.mul(nh).mul(a2.sub(1)).add(1);
           const D = a2.div(dd.mul(dd).mul(Math.PI));
           const vis = float(0.5).div(mix(nl.mul(nv).mul(2), nl.add(nv), a).max(0.02));
-          const F = f0.add(float(1).sub(f0).mul(pow(vh.oneMinus(), 5)));
+          const F = f0.add(float(1).sub(f0).mul(fifth(vh.oneMinus().toVar())));
           out.addAssign(E.mul(albedo.div(Math.PI).add(D.mul(vis).mul(F).min(60))));
         });
       });
@@ -334,7 +340,7 @@ function cabinLight(s: SurfaceIn, u: CabinUniforms, { mask, drops }: Windows, gl
   // Headlit road and mist: a sheen by reflection, and a little diffuse light on what faces forward.
   const r = reflect(v.negate(), n).toVar();
   const blur = a.mul(0.8).toVar();
-  const Fenv = f0.add(max(rough.oneMinus(), f0).sub(f0).mul(pow(nv.oneMinus(), 5)));
+  const Fenv = f0.add(max(rough.oneMinus(), f0).sub(f0).mul(fifth(nv.oneMinus().toVar())));
   const ray = r.normalize().toVar();
   // Only what mirrors the view ahead sees any of it.
   const ahead = aheadOf(r, blur).greaterThan(0).toVar();
@@ -398,13 +404,13 @@ export function createMaterials(u: CabinUniforms, gains: number[], atlas: Textur
     const base = attribute('color', 'vec3') as N;
     const p = bodyPos.toVar();
     const v = u.eye.sub(p).toVar();
-    const dist = v.length();
     v.assign(v.normalize());
     const n0 = bodyNormal.normalize().mul(select(frontFacing, float(1), float(-1))).toVar();
-    // Grain fades out before it gets smaller than a pixel.
     const g = texture(grain, uv().mul(24)) as N;
     const wear = (texture(grain, uv().mul(1.7)) as N).z;
-    const bump = g.xy.sub(0.5).mul(surf.y).mul(0.36).mul(smoothstep(0.45, 1.1, dist).oneMinus().mul(0.8).add(0.2));
+    // The bump was meant to fade from 45 cm to 1.1 m away, before the grain gets smaller than a pixel. It never did: the
+    // distance was taken of the unit vector, so it was 1 everywhere. This is the strength the cabin has always had.
+    const bump = g.xy.sub(0.5).mul(surf.y).mul(0.36 * 0.2509786);
     const t1 = vec3(n0.y.abs(), n0.z.abs(), n0.x.abs()).cross(n0).normalize();
     const t2 = n0.cross(t1);
     const n = n0.add(t1.mul(bump.x)).add(t2.mul(bump.y)).normalize().toVar();
@@ -592,31 +598,35 @@ export function createMaterials(u: CabinUniforms, gains: number[], atlas: Textur
     // Hit the dash top, a level plane.
     const t = float(DASH_TOP - 0.002).sub(p.y).div(r.y.min(-0.05));
     const q = p.add(r.mul(t)).toVar();
-    const wear = (texture(grain, q.xz.mul(1.7)) as N).z;
-    // Dash top, the slot of the screen vents, and a folded ticket somebody left there.
-    const slot = box(q.z, -0.7, -0.682, 0.003).mul(box(q.x.abs(), 0.06, 0.5, 0.004));
-    const tk = vec2(q.x.sub(0.4).mul(0.94).add(q.z.add(0.6).mul(0.342)), q.z.add(0.6).mul(0.94).sub(q.x.sub(0.4).mul(0.342)));
-    const ticket = box(tk.x, -0.045, 0.045, 0.006).mul(box(tk.y, -0.03, 0.03, 0.006));
-    const albedo = mix(float(0.045).mul(wear.add(0.5)), float(0.2).add(wear.mul(0.1)), ticket).mul(slot.mul(0.8).oneMinus());
+    // Half of the glass mirrors the space above the dash, and that is dark.
     const on = box(q.z, -0.8, -0.42, 0.006).mul(box(q.x, -0.7, 0.7, 0.01)).toVar();
-    const E = u.mistGlow.mul(0.8).add(u.roadGlow.mul(0.12)).toVar();
-    for (let i = 0; i < LAMP_SLOTS; i++) {
-      const lp = u.lampPos.element(i), lc = u.lampCol.element(i).xyz;
-      If(lp.w.greaterThan(0), () => {
-        const to = lp.xyz.sub(q).toVar();
-        const d2 = dot(to, to).toVar();
-        const l = to.div(d2.sqrt()).toVar();
-        // Not all of the glass mirrors the dash.
-        const lit = on.mul(l.y).greaterThan(0).toVar();
-        const wet = drops(q, l, lit);
-        If(lit, () => {
-          E.addAssign(lc.mul(lp.w.div(d2)).mul(l.y.max(0)).mul(mask(q, l, float(0), wet)));
+    const light = vec3(0).toVar();
+    If(inBlock(select(on.greaterThan(0), float(1), float(0))).greaterThan(0), () => {
+      const wear = (texture(grain, q.xz.mul(1.7)) as N).z;
+      // Dash top, the slot of the screen vents, and a folded ticket somebody left there.
+      const slot = box(q.z, -0.7, -0.682, 0.003).mul(box(q.x.abs(), 0.06, 0.5, 0.004));
+      const tk = vec2(q.x.sub(0.4).mul(0.94).add(q.z.add(0.6).mul(0.342)), q.z.add(0.6).mul(0.94).sub(q.x.sub(0.4).mul(0.342)));
+      const ticket = box(tk.x, -0.045, 0.045, 0.006).mul(box(tk.y, -0.03, 0.03, 0.006));
+      const albedo = mix(float(0.045).mul(wear.add(0.5)), float(0.2).add(wear.mul(0.1)), ticket).mul(slot.mul(0.8).oneMinus());
+      const E = u.mistGlow.mul(0.8).add(u.roadGlow.mul(0.12)).toVar();
+      for (let i = 0; i < LAMP_SLOTS; i++) {
+        const lp = u.lampPos.element(i), lc = u.lampCol.element(i).xyz;
+        If(lp.w.greaterThan(0), () => {
+          const to = lp.xyz.sub(q).toVar();
+          const d2 = dot(to, to).toVar();
+          const l = to.div(d2.sqrt()).toVar();
+          const lit = on.mul(l.y).greaterThan(0).toVar();
+          const wet = drops(q, l, lit);
+          If(lit, () => {
+            E.addAssign(lc.mul(lp.w.div(d2)).mul(l.y.max(0)).mul(mask(q, l, float(0), wet)));
+          });
         });
-      });
-    }
-    const c = dot(v, n).abs();
-    const F = float(0.04).add(pow(c.oneMinus(), 5).mul(0.96)).mul(1.8);
-    return E.mul(albedo).div(Math.PI).mul(F).mul(on);
+      }
+      const c = dot(v, n).abs();
+      const F = float(0.04).add(fifth(c.oneMinus().toVar()).mul(0.96)).mul(1.8);
+      light.assign(E.mul(albedo).div(Math.PI).mul(F).mul(on));
+    });
+    return light;
   })() as N;
 
   // 5. Placeholder for the glass itself. Hidden until the weather module gives the meshes a real material.

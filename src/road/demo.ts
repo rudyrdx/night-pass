@@ -167,6 +167,9 @@ function place(dt: number): void {
   camera.quaternion.copy(q);
   camera.rotateY((num('yaw', 0) * Math.PI) / 180);
   camera.rotateX((num('pitch', -3) * Math.PI) / 180);
+  // The lights work part of the lamps out for the camera of the frame.
+  camera.position.toArray(frame.camera.position);
+  frame.camera.orientation = [camera.quaternion.x, camera.quaternion.y, camera.quaternion.z, camera.quaternion.w];
   spots.forEach((l, i) => {
     l.position.set(...(i ? h.right : h.left));
     l.target.position.set(l.position.x + h.direction[0] * 20, l.position.y + h.direction[1] * 20 - 1.6, l.position.z + h.direction[2] * 20);

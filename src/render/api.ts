@@ -14,8 +14,10 @@
  *      full resolution, no temporal filter, no motion blur. There is no depth buffer in this step: hide
  *      what is behind the scene with `nodes.viewDistance(screenUV)`. Unlit, transparent materials only.
  *   6. OVERLAY NODES  builders from addOverlay(): windscreen water. May sample the image anywhere.
+ *      An overlay that covers little of the picture may be blended over it in place instead, see OverlayPatch.
  *   7. FINISH  the `finish` stage returned by the effects builder: lens, exposure, tone curve, noise.
- *   8. sRGB encoding + output dithering to the canvas. Nobody else may do these two.
+ *   8. sRGB encoding + output dithering to the canvas. Nobody else may do these two, except a `finish` stage that
+ *      works in encoded levels anyway: it says so (`encoded`) and spares every pixel the way there and back.
  *
  * All colour before step 7 is LINEAR scene light in cd/m², unexposed (visual-spec section 0). All uv are 0..1 with y DOWN
  * (three's `uv()` in a full-screen pass, same as `screenUV`).
@@ -70,11 +72,17 @@ export interface FrameUniforms {
 export interface SceneNodes {
   /** Distance in front of the camera along the view axis, metres, positive. Empty sky returns camera.far. */
   viewDistance(uv?: Vec2Node): FloatNode;
+  /** 1 / viewDistance of one texel of `depth`: a straight line in what is stored there, so it costs no division. */
+  closeness(texel: Node<'ivec2'>): FloatNode;
   /**
    * How far the surface at `uv` moved across the image since the previous frame, in uv units:
    * it was at `uv - motion` one frame ago. Full frame interval: multiply by `u.shutter` for exposure.
    */
   motion(uv?: Vec2Node): Vec2Node;
+  /** The same for a place where nothing was drawn (`velocity.w` = 0): infinitely far away, it only moves because the camera turns. */
+  skyMotion(uv?: Vec2Node): Vec2Node;
+  /** Where `uv` lies in `depth` and `velocity`. */
+  texel(uv?: Vec2Node): Node<'ivec2'>;
   /** Raw textures, INTERNAL resolution, unfiltered. Prefer the two functions above. */
   depth: TextureNode;
   velocity: TextureNode;
@@ -93,6 +101,19 @@ export interface OverlayInputs extends SceneNodes {
   below: Vec4Node;
   /** Register cleanup for this build. Called when the renderer rebuilds or discards the overlay stage. */
   onDispose?(release: () => void): void;
+  /** Offer another way to draw this overlay. Only there while it is the only one. */
+  patch?(patch: OverlayPatch): void;
+}
+
+/**
+ * An overlay that at times covers only parts of the picture. Then it is blended over the picture where it stands, and
+ * the pass that copies the whole of it from one full-size target to another is left out.
+ */
+export interface OverlayPatch {
+  /** rgb = the new colour, a = how much of the old one it covers, 0..1. Must not read `color` or `below`; discard what stays as it is. */
+  node: Vec4Node;
+  /** Asked before the stage is drawn, every frame: draw it this way now? */
+  when(): boolean;
 }
 
 export interface EffectStages {
@@ -103,6 +124,8 @@ export interface EffectStages {
    * already exposed and tone-mapped, NOT sRGB-encoded. Omit to use a plain fixed exposure and shoulder.
    */
   finish?: (inputs: EffectInputs) => Vec4Node;
+  /** True: `finish` ends in the levels a screen is sent, already sRGB-encoded. Step 8 then only dithers. */
+  encoded?: boolean;
 }
 
 /**
@@ -198,7 +221,8 @@ export interface GameRenderer extends CoreGameRenderer {
  * - Opaque and alpha-tested materials need nothing: velocity is written for them, instancing included.
  *   Vertices moved by a shader over time (positionNode with time in it) smear unless you say where they were:
  *   Give the material's `userData.previousPositionNode` the local position one frame ago.
- * - Transparent materials with depthWrite false (mist, beams, halos) automatically keep the motion of
+ * - Transparent materials must have depthWrite false: once the first that reads the depth behind it is drawn, the
+ *   depth buffer is read-only for the rest of the scene pass. They (mist, beams, halos) automatically keep the motion of
  *   what is behind them. This is applied in warmup(); for materials added later, call
  *   `keepBackgroundMotion(material)` from this module. They cannot write motion of their own: it would be
  *   blended like their colour.

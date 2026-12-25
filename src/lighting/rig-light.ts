@@ -10,21 +10,60 @@
  * over the few lamps listed for the pixel's grid cell. The number of lights
  * the renderer sees never changes.
  */
-import { AnalyticLightNode, Light, LightingModel, Vector4, type Node, type NodeBuilder } from 'three/webgpu';
-import { Break, Fn, If, Loop, cameraViewMatrix, normalWorld, positionWorld, renderGroup, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
-import { forEachLamp, headlightIlluminanceFrom, headlights, lampAt, type HeadlightSide, type LampSample, type UniformVec4Array } from './shared';
+import { AnalyticLightNode, Light, LightingModel, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu';
+import { Break, Fn, If, Loop, cameraViewMatrix, normalWorld, positionView, positionWorld, renderGroup, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
+import type { Quat, Vec3 } from '../core/types';
+import { MAX_LAMPS, type LampField } from './lamps';
+import { forEachLamp, headlightIlluminanceFrom, headlights, lampSeen, lampTables, type HeadlightSide, type LampSample, type UniformVec4Array } from './shared';
 
 /** Lamps whose mirror image may lie on the wet road in front of the car. */
 export const MAX_REFLECTED = 8;
 
+const eight = (): UniformVec4Array => uniformArray(Array.from({ length: MAX_REFLECTED }, () => new Vector4()), 'vec4').setGroup(renderGroup) as unknown as UniformVec4Array;
+
 /** Internal: filled by the module's update(). x = lamp index, y = weight, z = 1 for a slot in use. */
 export const reflected = {
-  slots: uniformArray(Array.from({ length: MAX_REFLECTED }, () => new Vector4()), 'vec4').setGroup(renderGroup) as unknown as UniformVec4Array,
+  slots: eight(),
   count: uniform(0, 'int').setGroup(renderGroup),
+  /** The rows of the lamp table for these eight, the place in the camera's frame and the brightness of a blinking one worked in. */
+  place: eight(),
+  color: eight(),
+  shape: eight(),
+  /** Straight up, in the camera's frame. */
+  up: uniform(new Vector3(0, 1, 0)).setGroup(renderGroup),
   /** The same eight lamp indices again, four to a vector, -1 for an empty slot: for asking whether a lamp is one of them. */
   first: uniform(new Vector4(-1, -1, -1, -1)).setGroup(renderGroup),
   second: uniform(new Vector4(-1, -1, -1, -1)).setGroup(renderGroup),
 };
+
+/** After the slots have been filled: copies what the shader needs of each lamp, as this frame's camera sees it. */
+export function placeReflected(field: LampField, camera: { position: Vec3; orientation: Quat }): void {
+  const { data, lamps } = field;
+  const [px, py, pz] = camera.position;
+  const [qx, qy, qz, qw] = camera.orientation;
+  // Inverse rotation by the camera's quaternion.
+  const turn = (out: Vector3 | Vector4, x: number, y: number, z: number): void => {
+    const tx = 2 * (qz * y - qy * z), ty = 2 * (qx * z - qz * x), tz = 2 * (qy * x - qx * y);
+    out.x = x + qw * tx + (qz * ty - qy * tz);
+    out.y = y + qw * ty + (qx * tz - qz * tx);
+    out.z = z + qw * tz + (qy * tx - qx * ty);
+  };
+  turn(reflected.up.value, 0, 1, 0);
+  for (let k = 0; k < MAX_REFLECTED; k++) {
+    const slot = reflected.slots.array[k]!;
+    (k < 4 ? reflected.first : reflected.second).value.setComponent(k % 4, slot.z > 0 ? slot.x : -1);
+    if (slot.z <= 0) continue;
+    const i = slot.x;
+    const lamp = lamps[i]!;
+    const place = reflected.place.array[k]!;
+    turn(place, lamp.position[0] - px, lamp.position[1] - py, lamp.position[2] - pz);
+    place.w = data[i * 4 + 3]!;
+    const b = (MAX_LAMPS + i) * 4;
+    const lit = lampTables.blink.value.getComponent(lamp.blink);
+    reflected.color.array[k]!.set(data[b]! * lit, data[b + 1]! * lit, data[b + 2]! * lit, data[b + 3]!);
+    reflected.shape.array[k]!.fromArray(data, (MAX_LAMPS * 2 + i) * 4);
+  }
+}
 
 type V3 = Node<'vec3'>;
 
@@ -63,10 +102,13 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
     // Collected in variables of our own, because the shared ones may not be written inside a loop.
     const diffuse = vec3(0).toVar('rigDiffuse') as unknown as V3;
     const specular = vec3(0).toVar('rigSpecular') as unknown as V3;
-    const add = (toLight: V3, light: V3, into: { directDiffuse: V3; directSpecular: V3 }): void => {
-      const lightDirection = cameraViewMatrix.mul(vec4(toLight, 0)).xyz.normalize().toVar() as unknown as V3;
+    const addSeen = (lightDirection: V3, light: V3, into: { directDiffuse: V3; directSpecular: V3 }): void => {
       const lightColor = light.toVar() as unknown as V3;
       lightingModel.direct({ lightDirection, lightColor, lightNode: this, reflectedLight: into }, builder);
+    };
+    /** `towards`: unit world vector to the light. */
+    const add = (towards: V3, light: V3, into: { directDiffuse: V3; directSpecular: V3 }): void => {
+      addSeen(cameraViewMatrix.mul(vec4(towards, 0)).xyz.toVar() as unknown as V3, light, into);
     };
     const both = { directDiffuse: diffuse, directSpecular: specular };
     const p = positionWorld as unknown as V3;
@@ -83,7 +125,7 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
         const e = vec3(shade ? full.mul(shade) : full).toVar();
         If(e.y.greaterThan(1e-4), () => {
           const lamp = (side === 'left' ? headlights.leftPosition : headlights.rightPosition) as unknown as V3;
-          add(lamp.sub(p) as unknown as V3, e as unknown as V3, both);
+          add(lamp.sub(p).normalize() as unknown as V3, e as unknown as V3, both);
         });
       };
       headlamp('left');
@@ -106,12 +148,15 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
           });
           const slot = reflected.slots.element(i).toVar();
           If(slot.z.greaterThan(0), () => {
-            const lamp = lampAt(slot.x.toInt() as unknown as Node<'int'>, p);
+            // Worked out in the camera's frame, which is what the lighting model asks for.
+            const place = reflected.place.element(i).toVar() as unknown as Node<'vec4'>;
+            const toLamp = place.xyz.sub(positionView).toVar() as unknown as V3;
+            const lamp = lampSeen(toLamp, toLamp.dot(reflected.up) as unknown as Node<'float'>, place.w, reflected.color.element(i), reflected.shape.element(i));
             const here = reaches(lamp).toVar() as unknown as Node<'bool'>;
-            const near = here.select(lamp.lux, vec3(0)) as unknown as V3;
-            add(lamp.toLamp, lamp.unfaded.sub(lamp.lux).mul(slot.y).add(near) as unknown as V3, { directDiffuse: unused, directSpecular: specular });
+            const near = lamp.lux.mul(here.toFloat()) as unknown as V3;
+            addSeen(lamp.direction, lamp.unfaded.sub(lamp.lux).mul(slot.y).add(near) as unknown as V3, { directDiffuse: unused, directSpecular: specular });
             If(here, () => {
-              add(lamp.toLamp, lamp.lux, { directDiffuse: diffuse, directSpecular: unused });
+              addSeen(lamp.direction, lamp.lux, { directDiffuse: diffuse, directSpecular: unused });
             });
           });
         });
@@ -121,7 +166,7 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
         flat.and(reflected.first.equal(vec4(index)).any().or(reflected.second.equal(vec4(index)).any())) as unknown as Node<'bool'>;
       forEachLamp(p, (lamp) => {
         If(reaches(lamp), () => {
-          add(lamp.toLamp, lamp.lux, both);
+          add(lamp.direction, lamp.lux, both);
         });
       }, done);
     }, 'void')();

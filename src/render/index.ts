@@ -1,7 +1,8 @@
 /** Render module entry point. The contract is documented in ./api.ts. */
 import {
-  DepthTexture, FloatType, HalfFloatType, Matrix3, Matrix4, NoBlending, NodeMaterial, NoToneMapping, PerspectiveCamera, QuadMesh,
-  Quaternion, RenderTarget, Scene, SRGBColorSpace, Vector2, Vector3, WebGPURenderer,
+  CustomBlending, DepthTexture, FloatType, HalfFloatType, LinearSRGBColorSpace, Matrix3, Matrix4, NoBlending, NodeMaterial, NoToneMapping, OneFactor,
+  OneMinusSrcAlphaFactor, PerspectiveCamera, QuadMesh, Quaternion, RenderTarget, Scene, SrcAlphaFactor, SRGBColorSpace, Vector2, Vector3, WebGPURenderer,
+  ZeroFactor,
 } from 'three/webgpu';
 import type { Material, Mesh, Node, Object3D, TextureNode } from 'three/webgpu';
 import {
@@ -13,7 +14,7 @@ import type { SceneModule } from '../core/scene';
 import type { QualityLevel } from '../core/project';
 import type { FrameContext } from '../core/types';
 import type {
-  AddOptions, EffectInputs, EffectsBuilder, FrameUniforms, GameRenderer, OverlayBuilder, RendererOptions, RenderStats,
+  AddOptions, EffectInputs, EffectsBuilder, EffectStages, FrameUniforms, GameRenderer, OverlayBuilder, OverlayPatch, RendererOptions, RenderStats,
   SceneNodes, Vec2Node, Vec3Node, Vec4Node,
 } from './api';
 import { neutralFrame } from './neutralFrame';
@@ -22,7 +23,7 @@ import { takeShortcuts } from './shortcuts';
 import { Submissions } from './submissions';
 import { UniformSheets } from './uploads';
 import { JITTER, TemporalUpscaler } from './upscaler';
-import { beginMotionFrame, keepBackgroundMotion, sceneOutputs } from './velocity';
+import { beginMotionFrame, keepBackgroundMotion, leaveMotionAlone, sceneOutputs } from './velocity';
 
 export type * from './api';
 export { keepBackgroundMotion } from './velocity';
@@ -51,6 +52,14 @@ export async function createRenderer(canvas: HTMLCanvasElement, opts: RendererOp
 
 type StageKind = 'effects' | 'overlay' | 'finish';
 
+interface Stage {
+  quad: QuadMesh;
+  target: RenderTarget | null;
+  kind: StageKind;
+  /** Another way to draw it: over the picture before it, see OverlayPatch. */
+  patch?: { quad: QuadMesh; when(): boolean };
+}
+
 class Renderer implements GameRenderer {
   readonly scene = new Scene();
   readonly camera: PerspectiveCamera;
@@ -63,6 +72,8 @@ class Renderer implements GameRenderer {
   private readonly sceneTarget: RenderTarget;
   private readonly imageTarget = colorTarget('Effects image');
   private readonly overlayTarget = colorTarget('Overlay image');
+  /** The picture with the overlays: in the overlay target, or in the image target if they were drawn over it. */
+  private readonly overlaid = texture(this.overlayTarget.texture);
   private readonly mrt = sceneOutputs();
   private readonly u;
   private readonly exposure;
@@ -72,7 +83,7 @@ class Renderer implements GameRenderer {
   private effects: EffectsBuilder | null = null;
   private overlays: OverlayBuilder[] = [];
   private readonly overlayDisposers: Array<() => void> = [];
-  private stages: { quad: QuadMesh; target: RenderTarget | null; kind: StageKind }[] = [];
+  private stages: Stage[] = [];
   private stale = true;
 
   private scaleValue: number;
@@ -84,6 +95,8 @@ class Renderer implements GameRenderer {
   private frameNumber = 0;
   private cutPending = true;
   private restart = true;
+  /** Warming up: whatever has two ways to be drawn is drawn both ways, so that neither has to be compiled later. */
+  private warming = false;
   private readonly lastView = new Matrix4();
   private readonly lastProjection = new Vector2(1, 1);
   private readonly projection = new Matrix4();
@@ -113,6 +126,7 @@ class Renderer implements GameRenderer {
     three.highPrecision = true;
     three.setClearColor(0x000000, 1);
     this.gpu = new GpuClock(three);
+    leaveMotionAlone(three);
 
     // Attachment names must match the names in the MRT. (three's pass() is not used: any node that reads
     // its textures would make it draw the scene a second time.)
@@ -130,23 +144,27 @@ class Renderer implements GameRenderer {
     const { u, turnNode, project, lastProject } = frameUniforms();
     this.u = { ...u, turnNode, project, lastProject };
 
-    const texel = (at?: Vec2Node) => ivec2((at ?? uv()).mul(u.renderSize).clamp(vec2(0), u.renderSize.sub(1)));
+    const texel = (at?: Vec2Node) => ivec2((at ?? uv()).mul(u.renderSize).clamp(vec2(0), u.renderSize.sub(1))) as Node<'ivec2'>;
+    /** How far a point infinitely far away moved, in NDC. */
+    const sky = (where: Vec2Node) => {
+      const ndc = vec2(where.x.mul(2).sub(1), where.y.mul(2).sub(1).negate()).toConst();
+      const before = turnNode.mul(vec3(ndc.div(project), -1)).toConst();
+      return ndc.sub(before.xy.mul(lastProject).div(before.z.negate().max(1e-3)));
+    };
     this.nodes = {
-      depth, velocity, u: u as unknown as FrameUniforms,
+      depth, velocity, texel, u: u as unknown as FrameUniforms,
       viewDistance: (at) => {
         // Reversed depth: 1 at the near plane, 0 at the far plane.
         const d = depth.load(texel(at)).r;
         return near.mul(far).div(far.sub(near).mul(d).add(near)) as Node<'float'>;
       },
+      closeness: (at) => depth.load(at).r.mul(far.sub(near).div(near.mul(far))).add(far.reciprocal()) as Node<'float'>,
       motion: (at) => {
         const where = (at ?? uv()).toConst();
         const v = velocity.load(texel(where)).toConst();
-        // Nothing drawn here: the point is infinitely far away and only moves because the camera turns.
-        const ndc = vec2(where.x.mul(2).sub(1), where.y.mul(2).sub(1).negate()).toConst();
-        const before = turnNode.mul(vec3(ndc.div(project), -1)).toConst();
-        const sky = ndc.sub(before.xy.mul(lastProject).div(before.z.negate().max(1e-3)));
-        return v.w.greaterThan(0.5).select(v.xy, sky).mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node;
+        return v.w.greaterThan(0.5).select(v.xy, sky(where)).mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node;
       },
+      skyMotion: (at) => sky((at ?? uv()).toConst()).mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node,
     };
 
     this.upscaler = new TemporalUpscaler(color, this.nodes);
@@ -247,12 +265,14 @@ class Renderer implements GameRenderer {
         await overlayReady;
       }
       // Full-screen passes and whatever compileAsync cannot see (nodes with their own passes) compile here.
+      this.warming = true;
       for (let i = 0; i < 4; i++) {
         this.render(frame);
         await this.gpuIdle();
         onProgress?.(90 + i * 3, 100);
       }
     } finally {
+      this.warming = false;
       restore();
     }
     for (let i = 0; i < 2; i++) this.render(frame);
@@ -312,7 +332,20 @@ class Renderer implements GameRenderer {
 
     for (const stage of this.stages) {
       gpu.begin(stage.kind);
-      if (stage.target !== null) {
+      const { patch } = stage;
+      const inPlace = patch !== undefined && patch.when();
+      if (inPlace || (patch !== undefined && this.warming)) {
+        three.setRenderTarget(this.imageTarget);
+        three.autoClear = false;
+        patch.quad.render(three);
+        three.autoClear = true;
+        three.setRenderTarget(null);
+      }
+      // Where the next stage finds the picture.
+      if (patch !== undefined) this.overlaid.value = (inPlace ? this.imageTarget : this.overlayTarget).texture;
+      if (inPlace && !this.warming) {
+        // Nothing to copy.
+      } else if (stage.target !== null) {
         three.setRenderTarget(stage.target);
         stage.quad.render(three);
         if (stage.kind === 'effects' && this.hasOverlayObjects) {
@@ -458,9 +491,9 @@ class Renderer implements GameRenderer {
     const inputs = (): EffectInputs => ({ ...this.nodes, color });
 
     const made = this.effects?.(inputs()) ?? null;
-    const { image, finish } = made === null ? {} as { image?: Vec4Node; finish?: undefined }
-      : 'isNode' in made ? { image: made as Vec4Node, finish: undefined }
-        : (made as { image?: Vec4Node; finish?: (i: EffectInputs) => Vec4Node });
+    const { image, finish, encoded } = made === null ? {} as EffectStages
+      : 'isNode' in made ? { image: made as Vec4Node } as EffectStages
+        : made as EffectStages;
 
     if (image || this.hasOverlayObjects) {
       this.stage('effects', image ?? color, this.imageTarget);
@@ -469,15 +502,21 @@ class Renderer implements GameRenderer {
     if (this.overlays.length > 0) {
       let below = color as unknown as Vec4Node;
       const onDispose = (release: () => void) => { this.overlayDisposers.push(release); };
-      for (const build of this.overlays) below = build({ ...inputs(), below, onDispose });
-      this.stage('overlay', vec4(below.rgb, 1), this.overlayTarget);
-      color = texture(this.overlayTarget.texture);
+      const offers: OverlayPatch[] = [];
+      // Two overlays need each other's result, and without effects the picture is the upscaler's own history.
+      const patch = this.overlays.length === 1 && color !== this.upscaler.color ? (p: OverlayPatch) => { offers.push(p); } : undefined;
+      for (const build of this.overlays) below = build({ ...inputs(), below, onDispose, patch });
+      const stage = this.stage('overlay', vec4(below.rgb, 1), this.overlayTarget);
+      if (offers[0]) stage.patch = { quad: patchQuad(offers[0].node), when: offers[0].when };
+      this.overlaid.value = this.overlayTarget.texture;
+      color = this.overlaid;
     }
     const display = finish ? finish(inputs()) : plainFinish(color.rgb.mul(this.exposure));
-    this.stage('finish', renderOutput(vec4(display.rgb.clamp(0, 1) as Vec3Node, 1), NoToneMapping, SRGBColorSpace, true), null);
+    const space = finish && encoded ? LinearSRGBColorSpace : SRGBColorSpace; // the working space: no conversion
+    this.stage('finish', renderOutput(vec4(display.rgb.clamp(0, 1) as Vec3Node, 1), NoToneMapping, space, true), null);
   }
 
-  private stage(kind: StageKind, node: Node, target: RenderTarget | null): void {
+  private stage(kind: StageKind, node: Node, target: RenderTarget | null): Stage {
     const material = new NodeMaterial();
     material.name = `Render ${kind}`;
     material.blending = NoBlending;
@@ -486,11 +525,13 @@ class Renderer implements GameRenderer {
     material.fragmentNode = node as Vec4Node;
     const quad = new QuadMesh(material);
     quad.name = material.name;
-    this.stages.push({ quad, target, kind });
+    const stage: Stage = { quad, target, kind };
+    this.stages.push(stage);
+    return stage;
   }
 
   private clearStages(): void {
-    for (const s of this.stages) (s.quad.material as NodeMaterial).dispose();
+    for (const { quad, patch } of this.stages) for (const q of [quad, patch?.quad]) (q?.material as NodeMaterial | undefined)?.dispose();
     this.stages = [];
     for (const release of this.overlayDisposers) release();
     this.overlayDisposers.length = 0;
@@ -498,7 +539,12 @@ class Renderer implements GameRenderer {
 
   private markTransparent(root: Object3D): void {
     root.traverse((o) => {
-      for (const m of materialsOf(o)) if (m.transparent && !m.depthWrite) keepBackgroundMotion(m);
+      for (const m of materialsOf(o)) {
+        if (!m.transparent) continue;
+        // They read the depth buffer while they are drawn into the same pass (src/lighting/behind.ts).
+        if (m.depthWrite) throw new Error(`Material "${m.name || m.type}" is see-through and writes depth. Set depthWrite = false.`);
+        keepBackgroundMotion(m);
+      }
     });
   }
 
@@ -534,6 +580,24 @@ function colorTarget(name: string): RenderTarget {
   const t = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
   t.texture.name = name;
   return t;
+}
+
+/** Draws a node over what is there: its alpha is how much it covers. */
+function patchQuad(node: Vec4Node): QuadMesh {
+  const material = new NodeMaterial();
+  material.name = 'Render overlay in place';
+  material.transparent = true;
+  material.blending = CustomBlending;
+  material.blendSrc = SrcAlphaFactor;
+  material.blendDst = OneMinusSrcAlphaFactor;
+  material.blendSrcAlpha = ZeroFactor;
+  material.blendDstAlpha = OneFactor;
+  material.depthTest = false;
+  material.depthWrite = false;
+  material.fragmentNode = node;
+  const quad = new QuadMesh(material);
+  quad.name = material.name;
+  return quad;
 }
 
 function clampScale(s: number): number {

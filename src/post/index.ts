@@ -85,6 +85,7 @@ export function createBodycamEffects(opts: BodycamOptions = {}): BodycamEffects 
           finish = createFinishStage(final, lightNodes, noise, u);
           return finish.node;
         },
+        encoded: true,
       };
     },
     update(frame) {

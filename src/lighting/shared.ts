@@ -34,7 +34,6 @@ import {
   Color,
   DataTexture,
   DataUtils,
-  DepthTexture,
   FloatType,
   HalfFloatType,
   LinearFilter,
@@ -47,11 +46,12 @@ import {
   type Node,
 } from 'three/webgpu';
 import {
-  Break, Fn, If, Loop, cameraFar, cameraNear, float, int, ivec2, mix, perspectiveDepthToViewZ, renderGroup, screenUV, texture, textureLoad, uniform,
-  uniformArray, vec2, vec3, vec4, viewportDepthTexture,
+  Break, Fn, If, Loop, cameraFar, cameraNear, float, int, ivec2, mix, perspectiveDepthToViewZ, renderGroup, step, texture, textureLoad, uniform,
+  uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
 import { computeHeadlights, createHeadlightState } from '../core/headlights';
 import type { HeadlightState, Pose, VehicleInfo } from '../core/types';
+import { depthBehind } from './behind';
 import { CELL_LAMPS, CELL_TEXELS, GRID, LAMP_ROWS, MAX_LAMPS } from './lamps';
 import { buildPattern, PATTERN_HEIGHT, PATTERN_K_H, PATTERN_K_V, PATTERN_WIDTH } from './pattern';
 
@@ -213,8 +213,10 @@ export const lampTables = {
 
 /** Brightness right now of the light whose colour row (row 1 of the table) is `row`. */
 export const lampLevel = (row: Node<'vec4'>): Node<'float'> => {
-  const { blink } = lampTables;
-  return row.w.lessThan(1).select(blink.x, row.w.lessThan(2).select(blink.y, blink.z)) as unknown as Node<'float'>;
+  // One of the three, picked by weights of 0 and 1: a choice would become two branches for every lamp of every pixel.
+  const blinks = step(1, row.w).toVar() as unknown as Node<'float'>;
+  const second = step(2, row.w).toVar() as unknown as Node<'float'>;
+  return lampTables.blink.dot(vec3(blinks.oneMinus(), blinks.sub(second), second)) as unknown as Node<'float'>;
 };
 
 /**
@@ -261,29 +263,49 @@ export interface UniformVec4Array {
 }
 
 export interface LampSample {
-  /** World vector from the point to the lamp, not normalised. */
+  /** World vector from the point to the lamp, not normalised, and the same with length 1. */
   toLamp: Node<'vec3'>;
+  direction: Node<'vec3'>;
   /** Lux per channel arriving at the point on a surface facing the lamp, faded to 0 at the lamp's range. */
   lux: Node<'vec3'>;
   /** The same without the range fade. */
   unfaded: Node<'vec3'>;
 }
 
+/** The curve of smoothstep() for a share that is already 0 at one edge and 1 at the other. */
+const eased = (share: Node): Node<'float'> => {
+  const t = (share as Node<'float'>).clamp().toVar();
+  return t.mul(t).mul(float(3).sub(t.mul(2))) as unknown as Node<'float'>;
+};
+
 /** Reads lamp number `index` (0-based) as seen from `worldPosition`. */
 export function lampAt(index: Node<'int'>, worldPosition: Node<'vec3'>): LampSample {
-  const a = textureLoad(lampData, ivec2(index, 0)).toVar();
-  const b = textureLoad(lampData, ivec2(index, 1)).toVar();
-  const c = textureLoad(lampData, ivec2(index, 2)).toVar();
-  const toLamp = a.xyz.sub(worldPosition).toVar();
+  const a = textureLoad(lampData, ivec2(index, 0)).toVar() as unknown as Node<'vec4'>;
+  const b = textureLoad(lampData, ivec2(index, 1)).toVar() as unknown as Node<'vec4'>;
+  const c = textureLoad(lampData, ivec2(index, 2)).toVar() as unknown as Node<'vec4'>;
+  const toLamp = a.xyz.sub(worldPosition).toVar() as unknown as Node<'vec3'>;
+  return lampSeen(toLamp, toLamp.y, a.w, b, c, lampLevel(b));
+}
+
+/**
+ * The light of one lamp at a point. `toLamp` in any frame, `above` = metres the lamp hangs above the point. The rest is
+ * its row of the table (see LampField.data): `reach` = 1 / range^2, `color` = rgb and light above the horizontal,
+ * `shape`. `level` = its brightness right now, if `color` does not hold it already.
+ */
+export function lampSeen(toLamp: Node<'vec3'>, above: Node<'float'>, reach: Node<'float'>, color: Node<'vec4'>, shape: Node<'vec4'>, level?: Node<'float'>): LampSample {
   const d2 = toLamp.dot(toLamp).toVar();
-  const cosDown = toLamp.y.div(d2.sqrt().max(1e-3)).toVar();
-  const beam = cosDown.smoothstep(c.x, c.y).mul(mix(float(1), c.z, cosDown.smoothstep(0.5, 1.0))).max(b.w.fract());
-  const below = toLamp.y.negate().smoothstep(c.w.mul(0.5), c.w).oneMinus();
-  const t = d2.div(a.w.mul(a.w)).toVar();
+  const closeness = d2.max(1e-6).inverseSqrt().toVar();
+  const cosDown = above.mul(closeness).toVar();
+  // The table holds the slopes of these steps, so that nothing is divided here.
+  const beam = eased(cosDown.sub(shape.x).mul(shape.y)).mul(mix(float(1), shape.z, eased(cosDown.mul(2).sub(1)))).max(color.w.fract());
+  const below = eased(above.negate().mul(shape.w).sub(1)).oneMinus();
+  const t = d2.mul(reach).toVar();
   const window = t.mul(t).oneMinus().clamp();
-  const unfaded = b.rgb.mul(beam.mul(below).mul(lampLevel(b as unknown as Node<'vec4'>)).div(d2.add(0.1)));
+  const strength = beam.mul(below);
+  const unfaded = color.rgb.mul((level ? strength.mul(level) : strength).div(d2.add(0.1)));
   return {
-    toLamp: toLamp as unknown as Node<'vec3'>,
+    toLamp,
+    direction: toLamp.mul(closeness).toVar() as unknown as Node<'vec3'>,
     lux: unfaded.mul(window.mul(window)) as unknown as Node<'vec3'>,
     unfaded: unfaded as unknown as Node<'vec3'>,
   };
@@ -333,24 +355,11 @@ export const lampIlluminance = /*@__PURE__*/ Fn(([worldPosition]: [Node<'vec3'>]
 // ---------------------------------------------------------------------------
 
 /**
- * three's own shared depth copy is a 24-bit texture, which cannot receive the
- * 32-bit float depth that a reversed depth buffer uses (three logs an error and
- * copies nothing). So: one float copy, made once per frame, shared by everyone.
- */
-const depthCopy = new DepthTexture(1, 1);
-depthCopy.type = FloatType;
-depthCopy.name = 'scene depth copy (transparent materials)';
-
-/**
  * Metres along the view axis to the nearest OPAQUE surface behind this pixel.
  * Only for transparent materials in the scene pass, in the fragment stage, with
  * a renderer created with reversedDepthBuffer: true.
  */
-export const surfaceDistance = perspectiveDepthToViewZ(
-  (viewportDepthTexture as unknown as (uv: Node, level: null, copy: DepthTexture) => Node<'vec4'>)(screenUV, null, depthCopy).r,
-  cameraNear,
-  cameraFar,
-).negate() as unknown as Node<'float'>;
+export const surfaceDistance = perspectiveDepthToViewZ(depthBehind, cameraNear, cameraFar).negate() as unknown as Node<'float'>;
 
 // ---------------------------------------------------------------------------
 // Moving the headlights (CPU side)
