@@ -4,7 +4,12 @@ import type { EffectInputs } from '../render/api';
 import type { LightNodes } from './light';
 import type { PostUniforms } from './uniforms';
 import { everywhere } from './passes';
-import { TILES_X, TILES_Y, motionLengths } from './tiles';
+import { TILES_X, TILES_Y, createTiles, motionLengths } from './tiles';
+
+export interface MotionStage {
+  node: Node<'vec4'>;
+  dispose(): void;
+}
 
 /**
  * Motion blur along the fastest motion nearby (after McGuire 2012 / Guertin 2014).
@@ -15,11 +20,12 @@ import { TILES_X, TILES_Y, motionLengths } from './tiles';
  * On a still surface a refused tap counts as the surface itself, which keeps the amount of light
  * right; on a moving one it is left out, or a sharp copy of the wall would shine through its own smear.
  */
-export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: PostUniforms, taps: number): Node<'vec4'> {
+export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: PostUniforms, taps: number): MotionStage {
+  const { fastest, dispose } = createTiles(inputs, u);
   const tiles = vec2(TILES_X, TILES_Y);
   const { pxLength, reachesAt, limit } = motionLengths(inputs, u);
 
-  return Fn(() => {
+  const node = Fn(() => {
     const p = uv().toVar();
     const centre = max(inputs.color.sample(p).rgb, vec3(0)).toVar();
     const result = centre.toVar();
@@ -31,7 +37,7 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
     const n2 = hash(seed.add(977));
     const tileUv = p.add(vec2(n1, n2).sub(0.5).mul(0.6).div(tiles)).clamp(0, 0.9999);
 
-    const nearby = light.fastest.load(ivec2(tileUv.mul(tiles)) as Node<'ivec2'>).toVar();
+    const nearby = fastest.load(ivec2(tileUv.mul(tiles)) as Node<'ivec2'>).toVar();
     const vn = nearby.xy;
     const ln = nearby.z;
 
@@ -96,4 +102,6 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
 
     return vec4(result, 1);
   })() as Node<'vec4'>;
+
+  return { node, dispose };
 }

@@ -1,6 +1,7 @@
 import type { DataTexture, Node, TextureNode } from 'three/webgpu';
 import { Fn, If, exp2, hash, int, ivec2, log2, luminance, max, min, mix, smoothstep, sqrt, sRGBTransferOETF, tanh, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { EffectInputs } from '../render/api';
+import { createHaze } from './haze';
 import type { LightNodes } from './light';
 import { NOISE_SIGMA, NOISE_SIZE } from './noise';
 import { createTape } from './tape';
@@ -24,6 +25,7 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
   const noiseNode = texture(noise);
   const color: TextureNode = inputs.color;
   const tape = createTape(inputs, light, noiseNode, u);
+  const haze = createHaze(inputs, u);
 
   // --- THE SAME ALL OVER THE PICTURE (see `everywhere`)
   const camera = everywhere(Fn(() => {
@@ -114,7 +116,7 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
     picture.mulAssign(u.core.add(u.wide).oneMinus());
     picture.addAssign(quarter.mul(u.core));
     // The part that wet glass and air scatter lies behind the cabin.
-    const pane = smooth(light.haze, source).toVar(); // r: seen through the glass, g: thickness of the film
+    const pane = smooth(haze.map, source).toVar(); // r: seen through the glass, g: thickness of the film
     const scattered = smooth(light.halos, source).toVar();
     picture.addAssign(scattered.mul(p.cabinClear.mul(pane.r.oneMinus()).oneMinus()));
 
@@ -167,6 +169,7 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
     node,
     dispose() {
       tape.dispose();
+      haze.dispose();
     },
   };
 

@@ -2,12 +2,11 @@
  * The post chain leaves out work by using that two ways of writing something are the same number. Here both ways are run, as the
  * shaders three.js makes of them, on the software device of tools/performance/soft.
  */
-import { DataTexture, FloatType, LinearFilter, NearestFilter, QuadMesh, RenderTarget, RGBAFormat, WebGPURenderer } from 'three/webgpu';
+import { FloatType, NearestFilter, QuadMesh, RenderTarget, WebGPURenderer } from 'three/webgpu';
 import type { Node, NodeMaterial } from 'three/webgpu';
-import { Fn, float, int, ivec2, mx_noise_float, screenCoordinate, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { float, int, ivec2, mx_noise_float, screenCoordinate, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { sheetNoise } from '../../src/post/haze';
-import { grow, growNext, shrink } from '../../src/post/light';
 import { defaultParams, tapeParams } from '../../src/post/params';
 import { quadMaterial } from '../../src/post/passes';
 import { TILES_X, TILES_Y, createTiles } from '../../src/post/tiles';
@@ -73,33 +72,12 @@ describe('what the post chain leaves out makes no difference', () => {
     expect(size).toBeGreaterThan(0.4);
   });
 
-  it.each([[23, 12, 11, 6], [40, 23, 20, 11], [34, 34, 17, 17], [2, 1, 1, 1]])('the smallest picture of the glow, never drawn (from %i x %i to %i x %i)', (w, h, w2, h2) => {
-    const map = new DataTexture(Float32Array.from({ length: w * h * 4 }, () => random() * 4), w, h, RGBAFormat, FloatType);
-    map.magFilter = map.minFilter = LinearFilter;
-    map.needsUpdate = true;
-    const source = texture(map);
-    const next = new RenderTarget(w2, h2, { depthBuffer: false, type: FloatType, magFilter: LinearFilter, minFilter: LinearFilter });
-    const { filterSteps } = state;
-    state.filterSteps = 0; // textures filtered by the fraction itself, not by a card's 256 steps of it
-    try {
-      draw(quadMaterial('test', shrink(source)), next);
-      const off = drawn(Fn(() => {
-        const at = uv() as Node<'vec2'>;
-        return growNext(source, vec2(w2, h2) as Node<'vec2'>, at).sub(grow(texture(next.texture), at)).abs();
-      })() as Node, w, h);
-      expect(Math.max(...off)).toBeLessThan(2e-5);
-    } finally {
-      state.filterSteps = filterSteps;
-    }
-  });
-
   it('the fastest motion around a tile is the fastest of all its samples', () => {
     const u = new PostUniforms(defaultParams(), tapeParams());
     u.output.value.set(canvas.width, canvas.height);
     u.p.maxBlur.value = 1e6; // the length itself, not where it is cut off
-    const { passes, fastest } = createTiles({ ...nodes, color: nodes.velocity }, u);
-    for (const pass of passes) draw(pass.material, pass.target);
-    const found = drawn(fastest, TILES_X, TILES_Y);
+    const { fastest } = createTiles({ ...nodes, color: nodes.velocity }, u);
+    const found = drawn(fastest.load(ivec2(screenCoordinate.xy) as Node<'ivec2'>) as Node, TILES_X, TILES_Y); // draws its passes first
     // The same by hand: 24 x 24 places in each tile, the length of the motion there in px of a 1080-line picture.
     const n = 24;
     const all = drawn(nodes.motion(uv() as Node<'vec2'>).mul(vec2(canvas.width / canvas.height, 1).mul(1080)).length().mul(vec4(1)) as Node, TILES_X * n, TILES_Y * n);

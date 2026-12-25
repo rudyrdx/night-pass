@@ -9,7 +9,7 @@ import { Fn, safeHalfFloat, texture, uv, vec4 } from 'three/tsl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultParams, tapeParams } from '../../src/post/params';
 import { quadMaterial } from '../../src/post/passes';
-import { TILES_X, TILES_Y, createTiles, motionLengths } from '../../src/post/tiles';
+import { createTiles, motionLengths } from '../../src/post/tiles';
 import { PostUniforms } from '../../src/post/uniforms';
 import { createRenderer, neutralFrame } from '../../src/render';
 import type { GameRenderer } from '../../src/render/api';
@@ -107,8 +107,7 @@ describe.each([['keeps', true], ['drops', false]])('on a card whose min() and ma
       const u = new PostUniforms(defaultParams(), tapeParams());
       u.output.value.set(WIDTH, HEIGHT);
       const tiles = createTiles({ ...r.nodes, color: r.nodes.velocity }, u);
-      for (const pass of tiles.passes) drawn(r.renderer, pass.material, pass.target);
-      return drawn(r.renderer, quadMaterial('test', tiles.fastest), floats(TILES_X, TILES_Y));
+      return tiles.passes.map((pass) => drawn(r.renderer, pass.material, pass.target)).at(-1)!;
     };
     // Standing still instead of broken: neither may win against the wall.
     expect(await fastest(NaN)).toEqual(await fastest(0));

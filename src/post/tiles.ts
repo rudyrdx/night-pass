@@ -1,10 +1,10 @@
-import type { Node, NodeMaterial, RenderTarget } from 'three/webgpu';
+import type { Node, NodeMaterial, RenderTarget, TextureNode } from 'three/webgpu';
 import { Fn, If, float, ivec2, length, max, min, texture, uv, vec2, vec4 } from 'three/tsl';
 import type { EffectInputs } from '../render/api';
-import { everywhere, quadMaterial, smallTarget } from './passes';
+import { SidePasses, everywhere, quadMaterial, smallTarget } from './passes';
 import type { PostUniforms } from './uniforms';
 
-/** The picture is searched for its fastest motion in this many tiles. The light meter looks at as many fields. */
+/** The picture is searched for its fastest motion in this many tiles. */
 export const TILES_X = 48;
 export const TILES_Y = 27;
 /** Texels looked at per tile and axis. Dense enough not to miss a lamp a few pixels wide. */
@@ -51,18 +51,18 @@ export function motionLengths(inputs: EffectInputs, u: PostUniforms) {
 }
 
 export interface Tiles {
-  /** To be drawn first, in this order: the fastest motion in each row of texels of every tile, then in every tile. */
-  passes: { material: NodeMaterial; target: RenderTarget }[];
   /**
-   * For a picture of TILES_X x TILES_Y: the smear that the largest motion in this tile and the eight around it leaves in one exposure,
+   * A picture of TILES_X x TILES_Y: the smear that the largest motion in this tile and the eight around it leaves in one exposure,
    * uv in xy, and its length, px, in z.
    */
-  fastest: Node<'vec4'>;
+  fastest: TextureNode;
+  /** The passes that make it, in order: each row of texels of every tile, every tile, every tile and its neighbours. */
+  passes: { material: NodeMaterial; target: RenderTarget }[];
+  dispose(): void;
 }
 
 /**
- * The fastest motion around every tile. Each row of every tile is reduced in parallel, then its rows; the winner among nine tiles is
- * found in a pass that does other work of the same size as well (light.ts).
+ * The fastest motion around every tile. Each row of every tile is reduced in parallel, then its rows, in the original scan order.
  */
 export function createTiles(inputs: EffectInputs, u: PostUniforms): Tiles {
   // Preserve full precision until the winning vector is known.
@@ -111,18 +111,32 @@ export function createTiles(inputs: EffectInputs, u: PostUniforms): Tiles {
   );
 
   const tileNode = texture(tile.texture);
-  const fastest = Fn(() => {
-    const here = uv().mul(tiles).floor().toVar();
-    const best = vec4(0).toVar();
-    for (let y = -1; y <= 1; y++) {
-      for (let x = -1; x <= 1; x++) {
-        const v = tileNode.load(ivec2(here.add(vec2(x, y)).clamp(vec2(0), tiles.sub(1))) as Node<'ivec2'>).toVar();
-        best.assign(v.z.greaterThan(best.z).select(v, best));
+  // In 32-bit floats: every pixel of the screen reads its smear from here as it is.
+  const near = smallTarget('motion around tiles', { nearest: true, float32: true });
+  near.setSize(TILES_X, TILES_Y);
+  const nearMaterial = quadMaterial(
+    'motion_near',
+    Fn(() => {
+      const here = uv().mul(tiles).floor().toVar();
+      const best = vec4(0).toVar();
+      for (let y = -1; y <= 1; y++) {
+        for (let x = -1; x <= 1; x++) {
+          const v = tileNode.load(ivec2(here.add(vec2(x, y)).clamp(vec2(0), tiles.sub(1))) as Node<'ivec2'>).toVar();
+          best.assign(v.z.greaterThan(best.z).select(v, best));
+        }
       }
-    }
-    const smear = limit(best.xy as Node<'vec2'>).toVar() as Node<'vec2'>;
-    return vec4(smear, pxLength(smear), 0);
-  })() as unknown as Node<'vec4'>;
+      const smear = limit(best.xy as Node<'vec2'>).toVar() as Node<'vec2'>;
+      return vec4(smear, pxLength(smear), 0);
+    })(),
+  );
 
-  return { passes: [{ material: rowMaterial, target: rows }, { material: tileMaterial, target: tile }], fastest };
+  const passes = [{ material: rowMaterial, target: rows }, { material: tileMaterial, target: tile }, { material: nearMaterial, target: near }];
+  const side = new SidePasses('Bodycam motion', (draw) => {
+    for (const pass of passes) draw(pass.material, pass.target);
+  });
+  for (const pass of passes) {
+    side.addMaterial(pass.material);
+    side.own(pass.target);
+  }
+  return { fastest: side.output(near), passes, dispose: () => side.dispose() };
 }
