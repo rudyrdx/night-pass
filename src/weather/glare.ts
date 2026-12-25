@@ -117,9 +117,9 @@ export class Glare {
 
     this.gather.fragmentNode = Fn(() => {
       const at = uv();
-      const h = glass.hit(at);
+      const { t } = glass.ray(at);
       const sum = vec3(0).toVar();
-      const outside = viewDistance(at).greaterThan(h.t).select(float(1), float(0)).max(outsideCar);
+      const outside = viewDistance(at).greaterThan(t).select(float(1), float(0)).max(outsideCar);
       // The centre mask applies to the whole footprint, even at the edge of a pillar.
       If(outside.greaterThan(0), () => {
         for (let j = -1; j <= 1; j++) {

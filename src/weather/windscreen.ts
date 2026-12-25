@@ -34,7 +34,7 @@ import { Fn, If, context, float, hash, mix, mx_noise_vec3, passTexture, renderGr
 import type { OverlayBuilder, OverlayInputs } from '../render/api';
 import { LINE_ROWS, ROW } from './blades';
 import { Glare } from './glare';
-import { ATLAS_HEIGHT, ATLAS_WIDTH, type Glass } from './glass';
+import { ATLAS_HEIGHT, ATLAS_WIDTH, type Glass, type GlassHit } from './glass';
 import type { LensWater } from './lens';
 import { limitMipLevels } from './mipmaps';
 import { NEVER, NICKS, type GlassWater } from './water';
@@ -162,8 +162,8 @@ class GlassPassNode extends NodeBase {
     m.fog = false;
     m.fragmentNode = Fn(() => {
       const at = uv();
-      const h = glass.hit(at);
-      const mask = viewDistance(at).greaterThan(h.t).select(float(1), float(0)).max(this.outsideCar);
+      const { t } = glass.ray(at);
+      const mask = viewDistance(at).greaterThan(t).select(float(1), float(0)).max(this.outsideCar);
       // Tame lamps so that one pixel does not rule a whole mip level, but keep their colour.
       const c = color.sample(at).rgb.toVar();
       const peak = c.r.max(c.g).max(c.b);
@@ -253,17 +253,16 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
       const at = uv().toVar();
       const base = inputs.below.rgb.toVar();
       behind = base.min(vec3(GLINT)).toVar() as unknown as Node<'vec3'>;
-      const h = glass.hit(at);
-      const throughGlass = inputs.viewDistance(at).greaterThan(h.t).and(h.inside.greaterThan(0.5)).and(outsideCar.lessThan(0.5));
 
-      If(throughGlass, () => {
+      /** What the water does to the view at a pixel that looks through a pane at `h`. */
+      const lookThrough = (h: GlassHit, t: Node<'float'>): void => {
         const toImage = (slope: Node<'vec2'>): Node<'vec2'> => {
           const v = h.axisA.mul(slope.x).add(h.axisB.mul(slope.y));
           return vec2(v.x.div(aspect), v.y.negate()) as unknown as Node<'vec2'>;
         };
 
         /** 1 for a dashcam, a hand's width or less from the pane. */
-        const close = h.t.smoothstep(0.3, 0.12).toVar();
+        const close = t.smoothstep(0.3, 0.12).toVar();
         /** From there everything on the glass is far out of focus. */
         const blurred = close.mul(2.4).add(1).mul(STRAND_SOFT).toVar();
 
@@ -488,7 +487,10 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         If(shine.greaterThan(0.002), () => {
           // Where no blade reaches the film is thick and has run down the glass; the swept part is
           // cleanest just before the next stroke, and carries a fresh film just after one.
-          const runs = ripple(h.ab.x.add(2).mul(120).add(ripple(h.ab.y.add(1).mul(24)).mul(0.9))).mul(0.6).add(ripple(h.ab.x.add(2).mul(41).add(h.ab.y.mul(3))).mul(0.6)).add(0.4);
+          const runs = float(0).toVar();
+          If(swept.lessThan(1), () => {
+            runs.assign(ripple(h.ab.x.add(2).mul(120).add(ripple(h.ab.y.add(1).mul(24)).mul(0.9))).mul(0.6).add(ripple(h.ab.x.add(2).mul(41).add(h.ab.y.mul(3))).mul(0.6)).add(0.4));
+          });
           const wiped = grooves.mul(grooves).mul(sinceWiped.mul(-1.4).exp().mul(1.4).add(0.6)).add(0.28);
           const thick = mix(runs, wiped, swept).add(ridge.mul(1.5)).add(arcs.mul(10)).mul(film).toVar();
           const added = glow.mul(thick).toVar();
@@ -559,12 +561,21 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           // Its crests catch the lamps, most where a blade piles it up: that is what is seen being shoved aside.
           base.addAssign(glow.mul(c).mul(streak.x.abs().oneMinus().max(0).pow(4)).mul(wave.mul(6).add(1.8)));
         });
-      }).ElseIf(outsideCar.greaterThan(0.5), () => {
+      };
+
+      If(outsideCar.greaterThan(0.5), () => {
         const place = vec2(at.x.sub(0.5).mul(aspect), at.y.sub(0.5).negate()) as unknown as Node<'vec2'>;
         const { cover, slope } = lens.sample(place);
         If(cover.greaterThan(0.004), () => {
           const seen = at.sub(vec2(slope.x.div(aspect), slope.y.negate()).mul(0.42)) as unknown as Node<'vec2'>;
           base.assign(mix(base, disc(seen, 0.03, 10).min(vec3(GLINT * 2)).mul(slope.length().smoothstep(0.4, 1.1).mul(-0.25).add(1)), cover.mul(0.92)));
+        });
+      }).Else(() => {
+        const { t, hit } = glass.ray(at);
+        // The cabin hides nearly half of the glass: there the picture stays as it is.
+        If(inputs.viewDistance(at).greaterThan(t), () => {
+          const h = hit();
+          If(h.inside.greaterThan(0.5), () => lookThrough(h, t));
         });
       });
       return vec4(base, 1);
