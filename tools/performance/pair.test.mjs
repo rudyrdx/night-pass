@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { difference, judge } from './frames.mjs';
 import { compareBlocks, spread } from './pair.mjs';
+import { inside } from './processor.mjs';
 import { byPass, intervals, nameOf } from './profile.mjs';
 import { steady, untilTurn } from './stand.mjs';
 
@@ -93,4 +94,10 @@ it('judges a picture by what the build does to itself', () => {
   expect(judge({ b: of(80, 900, 1), again: of(80, 50, 1) })).toBe('one level apart at most');
   expect(judge({ b: of(1, 3, 1), again: of(0) })).toBe('one level apart at most');
   expect(judge({ b: of(80, 90, 3), again: of(80, 50, 1) })).toBe('different');
+});
+
+it('gives each event only the time that no smaller event inside it has', () => {
+  const x = (name, ts, dur) => ({ ph: 'X', pid: 1, tid: 2, cat: 'gpu', name, ts, dur });
+  const trace = { traceEvents: [{ name: 'thread_name', pid: 1, tid: 2, args: { name: 'CrGpuMain' } }, x('task', 0, 10000), x('submit', 1000, 4000), x('draw', 2000, 1000), x('task', 20000, 5000), { ...x('elsewhere', 0, 9000), tid: 3 }] };
+  expect(inside(trace, 'CrGpuMain').map((r) => [r.name, r.ms, r.times])).toEqual([['task', 11, 2], ['submit', 3, 1], ['draw', 1, 1]]);
 });

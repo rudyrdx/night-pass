@@ -7,6 +7,7 @@
 // Options: --maps, --drives, --query as in profile.mjs    --sizes low:1280x720,medium:1280x720    --mounts head,dash,bumper
 //          --settings '{"rain":1,"mist":1}'   game settings for all pictures (fieldOfView, rain, mist, ...)
 //          --run 16   frames in a row at each place, all of them compared
+//          --once     do not load A a second time, when it is known how far it is from itself
 // Exit code: 0 the same, 1 different, 2 could not run.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -69,7 +70,7 @@ export async function compareViews(games, tape, { mounts, run, settings, folder,
         if (!kept.has(key)) kept.set(key, Buffer.from(await games[side].page.evaluate((k) => window.__drive.kept(k), i), 'base64'));
         return kept.get(key);
       };
-      for (const [side, sum] of [[1, line.b], [2, line.again]]) {
+      for (const [side, sum] of [[1, line.b], [2, line.again]].slice(0, games.length - 1)) {
         const off = hashes[0].flatMap((h, i) => (h === hashes[side][i] ? [] : [i]));
         sum.different += off.length;
         // Fetching a picture takes longer than drawing it. The last of each run says by how much they are apart.
@@ -98,7 +99,7 @@ export function judge({ b, again }) {
 const inWords = ({ different, worst, most }, frames) => different ? `${different} of ${frames} frames, at most ${worst.channels} channels (${(100 * worst.share).toFixed(4)}%, ${(100 * worst.brighter).toFixed(0)}% of them brighter), by ${most} at most` : 'none';
 
 async function main() {
-  const o = options(process.argv.slice(2), { a: '', b: '', maps: MAPS.join(), sizes: 'low:1280x720,medium:1280x720', mounts: MOUNTS.join(), run: '16', settings: '', drives: '', query: '', out: '', json: '', wait: '10' });
+  const o = options(process.argv.slice(2), { a: '', b: '', maps: MAPS.join(), sizes: 'low:1280x720,medium:1280x720', mounts: MOUNTS.join(), run: '16', settings: '', drives: '', query: '', out: '', json: '', wait: '10', once: false });
   const results = [];
   const verdicts = new Set();
   await quietWindow('picture comparison', async (browser) => {
@@ -107,12 +108,12 @@ async function main() {
       for (const spec of o.sizes.split(',')) {
         const [quality, text] = spec.split(':'), size = sized(text), games = [];
         try {
-          games.push(...await Promise.all([o.a, o.b, o.a].map((build) => openBuild(browser, build, { map, quality, ...size, query: o.query }))));
+          games.push(...await Promise.all((o.once ? [o.a, o.b] : [o.a, o.b, o.a]).map((build) => openBuild(browser, build, { map, quality, ...size, query: o.query }))));
           const lines = await compareViews(games, tape, { mounts: o.mounts.split(','), run: Number(o.run), settings: o.settings ? JSON.parse(o.settings) : null, folder: o.out, label: `${map}-${quality}`, size });
           for (const l of lines) {
             const verdict = judge(l);
             verdicts.add(verdict);
-            console.log(`${`${map} ${quality} ${text} ${l.mount}`.padEnd(32)} ${verdict}. Differing: ${inWords(l.b, l.frames)}. A loaded twice: ${inWords(l.again, l.frames)}`);
+            console.log(`${`${map} ${quality} ${text} ${l.mount}`.padEnd(32)} ${verdict}. Differing: ${inWords(l.b, l.frames)}. ${o.once ? '' : ` A loaded twice: ${inWords(l.again, l.frames)}`}`);
             results.push({ map, quality, size: text, verdict, ...l });
           }
           const errors = games.flatMap((g) => g.errors);
