@@ -26,7 +26,7 @@ export const complaints = [];
  * How two builds are compared. Usually to the letter. `byName`: a uniform may have moved to another block. Then a shader
  * counts by its text without the declarations and with the block's name taken out, and its constants by name and value.
  */
-export const options = { byName: false };
+export const options = { byName: false, /** With a function here: told of every draw, as its shaders' fingerprint and what it read. */ onDraw: null };
 
 const SIZES = { f32: [4, 4], i32: [4, 4], u32: [4, 4], bool: [4, 4], vec2: [8, 8], vec3: [16, 12], vec4: [16, 16], mat3x3: [16, 48], mat4x4: [16, 64] };
 /** What a shader declares: by "group,binding" the variable, and where each value of its block lies. */
@@ -49,7 +49,7 @@ function declared(code) {
   return vars;
 }
 const BLOCKS = /\b(?:object|render|frame)\.(?=\w)/g;
-const plainText = (code) => code.replace(/struct (?:object|render|frame)Struct \{[^}]*\}/g, '').replace(/@binding\([^)]*\)\s*@group\([^)]*\)\s*var<uniform>\s*(?:object|render|frame)\s*:[^;]*;/g, '').replace(/@binding\(\s*\d+\s*\)\s*@group\(\s*\d+\s*\)/g, '@slot').replace(BLOCKS, '').replace(/\s+/g, ' ');
+const plainText = (code) => code.replace(/struct (?:object|render|frame)Struct \{[^}]*\}\s*;?/g, '').replace(/@binding\([^)]*\)\s*@group\([^)]*\)\s*var<uniform>\s*(?:object|render|frame)\s*:[^;]*;/g, '').replace(/@binding\(\s*\d+\s*\)\s*@group\(\s*\d+\s*\)/g, '@slot').replace(BLOCKS, '').replace(/\s+/g, ' ');
 
 class Buffer {
   constructor(d) { this.size = d.size; this.label = d.label; this.usage = d.usage; this.bytes = new Uint8Array((d.size + 3) & ~3); this.own = null; this.gone = false; }
@@ -121,7 +121,7 @@ function play(list, out, state) {
     else {
       const parts = [pipeline.print, a, JSON.stringify(state)];
       for (const g of groups) if (g) for (const e of g.entries) checkGone(e.resource);
-      if (options.byName) parts.push(named(pipeline, groups));
+      if (options.byName) { const read = named(pipeline, groups); parts.push(read); options.onDraw?.(pipeline.print, read); }
       else for (const g of groups) if (g) parts.push(g.entries.map((e) => e.binding + ':' + seen(e.resource)).join());
       for (const v of vertices) if (v) { checkGone(v[0]); parts.push(v[0].print + '+' + v[1]); }
       if (index && a.startsWith('indexed')) parts.push(index[0].print + index[1] + index[2]);
