@@ -25,8 +25,11 @@ export const JITTER = haltonSequence(2, 3, 16).map(([x, y]) => [x! - 0.5, y! - 0
 type StructFields = { get(name: string): Node };
 const Resolved = struct({ color: 'vec4', held: 'vec2' });
 
-const toYCoCg = (c: Node<'vec3'>) =>
-  vec3(c.dot(vec3(0.25, 0.5, 0.25)), c.dot(vec3(0.5, 0, -0.5)), c.dot(vec3(-0.25, 0.5, -0.25)));
+const toYCoCg = (c: Node<'vec3'>) => {
+  const sides = c.x.add(c.z).mul(0.25).toConst();
+  const green = c.y.mul(0.5).toConst();
+  return vec3(green.add(sides), c.x.sub(c.z).mul(0.5), green.sub(sides));
+};
 const fromYCoCg = (c: Node<'vec3'>) =>
   vec3(c.x.add(c.y).sub(c.z), c.x.add(c.z), c.x.sub(c.y).sub(c.z));
 
@@ -105,6 +108,7 @@ export class TemporalUpscaler {
       // Input texel (m, n) was rendered at (m + 0.5 + jitter).
       const centre = p.sub(0.5).sub(this.jitter).round().toConst();
       const last = renderSize.sub(1);
+      const neighbour = (x: number, y: number) => centre.add(vec2(x, y)).clamp(vec2(0), last).toConst();
 
       // Depths around this pixel, as 1/distance: linear across any flat surface, however steep the view.
       const middle = float(0).toVar();
@@ -112,8 +116,8 @@ export class TemporalUpscaler {
       const furthest = float(1e9).toVar();
       const closestTexel = vec2(0).toVar();
       for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
-        const texel = centre.add(vec2(x, y)).clamp(vec2(0), last).toConst();
-        const inverse = nodes.viewDistance(texel.add(0.5).div(renderSize)).reciprocal().toConst();
+        const texel = neighbour(x, y);
+        const inverse = nodes.closeness(ivec2(texel) as Node<'ivec2'>).toConst();
         if (x === 0 && y === 0) middle.assign(inverse);
         If(inverse.greaterThan(closest), () => {
           closest.assign(inverse);
@@ -136,17 +140,17 @@ export class TemporalUpscaler {
         .greaterThan(closest.sub(middle).min(middle.sub(furthest)).mul(1.5).add(middle.mul(0.02))).toConst();
       const smoothMotion = nodes.velocity.sample(p.sub(this.jitter).div(renderSize)).toConst();
       const blend = broken.not().and(smoothMotion.w.greaterThan(0.99));
-      const motion = blend.select(
-        smoothMotion.xy.mul(vec2(0.5, -0.5)).mul(nodes.u.cut.oneMinus()),
-        nodes.motion(texel.add(0.5).div(renderSize)),
-      ).toConst();
+      const texelMotion = nodes.velocity.load(ivec2(texel)).toConst();
+      const motion = blend.select(smoothMotion.xy, texelMotion.xy).mul(vec2(0.5, -0.5)).mul(nodes.u.cut.oneMinus()).toVar();
+      If(blend.or(texelMotion.w.greaterThan(0.5)).not(), () => {
+        motion.assign(nodes.skyMotion(texel.add(0.5).div(renderSize)));
+      });
       const motionPixels = motion.mul(outputSize).length().toConst();
       const moving = smoothstep(0.25, 4, motionPixels).toConst();
       const from = here.sub(motion).toConst();
 
       // Where was this surface, in metres from the camera, one frame ago? Compare with what was stored.
-      const depthMotion = nodes.velocity.load(ivec2(texel)).z;
-      const expected = distance.add(depthMotion).max(0.01).toConst();
+      const expected = distance.add(texelMotion.z).max(0.01).toConst();
       const meta = this.historyMeta.sample(from).toConst();
       const occluder = expected.sub(meta.x).div(expected);
       const slack = closest.div(furthest).sub(1).add(this.tuning.revealDepth).toConst();
@@ -166,13 +170,16 @@ export class TemporalUpscaler {
       const mixed = vec2(0).toVar();
       const low = vec3(1e9).toVar();
       const high = vec3(-1e9).toVar();
+      // Squared distance to each column (x) and each row (y) of samples.
+      const squares = [-1, 0, 1].map((k) => {
+        const delta = p.sub(centre.add(k).add(0.5).add(this.jitter)).mul(kernel).toConst();
+        return delta.mul(delta).toConst();
+      });
       for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
-        const tap = centre.add(vec2(x, y)).toConst();
-        const delta = p.sub(tap.add(0.5).add(this.jitter)).mul(kernel).toConst();
-        const d2 = delta.dot(delta).toConst();
+        const d2 = squares[x + 1]!.x.add(squares[y + 1]!.y).toConst();
         const taper = d2.mul(0.25).oneMinus().max(0).toConst();
         const w = d2.oneMinus().mul(taper).mul(taper).mul(taper).toConst();
-        const c = toYCoCg(safeHalfFloat(sceneColor.load(ivec2(tap.clamp(vec2(0), last)))).rgb).toConst();
+        const c = toYCoCg(safeHalfFloat(sceneColor.load(ivec2(neighbour(x, y)))).rgb.toConst()).toConst();
         sum.addAssign(c.mul(w));
         weight.addAssign(w);
         m1.addAssign(c);
@@ -193,7 +200,7 @@ export class TemporalUpscaler {
       const spare = variance.yz.sub(covariance.mul(slope)).max(0).sqrt();
       const gamma = mix(this.tuning.clipStill, this.tuning.clipMoving, moving).toConst();
       const reach = variance.x.sqrt().mul(gamma).toConst();
-      const old = toYCoCg(this.sharpHistory(from, outputSize)).toConst();
+      const old = toYCoCg(this.sharpHistory(from, outputSize).toConst()).toConst();
       const light = old.x.clamp(low.x.max(mean.x.sub(reach)), high.x.min(mean.x.add(reach))).toConst();
       const hue = mean.yz.add(slope.mul(light.sub(mean.x))).toConst();
       const play = spare.mul(gamma).add(light.mul(0.004)).toConst();

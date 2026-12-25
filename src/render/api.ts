@@ -71,6 +71,8 @@ export interface FrameUniforms {
 export interface SceneNodes {
   /** Distance in front of the camera along the view axis, metres, positive. Empty sky returns camera.far. */
   viewDistance(uv?: Vec2Node): FloatNode;
+  /** 1 / viewDistance of one texel of `depth`: a straight line in what is stored there, so it costs no division. */
+  closeness(texel: Node<'ivec2'>): FloatNode;
   /**
    * How far the surface at `uv` moved across the image since the previous frame, in uv units:
    * it was at `uv - motion` one frame ago. Full frame interval: multiply by `u.shutter` for exposure.

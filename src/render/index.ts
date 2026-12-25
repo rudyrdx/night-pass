@@ -138,6 +138,7 @@ class Renderer implements GameRenderer {
         const d = depth.load(texel(at)).r;
         return near.mul(far).div(far.sub(near).mul(d).add(near)) as Node<'float'>;
       },
+      closeness: (at) => depth.load(at).r.mul(far.sub(near).div(near.mul(far))).add(far.reciprocal()) as Node<'float'>,
       motion: (at) => {
         const where = (at ?? uv()).toConst();
         const v = velocity.load(texel(where)).toConst();

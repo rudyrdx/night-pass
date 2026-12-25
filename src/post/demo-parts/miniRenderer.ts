@@ -49,6 +49,7 @@ export async function createMiniRenderer(
   const inputs: EffectInputs = {
     color: upscaled, depth, velocity: motionTexture, texel, u: u as unknown as FrameUniforms,
     viewDistance: (at) => near.mul(far).div(far.sub(near).mul(depth.load(texel(at)).r).add(near)) as Node<'float'>,
+    closeness: (at) => depth.load(at).r.mul(far.sub(near).div(near.mul(far))).add(far.reciprocal()) as Node<'float'>,
     motion: (at) => motionTexture.load(texel(at)).xy.mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node,
     skyMotion: () => vec2(0) as Vec2Node, // everything here writes its motion
   };
