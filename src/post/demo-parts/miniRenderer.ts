@@ -1,9 +1,9 @@
 /** The smallest renderer that gives post what src/render/api.ts promises. For the demo only. */
 import { HalfFloatType, NoToneMapping, RenderPipeline, Vector2, Vector3, WebGPURenderer } from 'three/webgpu';
 import type { Node, PerspectiveCamera, Scene, TextureNode } from 'three/webgpu';
-import { ivec2, mrt, output, pass, rtt, uniform, uv, vec2, vec4, velocity } from 'three/tsl';
+import { ivec2, mrt, output, pass, rtt, sRGBTransferEOTF, uniform, uv, vec2, vec4, velocity } from 'three/tsl';
 import { taau } from 'three/addons/tsl/display/TAAUNode.js';
-import type { EffectInputs, EffectsBuilder, FrameUniforms, Vec2Node, Vec3Node } from '../../render/api';
+import type { EffectInputs, EffectsBuilder, EffectStages, FrameUniforms, Vec2Node, Vec3Node } from '../../render/api';
 import type { FrameContext } from '../../core/types';
 
 export interface MiniRenderer {
@@ -56,9 +56,11 @@ export async function createMiniRenderer(
   const pipeline = new RenderPipeline(three);
   if (build) {
     const stages = build(inputs);
-    const { image, finish } = 'finish' in stages || 'image' in stages ? stages : { image: stages as never, finish: undefined };
+    const { image, finish, encoded } = ('finish' in stages || 'image' in stages ? stages : { image: stages }) as EffectStages;
     const picture = image ? (rtt(image, null, null, { depthBuffer: false }) as unknown as TextureNode) : upscaled;
-    pipeline.outputNode = finish ? finish({ ...inputs, color: picture }) : (picture as never);
+    const shown = finish?.({ ...inputs, color: picture });
+    // This pipeline encodes for the screen by itself.
+    pipeline.outputNode = !shown ? (picture as never) : encoded ? vec4(sRGBTransferEOTF(shown.rgb) as Vec3Node, 1) : shown;
   } else {
     pipeline.outputNode = vec4(upscaled.rgb, 1) as never;
   }
