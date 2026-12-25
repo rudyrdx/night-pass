@@ -34,7 +34,6 @@ import {
   Color,
   DataTexture,
   DataUtils,
-  DepthTexture,
   FloatType,
   HalfFloatType,
   LinearFilter,
@@ -47,11 +46,12 @@ import {
   type Node,
 } from 'three/webgpu';
 import {
-  Break, Fn, If, Loop, cameraFar, cameraNear, float, int, ivec2, mix, perspectiveDepthToViewZ, renderGroup, screenUV, step, texture, textureLoad, uniform,
-  uniformArray, vec2, vec3, vec4, viewportDepthTexture,
+  Break, Fn, If, Loop, cameraFar, cameraNear, float, int, ivec2, mix, perspectiveDepthToViewZ, renderGroup, step, texture, textureLoad, uniform,
+  uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
 import { computeHeadlights, createHeadlightState } from '../core/headlights';
 import type { HeadlightState, Pose, VehicleInfo } from '../core/types';
+import { depthBehind } from './behind';
 import { CELL_LAMPS, CELL_TEXELS, GRID, LAMP_ROWS, MAX_LAMPS } from './lamps';
 import { buildPattern, PATTERN_HEIGHT, PATTERN_K_H, PATTERN_K_V, PATTERN_WIDTH } from './pattern';
 
@@ -345,24 +345,11 @@ export const lampIlluminance = /*@__PURE__*/ Fn(([worldPosition]: [Node<'vec3'>]
 // ---------------------------------------------------------------------------
 
 /**
- * three's own shared depth copy is a 24-bit texture, which cannot receive the
- * 32-bit float depth that a reversed depth buffer uses (three logs an error and
- * copies nothing). So: one float copy, made once per frame, shared by everyone.
- */
-const depthCopy = new DepthTexture(1, 1);
-depthCopy.type = FloatType;
-depthCopy.name = 'scene depth copy (transparent materials)';
-
-/**
  * Metres along the view axis to the nearest OPAQUE surface behind this pixel.
  * Only for transparent materials in the scene pass, in the fragment stage, with
  * a renderer created with reversedDepthBuffer: true.
  */
-export const surfaceDistance = perspectiveDepthToViewZ(
-  (viewportDepthTexture as unknown as (uv: Node, level: null, copy: DepthTexture) => Node<'vec4'>)(screenUV, null, depthCopy).r,
-  cameraNear,
-  cameraFar,
-).negate() as unknown as Node<'float'>;
+export const surfaceDistance = perspectiveDepthToViewZ(depthBehind, cameraNear, cameraFar).negate() as unknown as Node<'float'>;
 
 // ---------------------------------------------------------------------------
 // Moving the headlights (CPU side)

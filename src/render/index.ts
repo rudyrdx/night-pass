@@ -483,7 +483,12 @@ class Renderer implements GameRenderer {
 
   private markTransparent(root: Object3D): void {
     root.traverse((o) => {
-      for (const m of materialsOf(o)) if (m.transparent && !m.depthWrite) keepBackgroundMotion(m);
+      for (const m of materialsOf(o)) {
+        if (!m.transparent) continue;
+        // They read the depth buffer while they are drawn into the same pass (src/lighting/behind.ts).
+        if (m.depthWrite) throw new Error(`Material "${m.name || m.type}" is see-through and writes depth. Set depthWrite = false.`);
+        keepBackgroundMotion(m);
+      }
     });
   }
 
