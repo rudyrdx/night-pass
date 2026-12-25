@@ -124,9 +124,15 @@ class Renderer implements GameRenderer {
     const { u, turnNode, project, lastProject } = frameUniforms();
     this.u = { ...u, turnNode, project, lastProject };
 
-    const texel = (at?: Vec2Node) => ivec2((at ?? uv()).mul(u.renderSize).clamp(vec2(0), u.renderSize.sub(1)));
+    const texel = (at?: Vec2Node) => ivec2((at ?? uv()).mul(u.renderSize).clamp(vec2(0), u.renderSize.sub(1))) as Node<'ivec2'>;
+    /** How far a point infinitely far away moved, in NDC. */
+    const sky = (where: Vec2Node) => {
+      const ndc = vec2(where.x.mul(2).sub(1), where.y.mul(2).sub(1).negate()).toConst();
+      const before = turnNode.mul(vec3(ndc.div(project), -1)).toConst();
+      return ndc.sub(before.xy.mul(lastProject).div(before.z.negate().max(1e-3)));
+    };
     this.nodes = {
-      depth, velocity, u: u as unknown as FrameUniforms,
+      depth, velocity, texel, u: u as unknown as FrameUniforms,
       viewDistance: (at) => {
         // Reversed depth: 1 at the near plane, 0 at the far plane.
         const d = depth.load(texel(at)).r;
@@ -135,12 +141,9 @@ class Renderer implements GameRenderer {
       motion: (at) => {
         const where = (at ?? uv()).toConst();
         const v = velocity.load(texel(where)).toConst();
-        // Nothing drawn here: the point is infinitely far away and only moves because the camera turns.
-        const ndc = vec2(where.x.mul(2).sub(1), where.y.mul(2).sub(1).negate()).toConst();
-        const before = turnNode.mul(vec3(ndc.div(project), -1)).toConst();
-        const sky = ndc.sub(before.xy.mul(lastProject).div(before.z.negate().max(1e-3)));
-        return v.w.greaterThan(0.5).select(v.xy, sky).mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node;
+        return v.w.greaterThan(0.5).select(v.xy, sky(where)).mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node;
       },
+      skyMotion: (at) => sky((at ?? uv()).toConst()).mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node,
     };
 
     this.upscaler = new TemporalUpscaler(color, this.nodes);

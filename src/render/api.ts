@@ -76,6 +76,10 @@ export interface SceneNodes {
    * it was at `uv - motion` one frame ago. Full frame interval: multiply by `u.shutter` for exposure.
    */
   motion(uv?: Vec2Node): Vec2Node;
+  /** The same for a place where nothing was drawn (`velocity.w` = 0): infinitely far away, it only moves because the camera turns. */
+  skyMotion(uv?: Vec2Node): Vec2Node;
+  /** Where `uv` lies in `depth` and `velocity`. */
+  texel(uv?: Vec2Node): Node<'ivec2'>;
   /** Raw textures, INTERNAL resolution, unfiltered. Prefer the two functions above. */
   depth: TextureNode;
   velocity: TextureNode;

@@ -45,11 +45,12 @@ export async function createMiniRenderer(
     cameraVelocity: uniform(new Vector3()) as unknown as Vec3Node, cameraAngularVelocity: uniform(new Vector3()) as unknown as Vec3Node,
     rain: f(), mist: f(), enclosed: f(), wiper: f(), wiperDirection: f(), speed: f(), cut: f(),
   };
-  const texel = (at?: Vec2Node) => ivec2((at ?? uv()).mul(renderSize).clamp(vec2(0), renderSize.sub(1)));
+  const texel = (at?: Vec2Node) => ivec2((at ?? uv()).mul(renderSize).clamp(vec2(0), renderSize.sub(1))) as Node<'ivec2'>;
   const inputs: EffectInputs = {
-    color: upscaled, depth, velocity: motionTexture, u: u as unknown as FrameUniforms,
+    color: upscaled, depth, velocity: motionTexture, texel, u: u as unknown as FrameUniforms,
     viewDistance: (at) => near.mul(far).div(far.sub(near).mul(depth.load(texel(at)).r).add(near)) as Node<'float'>,
     motion: (at) => motionTexture.load(texel(at)).xy.mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node,
+    skyMotion: () => vec2(0) as Vec2Node, // everything here writes its motion
   };
 
   let cutPending = true;

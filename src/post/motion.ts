@@ -3,7 +3,7 @@ import { Fn, If, Loop, float, hash, int, ivec2, length, max, min, mix, screenCoo
 import type { EffectInputs } from '../render/api';
 import type { LightNodes } from './light';
 import type { PostUniforms } from './uniforms';
-import { SidePasses, quadMaterial, smallTarget } from './passes';
+import { SidePasses, everywhere, quadMaterial, smallTarget } from './passes';
 
 const TILES_X = 48;
 const TILES_Y = 27;
@@ -35,6 +35,19 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
   near.setSize(TILES_X, TILES_Y);
   const tiles = vec2(TILES_X, TILES_Y);
   const toPx = vec2(u.output.x.div(u.output.y), 1).mul(1080);
+  const px = everywhere(toPx as Node<'vec2'>);
+  const pxLength = (v: Node<'vec2'>): Node<'float'> => length(v.mul(px)) as Node<'float'>;
+  /** What is stored in the motion texture -> px. */
+  const storedPx = everywhere(vec2(0.5, 0.5).mul(inputs.u.cut.oneMinus()).mul(toPx) as Node<'vec2'>);
+  /** Length of inputs.motion(at), px. Only the empty sky needs the camera's turn worked out. */
+  const speedAt = (at: Node<'vec2'>): Node<'float'> => {
+    const v = inputs.velocity.load(inputs.texel(at)).toVar();
+    const speed = length(v.xy.mul(storedPx)).toVar();
+    If(v.w.lessThanEqual(0.5), () => {
+      speed.assign(pxLength(inputs.skyMotion(at)));
+    });
+    return speed as Node<'float'>;
+  };
 
   const rowMaterial = quadMaterial(
     'motion_rows',
@@ -45,15 +58,18 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
       const bestLength = float(0).toVar();
       Loop({ start: int(0), end: int(TILE_TAPS), type: 'int', condition: '<' }, ({ i }) => {
         const cell = vec2(float(i), row);
-        const p = corner.add(cell.add(0.5).div(tiles.mul(TILE_TAPS)));
-        const v = inputs.motion(p as Node<'vec2'>).toVar();
-        const l = length(v.mul(toPx)).toVar();
+        const p = corner.add(cell.add(0.5).div(tiles.mul(TILE_TAPS))).toVar();
+        const l = speedAt(p as Node<'vec2'>);
         If(l.greaterThan(bestLength), () => {
           bestLength.assign(l);
-          best.assign(v);
+          best.assign(p);
         });
       });
-      return vec4(best, bestLength, 1);
+      const moved = vec2(0).toVar();
+      If(bestLength.greaterThan(0), () => {
+        moved.assign(inputs.motion(best as Node<'vec2'>));
+      });
+      return vec4(moved, bestLength, 1);
     })(),
   );
 
@@ -104,8 +120,6 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
   passes.own(tile);
   const nearNode = passes.output(near);
 
-  const pxLength = (v: Node<'vec2'>): Node<'float'> => length(v.mul(toPx)) as Node<'float'>;
-
   const node = Fn(() => {
     const p = uv().toVar();
     const centre = max(inputs.color.sample(p).rgb, vec3(0)).toVar();
@@ -127,20 +141,24 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
 
     If(ln.greaterThan(0.75), () => {
       const vx = limit(inputs.motion(p)).toVar();
-      const lx = pxLength(vx).mul(0.5).toVar(); // half length: the shutter opens and closes around this instant
+      const whole = pxLength(vx).toVar();
+      const lx = whole.mul(0.5).toVar(); // half length: the shutter opens and closes around this instant
       const zx = inputs.viewDistance(p).toVar();
-      const lampLimit = u.p.lampClip.div(max(light.gain.load(ivec2(0, 0)).r, 1e-4)).toVar();
+      const lampLimit = everywhere(u.p.lampClip.div(max(light.gain.load(ivec2(0, 0)).r, 1e-4)) as Node<'float'>);
       const still = min(centre, vec3(lampLimit)).toVar();
       const stays = smoothstep(1, 4, lx).oneMinus().toVar();
-      const sum = still.mul(0.02).toVar();
-      const total = float(0.02).toVar();
+      // Depth is unfiltered and smaller than the picture: over a few px it would only add dots.
+      const trustNear = smoothstep(2, 7, ln).toVar();
+      const trustOwn = smoothstep(2, 7, whole).toVar();
+      const sum = vec3(0).toVar();
+      const kept = float(0).toVar();
 
       Loop({ start: int(0), end: int(taps), type: 'int', condition: '<' }, ({ i }) => {
         const t = float(i).add(n1).div(taps).sub(0.5);
-        const own = i.mod(int(2)).equal(int(1)).and(lx.greaterThan(1));
+        const own = i.mod(int(2)).equal(int(1)).and(lx.greaterThan(1)).toVar();
         const dir = own.select(vx, vn);
         const q = p.add(dir.mul(t)).clamp(0, 1).toVar();
-        const reach = pxLength(dir as Node<'vec2'>).toVar();
+        const reach = own.select(whole, ln).toVar();
         const dist = reach.mul(t.abs()).toVar();
 
         // A gap between taps wider than what one tap covers turns small lights and posts into stripes: read a
@@ -154,22 +172,22 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
           cy.assign(inputs.color.sample(q).level(int(0)).rgb.clamp(0, lampLimit));
         });
 
-        const ly = pxLength(limit(inputs.motion(q as Node<'vec2'>))).mul(0.5);
+        const ly = min(speedAt(q as Node<'vec2'>).mul(u.blurScale), u.p.maxBlur).mul(0.5); // its length after limit()
         const zy = inputs.viewDistance(q as Node<'vec2'>);
         const soft = min(zx, zy).mul(0.2).add(0.05);
-        const inFront = zy.sub(zx).div(soft).oneMinus().clamp(0, 1);
-        const behind = zx.sub(zy).div(soft).oneMinus().clamp(0, 1);
+        const further = zy.sub(zx).div(soft).toVar();
+        const inFront = further.oneMinus().clamp(0, 1);
+        const behind = further.add(1).clamp(0, 1);
         const covers = ly.sub(dist).add(1).clamp(0, 1); // the tap's surface passed over this pixel
         const reveals = lx.sub(dist).add(1).clamp(0, 1); // this pixel's surface moved off the tap
         const w = inFront.mul(covers).add(behind.mul(reveals)).clamp(0, 1);
-        // Depth is unfiltered and smaller than the picture: over a few px it would only add dots.
-        const trust = smoothstep(2, 7, reach);
-        const taken = mix(1, w, trust).toVar();
-        const filled = taken.oneMinus().mul(stays).toVar();
-        sum.addAssign(cy.mul(taken).add(still.mul(filled)));
-        total.addAssign(taken.add(filled));
+        const taken = mix(1, w, own.select(trustOwn, trustNear)).toVar();
+        sum.addAssign(cy.mul(taken));
+        kept.addAssign(taken);
       });
-      result.assign(sum.div(total));
+      // What the taps were refused is filled with the surface itself, and a little of it is always there.
+      const filled = float(taps).sub(kept).mul(stays).add(0.02).toVar();
+      result.assign(sum.add(still.mul(filled)).div(kept.add(filled)));
     });
 
     return vec4(result, 1);
