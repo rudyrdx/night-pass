@@ -3,10 +3,10 @@
  *
  * Wet, dirty glass scatters a little of every lamp and sign over the whole pane.
  * That scattered light is what a driver sees as a veil around a lamp, and it is
- * what lights the beads near it. It is worked out once per frame in two steps:
+ * what lights the beads near it. Two small passes work it out once per frame:
  *
- *   sources  256 x 128 and coarser (views.ts): only what is far brighter than a lit
- *            road, in its own colour, without the cabin
+ *   sources  512 x 256 with mip levels: only what is far brighter than a lit road,
+ *            in its own colour, without the cabin
  *   spread   320 x 180: that light spread out over the glass, falling off with
  *            distance to the power 1.5 as measured in real footage (still a tenth
  *            of white at 17 times the radius of the lamp), plus a streak across
@@ -23,6 +23,7 @@ import {
   CustomBlending,
   HalfFloatType,
   LinearFilter,
+  LinearMipmapLinearFilter,
   NodeMaterial,
   OneMinusSrcAlphaFactor,
   RenderTarget,
@@ -34,9 +35,11 @@ import {
 import { Fn, If, float, renderGroup, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { OverlayInputs } from '../render/api';
 import type { Glass } from './glass';
-import { SOURCES, type GlassViews } from './views';
+import { limitMipLevels } from './mipmaps';
 import type { GlassWater } from './water';
 
+/** Powers of two, so that every mip level is an exact average and a moving lamp does not pulse. */
+const SOURCES: [number, number] = [512, 256];
 const SPREAD: [number, number] = [320, 180];
 
 /**
@@ -48,7 +51,7 @@ const KNEE = 14;
 const BRIGHTEST = 4000;
 
 /**
- * Levels of the sources that make up the veil. Level n is a blur of about 2^n / 256 image heights. The finer ones are
+ * Mip levels that make up the veil. Level n is a blur of about 2^n / 256 image heights. The finer ones are
  * left out: the camera's own glow (post) covers the first few lamp widths, and doing it twice fattens the lamp.
  */
 const LEVELS = [4, 5, 6, 7];
@@ -66,7 +69,9 @@ export class Glare {
   private readonly share = uniform(1).setGroup(renderGroup);
   private forget = true;
 
+  private readonly sources = new RenderTarget(...SOURCES, { depthBuffer: false, type: HalfFloatType });
   private readonly spread = new RenderTarget(...SPREAD, { depthBuffer: false, type: HalfFloatType });
+  private readonly gather = new NodeMaterial();
   private readonly scatter = new NodeMaterial();
 
   constructor(
@@ -74,8 +79,14 @@ export class Glare {
     private readonly glass: Glass,
     private readonly water: GlassWater,
     private readonly outsideCar: Node<'float'>,
-    private readonly views: GlassViews,
   ) {
+    const s = this.sources.texture;
+    s.name = 'bright sources';
+    s.generateMipmaps = true;
+    // The streak reads up to level 5, the veil up to the coarsest LEVELS entry.
+    limitMipLevels(this.sources, Math.max(5, ...LEVELS));
+    s.minFilter = LinearMipmapLinearFilter;
+    s.magFilter = LinearFilter;
     const v = this.spread.texture;
     v.name = 'light on the glass';
     v.generateMipmaps = false;
@@ -83,16 +94,34 @@ export class Glare {
     v.magFilter = LinearFilter;
   }
 
-  /** TSL, call inside an Fn: the light of lamps and signs round a position of the picture, for the finest level. */
-  source(from: Node<'vec2'>): Node<'vec4'> {
-    const { color, viewDistance } = this.inputs;
-    const sum = vec3(0).toVar();
-    // Four texels of 512 x 256 at once, 3 x 3 points of the picture for each.
-    for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]] as const) {
-      const at = from.add(vec2(x / SOURCES[0], y / SOURCES[1])).toVar();
-      const { t } = this.glass.ray(at);
+  /** Builds the two materials. `shared` is the context of the pass that reads the result. */
+  setup(shared: unknown): void {
+    const { color, viewDistance, u } = this.inputs;
+    const aspect = u.outputSize.x.div(u.outputSize.y);
+    const { glass, outsideCar } = this;
+    for (const [m, name] of [[this.gather, 'bright sources'], [this.scatter, 'light on the glass']] as const) {
+      (m as unknown as { contextNode: unknown }).contextNode = shared;
+      m.name = name;
+      m.fog = false;
+      m.needsUpdate = true;
+    }
+
+    const m = this.scatter;
+    m.transparent = true;
+    m.depthTest = false;
+    m.depthWrite = false;
+    m.blending = CustomBlending;
+    m.blendEquation = AddEquation;
+    m.blendSrc = SrcAlphaFactor;
+    m.blendDst = OneMinusSrcAlphaFactor;
+
+    this.gather.fragmentNode = Fn(() => {
+      const at = uv();
+      const { t } = glass.ray(at);
+      const sum = vec3(0).toVar();
+      const outside = viewDistance(at).greaterThan(t).select(float(1), float(0)).max(outsideCar);
       // The centre mask applies to the whole footprint, even at the edge of a pillar.
-      If(viewDistance(at).greaterThan(t), () => {
+      If(outside.greaterThan(0), () => {
         for (let j = -1; j <= 1; j++) {
           for (let i = -1; i <= 1; i++) {
             const p = at.add(vec2(i / (3 * SOURCES[0]), j / (3 * SOURCES[1]))).toVar();
@@ -103,34 +132,16 @@ export class Glare {
           }
         }
       });
-    }
-    return vec4(sum.div(9 * 4), 1) as unknown as Node<'vec4'>;
-  }
+      return vec4(sum.div(9).mul(outside), 1);
+    })();
 
-  /** Builds the material. `shared` is the context of the pass that reads the result. */
-  setup(shared: unknown): void {
-    const { u } = this.inputs;
-    const aspect = u.outputSize.x.div(u.outputSize.y);
-    const { glass, outsideCar } = this;
-    const m = this.scatter;
-    (m as unknown as { contextNode: unknown }).contextNode = shared;
-    m.name = 'light on the glass';
-    m.fog = false;
-    m.needsUpdate = true;
-    m.transparent = true;
-    m.depthTest = false;
-    m.depthWrite = false;
-    m.blending = CustomBlending;
-    m.blendEquation = AddEquation;
-    m.blendSrc = SrcAlphaFactor;
-    m.blendDst = OneMinusSrcAlphaFactor;
-
-    /** 3 x 3 tent on one level: no visible texels, however coarse it is. */
+    const from = texture(this.sources.texture);
+    /** 3 x 3 tent on one mip level: no visible texels, however coarse the level. */
     const soft = (at: Node<'vec2'>, level: number): Node<'vec3'> => {
       const t = [2 ** level / SOURCES[0], 2 ** level / SOURCES[1]] as const;
       const sum = vec3(0).toVar();
       for (const [x, y, w] of [[0, 0, 4], [-1, 0, 2], [1, 0, 2], [0, -1, 2], [0, 1, 2], [-1, -1, 1], [1, -1, 1], [-1, 1, 1], [1, 1, 1]] as const) {
-        sum.addAssign(this.views.sources(at.add(vec2(x * t[0], y * t[1])) as unknown as Node<'vec2'>, level).mul(w / 16));
+        sum.addAssign(from.sample(at.add(vec2(x * t[0], y * t[1]))).level(float(level)).rgb.mul(w / 16));
       }
       return sum as unknown as Node<'vec3'>;
     };
@@ -169,7 +180,7 @@ export class Glare {
             const x = (i / (TAPS - 1)) * 2 - 1;
             const weight = Math.exp(-2.6 * Math.abs(x)) * (0.12 + Math.abs(x));
             total += weight;
-            line.addAssign(this.views.sources(at.add(dir.mul(x * Math.abs(x) * 0.42)) as unknown as Node<'vec2'>, 1.6 + 3.4 * Math.abs(x)).mul(weight));
+            line.addAssign(from.sample(at.add(dir.mul(x * Math.abs(x) * 0.42))).level(float(1.6 + 3.4 * Math.abs(x))).rgb.mul(weight));
           }
           light.addAssign(line.mul(fresh).mul(this.streak).div(total));
         });
@@ -190,6 +201,11 @@ export class Glare {
 
   /** Expects renderer state to be saved and restored by the caller. */
   render(renderer: WebGPURenderer, quad: QuadMesh): void {
+    renderer.autoClear = true;
+    renderer.setRenderTarget(this.sources);
+    quad.material = this.gather;
+    quad.name = 'bright sources';
+    quad.render(renderer as never);
     renderer.setRenderTarget(this.spread);
     renderer.autoClear = this.forget;
     this.forget = false;
@@ -208,7 +224,9 @@ export class Glare {
   }
 
   dispose(): void {
+    this.sources.dispose();
     this.spread.dispose();
+    this.gather.dispose();
     this.scatter.dispose();
   }
 }
