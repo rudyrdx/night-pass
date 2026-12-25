@@ -3,7 +3,7 @@ import type { NodeBuilder, NodeFrame, Renderer, TextureNode, Vector2 } from 'thr
 import { context, passTexture, varying } from 'three/tsl';
 
 /** A small render target without depth. */
-export function smallTarget(name: string, options: { nearest?: boolean; float32?: boolean } = {}): RenderTarget {
+export function smallTarget(name: string, options: { nearest?: boolean; float32?: boolean; count?: number } = {}): RenderTarget {
   const filter = options.nearest ? NearestFilter : LinearFilter;
   const target = new RenderTarget(1, 1, {
     depthBuffer: false,
@@ -11,6 +11,7 @@ export function smallTarget(name: string, options: { nearest?: boolean; float32?
     magFilter: filter,
     minFilter: filter,
     generateMipmaps: false,
+    count: options.count ?? 1,
   });
   target.texture.name = `post / ${name}`;
   return target;
@@ -61,9 +62,9 @@ export class SidePasses extends Node<'vec4'> {
   }
 
   /** A texture node that makes the passes run before it is read. */
-  output(target: RenderTarget): TextureNode {
+  output(target: RenderTarget, index = 0): TextureNode {
     if (!this._targets.includes(target)) this._targets.push(target);
-    const node = passTexture(this as never, target.texture) as unknown as TextureNode;
+    const node = passTexture(this as never, target.textures[index]!) as unknown as TextureNode;
     this._first ??= node;
     return node;
   }

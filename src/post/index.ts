@@ -14,7 +14,7 @@ import type { EffectInputs, EffectStages } from '../render/api';
 import type { FrameContext } from '../core/types';
 import { createFinishStage, type FinishStage } from './finish';
 import { createLight, type LightNodes, type MeterReading } from './light';
-import { createMotionStage, type MotionStage } from './motion';
+import { createMotionStage } from './motion';
 import { createNoiseTexture } from './noise';
 import { defaultParams, tapeParams, type BodycamParams, type TapeParams } from './params';
 import { PostUniforms } from './uniforms';
@@ -61,14 +61,12 @@ export function createBodycamEffects(opts: BodycamOptions = {}): BodycamEffects 
   const u = new PostUniforms(params, tape);
   const noise = createNoiseTexture(opts.seed ?? 1987);
   let light: LightNodes | null = null;
-  let motion: MotionStage | null = null;
   let finish: FinishStage | null = null;
 
   const release = (): void => {
     light?.dispose();
-    motion?.dispose();
     finish?.dispose();
-    light = motion = finish = null;
+    light = finish = null;
   };
 
   return {
@@ -77,9 +75,8 @@ export function createBodycamEffects(opts: BodycamOptions = {}): BodycamEffects 
     build(inputs) {
       release(); // the pipeline was rebuilt: old targets are no longer read
       const lightNodes = (light = createLight(inputs, u));
-      motion = createMotionStage(inputs, lightNodes, u, opts.motionTaps ?? 10);
       return {
-        image: motion.node,
+        image: createMotionStage(inputs, lightNodes, u, opts.motionTaps ?? 10),
         finish: (final) => {
           finish?.dispose();
           finish = createFinishStage(final, lightNodes, noise, u);

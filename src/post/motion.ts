@@ -1,19 +1,10 @@
 import type { Node } from 'three/webgpu';
-import { Fn, If, Loop, float, hash, int, ivec2, length, max, min, mix, screenCoordinate, smoothstep, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, If, float, hash, int, ivec2, length, max, min, screenCoordinate, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { EffectInputs } from '../render/api';
 import type { LightNodes } from './light';
 import type { PostUniforms } from './uniforms';
-import { SidePasses, everywhere, quadMaterial, smallTarget } from './passes';
-
-const TILES_X = 48;
-const TILES_Y = 27;
-/** Texels looked at per tile and axis. Dense enough not to miss a lamp a few pixels wide. */
-const TILE_TAPS = 24;
-
-export interface MotionStage {
-  node: Node<'vec4'>;
-  dispose(): void;
-}
+import { everywhere } from './passes';
+import { TILES_X, TILES_Y, motionLengths } from './tiles';
 
 /**
  * Motion blur along the fastest motion nearby (after McGuire 2012 / Guertin 2014).
@@ -24,107 +15,11 @@ export interface MotionStage {
  * On a still surface a refused tap counts as the surface itself, which keeps the amount of light
  * right; on a moving one it is left out, or a sharp copy of the wall would shine through its own smear.
  */
-export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: PostUniforms, taps: number): MotionStage {
-  // Reduce each row in parallel, then combine the row winners in the original scan order.
-  // Preserve full precision until the winning vector for the whole tile is known.
-  const rows = smallTarget('motion rows', { nearest: true, float32: true });
-  rows.setSize(TILES_X, TILES_Y * TILE_TAPS);
-  const tile = smallTarget('motion tiles', { nearest: true });
-  const near = smallTarget('motion around tiles', { nearest: true });
-  tile.setSize(TILES_X, TILES_Y);
-  near.setSize(TILES_X, TILES_Y);
+export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: PostUniforms, taps: number): Node<'vec4'> {
   const tiles = vec2(TILES_X, TILES_Y);
-  const toPx = vec2(u.output.x.div(u.output.y), 1).mul(1080);
-  const px = everywhere(toPx as Node<'vec2'>);
-  const pxLength = (v: Node<'vec2'>): Node<'float'> => length(v.mul(px)) as Node<'float'>;
-  /** What is stored in the motion texture -> px. */
-  const storedPx = everywhere(vec2(0.5).mul(inputs.u.cut.oneMinus()).mul(toPx) as Node<'vec2'>);
-  /** The same -> half the smear, px. */
-  const halfSmear = everywhere(vec2(0.25).mul(inputs.u.cut.oneMinus()).mul(u.blurScale).mul(toPx) as Node<'vec2'>);
-  /**
-   * Lengths of inputs.motion() at several places, all read before anything is done with them. `scale`: from what is stored to the
-   * length wanted, `ofSky`: the same for a length in px. Only where nothing was drawn does the camera's turn have to be worked out.
-   */
-  const speedsAt = (places: Node<'vec2'>[], scale: Node<'vec2'>, ofSky: (px: Node<'float'>) => Node<'float'>): Node<'float'>[] => {
-    const stored = places.map((at) => inputs.velocity.load(inputs.texel(at)).toVar());
-    const speeds = stored.map((v) => length(v.xy.mul(scale)).toVar());
-    const empty = stored.map((v) => v.w.lessThanEqual(0.5));
-    If(empty.reduce((some, one) => some.or(one) as never), () => {
-      speeds.forEach((speed, k) => speed.assign(empty[k]!.select(ofSky(pxLength(inputs.skyMotion(places[k]!))), speed)));
-    });
-    return speeds as Node<'float'>[];
-  };
+  const { pxLength, halfSmear, speedsAt } = motionLengths(inputs, u);
 
-  const rowMaterial = quadMaterial(
-    'motion_rows',
-    Fn(() => {
-      const corner = uv().mul(tiles).floor().div(tiles).toVar();
-      const row = uv().y.mul(TILES_Y * TILE_TAPS).floor().mod(TILE_TAPS).toVar();
-      const best = vec2(0).toVar();
-      const bestLength = float(0).toVar();
-      for (let i = 0; i < TILE_TAPS; i += 8) {
-        const places = Array.from({ length: 8 }, (_, k) => corner.add(vec2(i + k, row).add(0.5).div(tiles.mul(TILE_TAPS))).toVar() as Node<'vec2'>);
-        speedsAt(places, storedPx, (speed) => speed).forEach((speed, k) => {
-          best.assign(speed.greaterThan(bestLength).select(places[k]!, best));
-          bestLength.assign(max(bestLength, speed));
-        });
-      }
-      const moved = vec2(0).toVar();
-      If(bestLength.greaterThan(0), () => {
-        moved.assign(inputs.motion(best as Node<'vec2'>));
-      });
-      return vec4(moved, bestLength, 1);
-    })(),
-  );
-
-  const rowNode = texture(rows.texture);
-  const tileMaterial = quadMaterial(
-    'motion_tiles',
-    Fn(() => {
-      const first = ivec2(uv().mul(tiles).floor().mul(vec2(1, TILE_TAPS))).toVar();
-      const best = vec4(0).toVar();
-      Loop({ start: int(0), end: int(TILE_TAPS), type: 'int', condition: '<' }, ({ i }) => {
-        const v = rowNode.load(first.add(ivec2(0, i)) as Node<'ivec2'>).toVar();
-        If(v.z.greaterThan(best.z), () => {
-          best.assign(v);
-        });
-      });
-      return best;
-    })(),
-  );
-
-  const tileNode = texture(tile.texture);
-  const nearMaterial = quadMaterial(
-    'motion_near',
-    Fn(() => {
-      const here = uv().mul(tiles).floor();
-      const best = vec4(0).toVar();
-      for (let y = -1; y <= 1; y++) {
-        for (let x = -1; x <= 1; x++) {
-          const at = ivec2(here.add(vec2(x, y)).clamp(vec2(0), tiles.sub(1)));
-          const v = tileNode.load(at as Node<'ivec2'>).toVar();
-          If(v.z.greaterThan(best.z), () => {
-            best.assign(v);
-          });
-        }
-      }
-      return best;
-    })(),
-  );
-
-  const passes = new SidePasses('Bodycam motion', (draw) => {
-    draw(rowMaterial, rows);
-    draw(tileMaterial, tile);
-    draw(nearMaterial, near);
-  });
-  passes.addMaterial(rowMaterial);
-  passes.own(rows);
-  passes.addMaterial(tileMaterial);
-  passes.addMaterial(nearMaterial);
-  passes.own(tile);
-  const nearNode = passes.output(near);
-
-  const node = Fn(() => {
+  return Fn(() => {
     const p = uv().toVar();
     const centre = max(inputs.color.sample(p).rgb, vec3(0)).toVar();
     const result = centre.toVar();
@@ -140,7 +35,7 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
       const scaled = v.mul(u.blurScale);
       return scaled.mul(min(u.p.maxBlur.div(max(pxLength(scaled as Node<'vec2'>), 1e-3)), 1)) as Node<'vec2'>;
     };
-    const vn = limit(nearNode.load(ivec2(tileUv.mul(tiles)) as Node<'ivec2'>).xy as Node<'vec2'>).toVar();
+    const vn = limit(light.fastest.load(ivec2(tileUv.mul(tiles)) as Node<'ivec2'>).xy as Node<'vec2'>).toVar();
     const ln = pxLength(vn).toVar();
 
     If(ln.greaterThan(0.75), () => {
@@ -205,10 +100,4 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
 
     return vec4(result, 1);
   })() as Node<'vec4'>;
-
-  return {
-    node,
-    dispose: () => passes.dispose(),
-  };
 }
-

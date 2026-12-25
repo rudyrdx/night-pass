@@ -1,15 +1,7 @@
-import { Vector2 } from 'three/webgpu';
-import type { Node, TextureNode } from 'three/webgpu';
-import { Fn, If, float, int, min, mix, uint, uv, vec2, vec4 } from 'three/tsl';
+import type { Node } from 'three/webgpu';
+import { Fn, If, float, int, min, mix, uint, uv, vec2 } from 'three/tsl';
 import type { EffectInputs } from '../render/api';
 import type { PostUniforms } from './uniforms';
-import { SidePasses, fit, quadMaterial, smallTarget } from './passes';
-
-export interface Haze {
-  /** Quarter size. r: share of this place that is seen through the car's glass, 0..1. g: how thick the film is there, about -1..1. */
-  map: TextureNode;
-  dispose(): void;
-}
 
 const turned = (x: Node<'uint'>, by: number): Node<'uint'> => x.shiftLeft(uint(by)).bitOr(x.shiftRight(uint(32 - by))) as Node<'uint'>;
 
@@ -58,46 +50,37 @@ export const sheetNoise = /*@__PURE__*/ Fn(([at, z]: [Node<'vec2'>, Node<'int'>]
 const TAPS = 3;
 
 /**
+ * One texel of a quarter-size picture. x: share of this place that is seen through the car's glass, 0..1. y: how thick the film is
+ * there, about -1..1.
+ *
  * Where the picture looks out through the glass. Milk on a real recording from inside a car is light scattered by water
  * and dirt on the panes: it lies over the view, and the cabin in front of it stays the darkest thing in the frame.
  *
  * Whatever lies behind the pane counts, so the bonnet, the wipers and the door mirror are outside and get it too.
  */
-export function createHaze(inputs: EffectInputs, u: PostUniforms): Haze {
+export function glassHaze(inputs: EffectInputs, u: PostUniforms): Node<'vec2'> {
   const { p, glass } = u;
-  const target = smallTarget('haze');
-  const material = quadMaterial(
-    'haze',
-    Fn(() => {
-      // Outside the car there is no pane, and all of the picture is seen.
-      const result = vec4(1, 0, 0, 1).toVar();
-      If(u.outsideCar.lessThan(0.5), () => {
-        const at = uv().toVar();
-        const pane = glass.hit(at as unknown as Node<'vec2'>);
-        // Nothing of the cabin is further away than `cabinDepth`, also where the picture shows no pane that we know of.
-        const reach = min(pane.t, p.cabinDepth).toVar();
-        const seen = float(0).toVar();
-        const step = vec2(4 / TAPS).div(u.output).toVar();
-        for (let j = 0; j < TAPS; j++) {
-          for (let i = 0; i < TAPS; i++) {
-            const q = at.add(step.mul(vec2(i - (TAPS - 1) / 2, j - (TAPS - 1) / 2))) as unknown as Node<'vec2'>;
-            seen.addAssign(inputs.viewDistance(q).greaterThan(reach).select(float(1), float(0)));
-          }
+  return Fn(() => {
+    // Outside the car there is no pane, and all of the picture is seen. The clean picture has no milk.
+    const result = vec2(1, 0).toVar();
+    If(u.outsideCar.lessThan(0.5).and(p.look.greaterThan(0)).and(p.glassHazeOn.greaterThan(0)), () => {
+      const at = uv().toVar();
+      const pane = glass.hit(at as unknown as Node<'vec2'>);
+      // Nothing of the cabin is further away than `cabinDepth`, also where the picture shows no pane that we know of.
+      const reach = min(pane.t, p.cabinDepth).toVar();
+      const seen = float(0).toVar();
+      const step = vec2(4 / TAPS).div(u.output).toVar();
+      for (let j = 0; j < TAPS; j++) {
+        for (let i = 0; i < TAPS; i++) {
+          const q = at.add(step.mul(vec2(i - (TAPS - 1) / 2, j - (TAPS - 1) / 2))) as unknown as Node<'vec2'>;
+          seen.addAssign(inputs.viewDistance(q).greaterThan(reach).select(float(1), float(0)));
         }
-        // Patches of film some 10 to 20 cm wide that stay where they are on the pane.
-        const which = int(pane.front.mul(7)).toVar();
-        const film = sheetNoise(pane.ab.mul(vec2(7, 5)), which).mul(1.3).add(sheetNoise(pane.ab.mul(vec2(23, 11)), which).mul(0.6));
-        result.assign(vec4(seen.div(TAPS * TAPS), film, 0, 1));
-      });
-      return result;
-    })(),
-  );
-
-  const size = new Vector2();
-  const passes = new SidePasses('Bodycam haze', (draw, renderer) => {
-    fit(target, renderer.getDrawingBufferSize(size), 4);
-    if (p.look.value > 0 && p.glassHazeOn.value > 0) draw(material, target);
-  });
-  passes.addMaterial(material);
-  return { map: passes.output(target), dispose: () => passes.dispose() };
+      }
+      // Patches of film some 10 to 20 cm wide that stay where they are on the pane.
+      const which = int(pane.front.mul(7)).toVar();
+      const film = sheetNoise(pane.ab.mul(vec2(7, 5)), which).mul(1.3).add(sheetNoise(pane.ab.mul(vec2(23, 11)), which).mul(0.6));
+      result.assign(vec2(seen.div(TAPS * TAPS), film));
+    });
+    return result;
+  })() as unknown as Node<'vec2'>;
 }

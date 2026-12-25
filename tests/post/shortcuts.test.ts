@@ -2,12 +2,16 @@
  * The post chain leaves out work by using that two ways of writing something are the same number. Here both ways are run, as the
  * shaders three.js makes of them, on the software device of tools/performance/soft.
  */
-import { FloatType, NearestFilter, QuadMesh, RenderTarget, WebGPURenderer } from 'three/webgpu';
+import { DataTexture, FloatType, LinearFilter, NearestFilter, QuadMesh, RenderTarget, RGBAFormat, WebGPURenderer } from 'three/webgpu';
 import type { Node, NodeMaterial } from 'three/webgpu';
-import { float, int, ivec2, mx_noise_float, screenCoordinate, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, float, int, ivec2, mx_noise_float, screenCoordinate, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { sheetNoise } from '../../src/post/haze';
+import { grow, growNext, shrink } from '../../src/post/light';
+import { defaultParams, tapeParams } from '../../src/post/params';
 import { quadMaterial } from '../../src/post/passes';
+import { TILES_X, TILES_Y, createTiles } from '../../src/post/tiles';
+import { PostUniforms } from '../../src/post/uniforms';
 import { createRenderer, neutralFrame } from '../../src/render';
 import type { SceneNodes } from '../../src/render/api';
 import { dataOf, install, levelsOf, state } from '../../tools/performance/soft/device';
@@ -16,13 +20,16 @@ const { canvas } = install({ width: 96, height: 54 }) as unknown as { canvas: HT
 let three: WebGPURenderer;
 let nodes: SceneNodes;
 
-/** Every number of a picture whose pixels are `fragment`. */
-function drawn(fragment: Node, w = 96, h = 54): Float32Array {
-  const target = new RenderTarget(w, h, { depthBuffer: false, type: FloatType, magFilter: NearestFilter, minFilter: NearestFilter });
-  const material: NodeMaterial = quadMaterial('test', fragment);
+function draw(material: NodeMaterial, target: RenderTarget): void {
   three.setRenderTarget(target);
   new QuadMesh(material).render(three);
   three.setRenderTarget(null);
+}
+
+/** Every number of a picture whose pixels are `fragment`. */
+function drawn(fragment: Node, w = 96, h = 54): Float32Array {
+  const target = new RenderTarget(w, h, { depthBuffer: false, type: FloatType, magFilter: NearestFilter, minFilter: NearestFilter });
+  draw(quadMaterial('test', fragment), target);
   const { texture: made } = (three.backend as unknown as { get(o: object): { texture: object } }).get(target.texture);
   return dataOf(levelsOf(made)[0]) as Float32Array;
 }
@@ -62,6 +69,50 @@ describe('what the post chain leaves out makes no difference', () => {
       size = Math.max(size, Math.abs(v[i]!));
     }
     expect(size).toBeGreaterThan(0.4);
+  });
+
+  it.each([[23, 12, 11, 6], [40, 23, 20, 11], [34, 34, 17, 17], [2, 1, 1, 1]])('the smallest picture of the glow, never drawn (from %i x %i to %i x %i)', (w, h, w2, h2) => {
+    const map = new DataTexture(Float32Array.from({ length: w * h * 4 }, () => random() * 4), w, h, RGBAFormat, FloatType);
+    map.magFilter = map.minFilter = LinearFilter;
+    map.needsUpdate = true;
+    const source = texture(map);
+    const next = new RenderTarget(w2, h2, { depthBuffer: false, type: FloatType, magFilter: LinearFilter, minFilter: LinearFilter });
+    const { filterSteps } = state;
+    state.filterSteps = 0; // textures filtered by the fraction itself, not by a card's 256 steps of it
+    try {
+      draw(quadMaterial('test', shrink(source)), next);
+      const off = drawn(Fn(() => {
+        const at = uv() as Node<'vec2'>;
+        return growNext(source, vec2(w2, h2) as Node<'vec2'>, at).sub(grow(texture(next.texture), at)).abs();
+      })() as Node, w, h);
+      expect(Math.max(...off)).toBeLessThan(2e-5);
+    } finally {
+      state.filterSteps = filterSteps;
+    }
+  });
+
+  it('the fastest motion around a tile is the fastest of all its samples', () => {
+    const u = new PostUniforms(defaultParams(), tapeParams());
+    u.output.value.set(canvas.width, canvas.height);
+    const { rows, fastest } = createTiles({ ...nodes, color: nodes.velocity }, u);
+    draw(rows.material, rows.target);
+    const found = drawn(fastest, TILES_X, TILES_Y);
+    // The same by hand: 24 x 24 places in each tile, the length of the motion there in px of a 1080-line picture.
+    const n = 24;
+    const all = drawn(nodes.motion(uv() as Node<'vec2'>).mul(vec2(canvas.width / canvas.height, 1).mul(1080)).length().mul(vec4(1)) as Node, TILES_X * n, TILES_Y * n);
+    const tile = Float32Array.from({ length: TILES_X * TILES_Y }, (_, k) => {
+      const x = (k % TILES_X) * n;
+      const y = Math.floor(k / TILES_X) * n;
+      let most = 0;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) most = Math.max(most, all[((y + j) * TILES_X * n + x + i) * 4]!);
+      return most;
+    });
+    for (let y = 0; y < TILES_Y; y++) for (let x = 0; x < TILES_X; x++) {
+      let most = 0;
+      for (let j = Math.max(0, y - 1); j <= Math.min(TILES_Y - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(TILES_X - 1, x + 1); i++) most = Math.max(most, tile[j * TILES_X + i]!);
+      const got = found[(y * TILES_X + x) * 4 + 2]!;
+      expect(Math.abs(got / most - 1)).toBeLessThan(5e-4); // 16 bits
+    }
   });
 
   it('closeness is one over the distance', () => {
