@@ -5,6 +5,7 @@
  */
 import type { BendResult, GameEvent, SlideResult } from '../game/api';
 import { CharLine, type Run } from './chargen';
+import { toggle } from './dom';
 import type { UiGame } from './ports';
 
 /** How long a result is new, and how long a word about the mark stands on the live line, seconds. */
@@ -41,13 +42,17 @@ export interface PracticeOsd {
 }
 
 export function createPracticeOsd(game: UiGame, live: CharLine): PracticeOsd {
-  const slide = { line: new CharLine(), text: '', until: -Infinity };
-  const bend = { line: new CharLine(), text: '', until: -Infinity };
+  const row = () => {
+    const line = new CharLine();
+    return { line, toggle: toggle(line.element), text: '', until: -Infinity };
+  };
+  const slide = row();
+  const bend = row();
   let word = '';
   let wordUntil = -Infinity;
   const now = () => game.frame.env.time;
   const show = (row: typeof slide) => {
-    row.line.element.hidden = !row.text;
+    row.toggle(!!row.text);
     if (row.text) row.line.set(now() < row.until ? row.text : ([row.text, 'dim'] as Run));
   };
   const say = (text: string) => {
