@@ -14,6 +14,21 @@ export const smoothstep = (a: number, b: number, x: number): number => {
 export const approach = (current: number, target: number, maxStep: number): number =>
   current < target ? Math.min(current + maxStep, target) : Math.max(current - maxStep, target);
 
+/**
+ * `Math.hypot` of two finite numbers, the same to the last bit as Chrome's. That one is made for any count of them: it
+ * takes them as objects on the heap and costs several times as much, which shows where it is asked for at every drop
+ * of rain.
+ */
+export function hypot2(x: number, y: number): number {
+  const a = Math.abs(x);
+  const b = Math.abs(y);
+  const most = a > b ? a : b;
+  if (most === 0) return 0;
+  const p = a / most;
+  const q = b / most;
+  return Math.sqrt(p * p + q * q) * most;
+}
+
 export function v3set(out: Vec3, x: number, y: number, z: number): Vec3 {
   out[0] = x;
   out[1] = y;
