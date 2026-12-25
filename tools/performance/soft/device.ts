@@ -232,12 +232,16 @@ function fullScreen(pass, pipeline, groups, buffers) {
   if (state.record) state.passes.push({ name: name.replace(/^renderPipeline_/, '').replace(/_\d+$/, ''), w: W, h: H, targets: out.map((c) => c.texture.label), bytes: out.reduce((s, c) => s + (BYTES[c.texture.format] ?? 0), 0) * W * H, ms: performance.now() - start, total, lines: state.lines ? [...fs.lines].map(([k, [alu, em]]) => { const b = k.indexOf('|'); return [nf[+k.slice(0, b)] * alu / (W * H), nf[+k.slice(0, b)] * em / (W * H), k.slice(b + 1)]; }) : undefined });
 }
 
-function drawer(pass) {
+/** `later`: what the pass will do when its commands are submitted. Only then do uniforms hold what it reads. */
+function drawer(pass, later) {
   let pipeline = null; const groups = [], buffers = [];
   const one = () => {
-    const name = pipeline?.label ?? '';
-    if (state.record) state.draws.push({ name, targets: pass.colors.map((c) => c.texture.label) });
-    if (!pass.isScene && state.runs.test(name)) fullScreen(pass, pipeline, groups, buffers);
+    const [p, g, b] = [pipeline, [...groups], [...buffers]];
+    later.push(() => {
+      const name = p?.label ?? '';
+      if (state.record) state.draws.push({ name, targets: pass.colors.map((c) => c.texture.label) });
+      if (!pass.isScene && state.runs.test(name)) fullScreen(pass, p, g, b);
+    });
   };
   return {
     setPipeline(p) { pipeline = p; }, setBindGroup(i, g) { groups[i] = g; }, setVertexBuffer(i, b, o = 0) { buffers[i] = { buffer: b, offset: o }; }, setIndexBuffer: noop,
@@ -246,18 +250,27 @@ function drawer(pass) {
   };
 }
 function encoder() {
+  const later = [];
   return {
     beginRenderPass(d) {
-      const colors = [...(d.colorAttachments ?? [])].filter(Boolean).map((c) => { const v = c.view, t = v.texture; if (t.dead) throw new Error('pass into a destroyed texture ' + t.label); const level = levelsOf(t)[v.baseMipLevel]; if (c.loadOp === 'clear') { const q = c.clearValue ?? { r: 0, g: 0, b: 0, a: 0 }; const D = dataOf(level); for (let i = 0; i < D.length; i += 4) { D[i] = q.r ?? 0; D[i + 1] = q.g ?? 0; D[i + 2] = q.b ?? 0; D[i + 3] = q.a ?? 0; } } return { texture: t, level, load: c.loadOp }; });
+      const colors = [...(d.colorAttachments ?? [])].filter(Boolean).map((c) => {
+        const v = c.view, t = v.texture;
+        if (t.dead) throw new Error('pass into a destroyed texture ' + t.label);
+        return { texture: t, level: levelsOf(t)[v.baseMipLevel], load: c.loadOp, clear: { r: 0, g: 0, b: 0, a: 0, ...c.clearValue } };
+      });
       const isScene = colors[0]?.texture.label === 'output';
-      if (isScene && state.scene) state.scene(colors[0].texture, colors[1].texture, d.depthStencilAttachment.view.texture);
+      const depth = d.depthStencilAttachment?.view.texture;
       const pass = { label: d.label ?? '', colors, isScene };
-      if (colors.some((c) => c.texture.label === 'canvas')) state.canvas = colors[0].texture;
-      return { ...drawer(pass), end: noop };
+      later.push(() => {
+        for (const { level, load, clear } of colors) if (load === 'clear') { const D = dataOf(level); for (let i = 0; i < D.length; i += 4) { D[i] = clear.r; D[i + 1] = clear.g; D[i + 2] = clear.b; D[i + 3] = clear.a; } }
+        if (isScene && state.scene) state.scene(colors[0].texture, colors[1].texture, depth);
+        if (colors.some((c) => c.texture.label === 'canvas')) state.canvas = colors[0].texture;
+      });
+      return { ...drawer(pass, later), end: noop };
     },
     beginComputePass: () => ({ setPipeline: noop, setBindGroup: noop, dispatchWorkgroups: noop, end: noop }),
     copyTextureToTexture: noop, copyTextureToBuffer: noop, copyBufferToBuffer: noop, copyBufferToTexture: noop, resolveQuerySet: noop, clearBuffer: noop,
-    pushDebugGroup: noop, popDebugGroup: noop, insertDebugMarker: noop, writeTimestamp: noop, finish: () => ({}),
+    pushDebugGroup: noop, popDebugGroup: noop, insertDebugMarker: noop, writeTimestamp: noop, finish: () => ({ later }),
   };
 }
 
@@ -268,7 +281,7 @@ export function install({ width, height }) {
     limits: new Proxy({}, { get: (_t, k) => (k === 'minUniformBufferOffsetAlignment' || k === 'minStorageBufferOffsetAlignment' ? 256 : k === 'maxUniformBufferBindingSize' ? 65536 : k === 'maxTextureDimension2D' ? 8192 : k === 'maxColorAttachmentBytesPerSample' ? 128 : 1 << 27) }),
     lost: new Promise(noop), addEventListener: noop, removeEventListener: noop, destroy: noop, pushErrorScope: noop, popErrorScope: async () => null,
     queue: {
-      submit: noop, onSubmittedWorkDone: async () => {}, copyExternalImageToTexture: noop,
+      submit: (list) => { for (const commands of list) for (const step of commands.later ?? []) step(); }, onSubmittedWorkDone: async () => {}, copyExternalImageToTexture: noop,
       writeBuffer(b, off, data, from = 0, n) {
         const view = ArrayBuffer.isView(data);
         const unit = view ? data.BYTES_PER_ELEMENT ?? 1 : 1;
@@ -291,7 +304,7 @@ export function install({ width, height }) {
     createBindGroup: (d) => ({ entries: [...(d.entries ?? [])].map((e) => ({ ...e })) }),
     createRenderPipeline: pipe, createRenderPipelineAsync: async (d) => pipe(d), createComputePipeline: pipe, createComputePipelineAsync: async (d) => pipe(d),
     createCommandEncoder: encoder,
-    createRenderBundleEncoder: () => ({ ...drawer({ colors: [], isScene: true }), finish: () => ({ draws: [] }) }),
+    createRenderBundleEncoder: () => ({ ...drawer({ colors: [], isScene: true }, []), finish: () => ({ draws: [] }) }),
     createQuerySet: () => ({ destroy: noop }), importExternalTexture: noop,
   };
   const adapter = { features: device.features, limits: device.limits, info: { vendor: 'none', architecture: 'none', device: '', description: '' }, isFallbackAdapter: false, requestDevice: async () => device };
