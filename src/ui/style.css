@@ -52,6 +52,9 @@
   background: linear-gradient(90deg, var(--ink) 34%, #000 34% 66%, var(--ink) 66%);
 }
 @keyframes np-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-state='recording'] .np-lamp { animation: none; }
+}
 [data-state='standby'] .np-rec,
 .np-osd:not([data-state='standby']) .np-stby { display: none; }
 .np-stby { margin-left: calc(var(--char) * 0.35); }
