@@ -13,8 +13,8 @@
  * WATER MAP ATLAS (2048 x 1152, y down): windscreen on top, left and right side
  * windows next to each other below it.
  */
-import { Matrix3, Matrix4, Quaternion, Vector2, Vector3, Vector4, type Node } from 'three/webgpu';
-import { float, renderGroup, select, uniform, uv, varying, vec2, vec3 } from 'three/tsl';
+import { Matrix3, Matrix4, Quaternion, Vector2, Vector3, type Node } from 'three/webgpu';
+import { float, renderGroup, select, uniform, vec2, vec3 } from 'three/tsl';
 import { SIDE, WINDSCREEN, windscreenPoint, WIPERS } from '../car/layout';
 import type { CameraState, Pose, Vec3 } from '../core/types';
 
@@ -145,18 +145,6 @@ export class Glass {
   /** Half size of the image plane at distance 1. */
   readonly tanHalf = uniform(new Vector2(1, 1)).setGroup(renderGroup);
 
-  // What is the same for every pixel of a frame, worked out in update().
-  /** The eye from the middle of the foot of the windscreen: to the right, up the slope, and its height above the glass. */
-  private readonly from = uniform(new Vector3()).setGroup(renderGroup);
-  /** The eye from the front lower corner of a side window, mirrored so that both are the right-hand one: x for the right and for the left one, y, z. */
-  private readonly beside = uniform(new Vector4()).setGroup(renderGroup);
-  /** Its distance to the plane of the right and of the left one. */
-  private readonly toSide = uniform(new Vector2()).setGroup(renderGroup);
-  /** The axes of the panes seen from the camera: windscreen a and b; side windows a, and b of the right and the left one. */
-  private readonly frontAxes = uniform(new Vector4()).setGroup(renderGroup);
-  private readonly sideAxisA = uniform(new Vector2()).setGroup(renderGroup);
-  private readonly sideAxisB = uniform(new Vector4()).setGroup(renderGroup);
-
   constructor(readonly spec: GlassSpec) {
     this.panes = paneRects(spec);
   }
@@ -173,42 +161,6 @@ export class Glass {
     this.eye.value.setFromMatrixPosition(inverse);
     const t = Math.tan(camera.fovY / 2);
     this.tanHalf.value.set(t * aspect, t);
-
-    const { origin, rake, side } = this.spec;
-    const eye = this.eye.value;
-    const sin = Math.sin(rake);
-    const cos = Math.cos(rake);
-    const sl = Math.sin(side.lean);
-    const cl = Math.cos(side.lean);
-    const y = eye.y - origin[1];
-    const z = eye.z - origin[2];
-    this.from.value.set(eye.x - origin[0], y * sin + z * cos, y * cos - z * sin);
-    const right = eye.x - side.x;
-    const left = -eye.x - side.x;
-    const up = eye.y - side.y;
-    this.beside.value.set(right, left, up, eye.z - side.frontZ);
-    this.toSide.value.set(-(right * cl + up * sl), -(left * cl + up * sl));
-    // Body axes seen from the camera: transpose of a rotation = its inverse.
-    const m = this.bodyFromView.value.elements;
-    const across = (a: number, b: number, c: number): number => m[0]! * a + m[1]! * b + m[2]! * c;
-    const upwards = (a: number, b: number, c: number): number => m[3]! * a + m[4]! * b + m[5]! * c;
-    this.frontAxes.value.set(across(1, 0, 0), upwards(1, 0, 0), across(0, sin, cos), upwards(0, sin, cos));
-    this.sideAxisA.value.set(across(0, 0, 1), upwards(0, 0, 1));
-    this.sideAxisB.value.set(across(-sl, cl, 0), upwards(-sl, cl, 0), across(sl, cl, 0), upwards(sl, cl, 0));
-  }
-
-  /** TSL: the way a pixel at `uv` looks, body frame, one metre deep. */
-  private toward(uv: Node<'vec2'>): Node<'vec3'> {
-    const ndc = vec2(uv.x.mul(2).sub(1), uv.y.mul(-2).add(1));
-    return this.bodyFromView.mul(vec3(ndc.mul(this.tanHalf), -1)) as unknown as Node<'vec3'>;
-  }
-
-  /**
-   * TSL, for a full-screen pass: `toward()` of its own pixels. It changes evenly across the picture, so it is worked
-   * out at the corners of the triangle and the card fills in the rest.
-   */
-  ownWay(): Node<'vec3'> {
-    return varying(this.toward(uv() as unknown as Node<'vec2'>)) as unknown as Node<'vec3'>;
   }
 
   /**
@@ -222,41 +174,42 @@ export class Glass {
    *     inside   1 on a pane, 0 beside it
    *     slip     how far the view ray moves along the pane for every metre it has gone beyond it (windscreen)
    *     axisA/B  view-space x, y of the pane's two axes (to turn slopes into image offsets)
-   *
-   * `way`: ownWay(), if the pixel is the one being drawn.
    */
-  ray(uv: Node<'vec2'>, way?: Node<'vec3'>) {
+  ray(uv: Node<'vec2'>) {
     const s = this.spec;
     const sin = Math.sin(s.rake);
     const cos = Math.cos(s.rake);
     const up = vec3(0, sin, cos);
     const normal = vec3(0, cos, -sin);
-    const dir = (way ?? this.toward(uv)).toVar();
+    const ndc = vec2(uv.x.mul(2).sub(1), uv.y.mul(-2).add(1));
+    const view = vec3(ndc.mul(this.tanHalf), -1);
+    const dir = this.bodyFromView.mul(view).toVar();
+    const o = this.eye.sub(vec3(...s.origin)).toVar();
+
     // Windscreen: a plane, then two corrections for its bend.
     const dn = dir.dot(normal).toVar();
-    const on = this.from.z;
+    const on = o.dot(normal).toVar();
     const safe = select(dn.greaterThan(1e-4), dn, float(1e-4));
     const t = on.negate().div(safe).toVar();
     for (let i = 0; i < 2; i++) {
-      const a = this.from.x.add(dir.x.mul(t));
+      const a = o.x.add(dir.x.mul(t));
       t.assign(a.mul(a).mul(-s.bend).sub(on).div(safe));
     }
     const tFront = select(dn.greaterThan(1e-4).and(t.greaterThan(0)), t, float(1e4)).toVar();
 
     // Side windows: mirror the ray so that both are the right-hand one.
     const right = dir.x.greaterThan(0).toVar();
+    const flip = select(right, float(1), float(-1));
     const sl = Math.sin(s.side.lean);
     const cl = Math.cos(s.side.lean);
-    const dd = vec3(dir.x.abs(), dir.y, dir.z).toVar();
+    const od = vec3(this.eye.x.mul(flip).sub(s.side.x), this.eye.y.sub(s.side.y), this.eye.z.sub(s.side.frontZ)).toVar();
+    const dd = vec3(dir.x.mul(flip), dir.y, dir.z).toVar();
     const denom = dd.x.mul(cl).add(dd.y.mul(sl)).toVar();
-    const tSide = select(right, this.toSide.x, this.toSide.y).div(denom.max(1e-4)).toVar();
+    const tSide = od.x.mul(cl).add(od.y.mul(sl)).negate().div(denom.max(1e-4)).toVar();
     const tSideOk = select(denom.greaterThan(1e-4).and(tSide.greaterThan(0)), tSide, float(1e4)).toVar();
 
     const hit = () => {
-      /** Up the slope of the windscreen for every metre of depth. */
-      const climb = dir.dot(up).toVar();
-      const frontAB = this.from.xy.add(vec2(dir.x, climb).mul(t));
-      const od = vec3(select(right, this.beside.x, this.beside.y), this.beside.zw);
+      const frontAB = vec2(o.x.add(dir.x.mul(t)), o.add(dir.mul(t)).dot(up));
       const hs = od.add(dd.mul(tSide));
       const sideAB = vec2(hs.z, hs.x.mul(-sl).add(hs.y.mul(cl)));
       const front = tFront.lessThan(tSideOk).toVar();
@@ -268,14 +221,18 @@ export class Glass {
       const rectMax = select(front, vec2(p0.a1, p0.b1), vec2(p1.a1, p1.b1));
       const inside = ab.x.greaterThan(rectMin.x).and(ab.x.lessThan(rectMax.x)).and(ab.y.greaterThan(rectMin.y)).and(ab.y.lessThan(rectMax.y));
 
-      const axisA = select(front, this.frontAxes.xy, this.sideAxisA);
-      const axisB = select(front, this.frontAxes.zw, select(right, this.sideAxisB.xy, this.sideAxisB.zw));
+      // Body axes seen from the camera: transpose of a rotation = its inverse.
+      const column = (i: number) => (this.bodyFromView as unknown as { element(i: number): Node<'vec3'> }).element(i);
+      const toView = (axis: Node<'vec3'>): Node<'vec2'> =>
+        vec2(column(0).dot(axis), column(1).dot(axis)) as unknown as Node<'vec2'>;
+      const axisA = select(front, toView(vec3(1, 0, 0)), toView(vec3(0, 0, 1)));
+      const axisB = select(front, toView(up), toView(vec3(flip.mul(-sl), cl, 0)));
 
       return {
         ab,
         atlas: off.add(ab.mul(scale)).toVar(),
         front: select(front, float(1), float(0)).toVar(),
-        slip: vec2(dir.x, climb).div(safe),
+        slip: vec2(dir.x, dir.dot(up)).div(safe),
         inside: select(inside, float(1), float(0)).toVar(),
         axisA: axisA.toVar(),
         axisB: axisB.toVar(),
@@ -285,8 +242,8 @@ export class Glass {
   }
 
   /** The two together, for whoever needs all of it at every pixel. */
-  hit(uv: Node<'vec2'>, way?: Node<'vec3'>) {
-    const { t, hit } = this.ray(uv, way);
+  hit(uv: Node<'vec2'>) {
+    const { t, hit } = this.ray(uv);
     return { t, ...hit() };
   }
 }

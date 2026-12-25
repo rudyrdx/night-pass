@@ -640,7 +640,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
       };
 
       const indoors = (): void => {
-        const { t, hit } = glass.ray(at as unknown as Node<'vec2'>, glass.ownWay());
+        const { t, hit } = glass.ray(at);
         // The cabin hides nearly half of the glass: there the picture stays as it is.
         If(inputs.viewDistance(at).greaterThan(t), () => {
           const h = hit();
