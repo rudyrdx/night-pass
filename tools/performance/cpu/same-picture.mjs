@@ -1,5 +1,6 @@
 // Whether two builds ask the graphics card for the same pictures, frame by frame, on the same drive.
-//   node tools/performance/cpu/same-picture.mjs <build a> <build b> [--map city] [--quality low] [--frames 240]
+//   node tools/performance/cpu/same-picture.mjs <build a> <build b> [--map city] [--quality low] [--frames 240] [--by-name]
+// --by-name: uniforms may have moved between the blocks of a shader (see `options` in model.mjs).
 // Each build runs in a process of its own on the model device (model.mjs) and prints a fingerprint of
 // every finished frame; the parent compares them. The drive changes camera, lights and window size.
 import { spawnSync } from 'node:child_process';
@@ -11,6 +12,7 @@ const map = opt('map', 'city'), quality = opt('quality', 'low'), frames = Number
 
 if (opt('one')) {
   const graphics = await import('./model.mjs');
+  graphics.options.byName = args.includes('--by-name');
   const { boot } = await import('./boot.mjs');
   const { frame } = await import('./page.mjs');
   const b = await boot(opt('one'), { map, quality, graphics, exact: true });
@@ -37,7 +39,7 @@ if (opt('one')) {
 }
 
 const run = (dist) => {
-  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--one', dist, '--map', map, '--quality', quality, '--frames', String(frames), '--from', opt('from', '180')], { encoding: 'utf8', maxBuffer: 1e8 });
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--one', dist, '--map', map, '--quality', quality, '--frames', String(frames), '--from', opt('from', '180'), ...(args.includes('--by-name') ? ['--by-name'] : [])], { encoding: 'utf8', maxBuffer: 1e8 });
   const line = r.stdout.split('\n').find((l) => l.startsWith('@@'));
   if (!line) throw new Error(r.stdout.slice(-2000) + r.stderr.slice(-3000));
   if (r.stderr.trim()) console.error(r.stderr.trim().slice(0, 1500));

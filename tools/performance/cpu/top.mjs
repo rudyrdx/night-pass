@@ -11,7 +11,7 @@ const key = (n) => `${n.callFrame.functionName || '(anonymous)'} ${n.callFrame.u
 const self = new Map(), whole = new Map(), callers = new Map();
 const walk = (n, stack, inside) => {
   const k = key(n), t = own.get(n.id) ?? 0;
-  const here = inside || (under && n.callFrame.functionName === under);
+  const here = inside || (under && k.startsWith(under));
   let sum = t;
   const first = !stack.includes(k);
   if (!under || here) self.set(k, (self.get(k) ?? 0) + t);

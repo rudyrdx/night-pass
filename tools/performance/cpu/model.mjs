@@ -22,6 +22,35 @@ const hash = (...parts) => text(parts.join('|'));
 /** For reports: how often something happened that a real card would mind. */
 export const complaints = [];
 
+/**
+ * How two builds are compared. Usually to the letter. `byName`: a uniform may have moved to another block. Then a shader
+ * counts by its text without the declarations and with the block's name taken out, and its constants by name and value.
+ */
+export const options = { byName: false };
+
+const SIZES = { f32: [4, 4], i32: [4, 4], u32: [4, 4], bool: [4, 4], vec2: [8, 8], vec3: [16, 12], vec4: [16, 16], mat3x3: [16, 48], mat4x4: [16, 64] };
+/** What a shader declares: by "group,binding" the variable, and where each value of its block lies. */
+function declared(code) {
+  const structs = new Map();
+  for (const [, name, body] of code.matchAll(/struct (\w+) \{([^}]*)\}/g)) {
+    let at = 0;
+    const members = [];
+    for (const [, member, type] of body.matchAll(/(\w+)\s*:\s*(\w+)/g)) {
+      const layout = SIZES[type];
+      if (!layout) { members.length = 0; break; }
+      at = Math.ceil(at / layout[0]) * layout[0];
+      members.push([member, at, layout[1]]);
+      at += layout[1];
+    }
+    structs.set(name, members);
+  }
+  const vars = new Map();
+  for (const [, b, g, uniform, name, type] of code.matchAll(/@binding\(\s*(\d+)\s*\)\s*@group\(\s*(\d+)\s*\)\s*var(<uniform>)?\s*(\w+)\s*:\s*(\w+)/g)) vars.set(`${g},${b}`, { name, members: uniform && structs.get(type)?.length ? structs.get(type) : null });
+  return vars;
+}
+const BLOCKS = /\b(?:object|render|frame)\.(?=\w)/g;
+const plainText = (code) => code.replace(/struct (?:object|render|frame)Struct \{[^}]*\}/g, '').replace(/@binding\([^)]*\)\s*@group\([^)]*\)\s*var<uniform>\s*(?:object|render|frame)\s*:[^;]*;/g, '').replace(/@binding\(\s*\d+\s*\)\s*@group\(\s*\d+\s*\)/g, '@slot').replace(BLOCKS, '').replace(/\s+/g, ' ');
+
 class Buffer {
   constructor(d) { this.size = d.size; this.label = d.label; this.usage = d.usage; this.bytes = new Uint8Array((d.size + 3) & ~3); this.own = null; this.gone = false; }
   get print() { return (this.own ??= mix(words(this.bytes))); }
@@ -56,7 +85,9 @@ class View {
     return hash(...out);
   }
 }
-const seen = (r) => (r instanceof View ? r.print : r instanceof Texture ? r.createView().print : r.buffer ? `${r.buffer.print}@${r.offset ?? 0}+${r.size ?? ''}` : r.print);
+/** The bytes that are bound: where in a buffer they lie makes no difference to a shader. */
+const bound = ({ buffer, offset = 0, size }) => buffer.bytes.subarray(offset, offset + (size ?? buffer.size - offset));
+const seen = (r) => (r instanceof View ? r.print : r instanceof Texture ? r.createView().print : r.buffer ? (r.offset === undefined && r.size === undefined ? r.buffer.print : mix(words(bound(r)))) : r.print);
 const checkGone = (r) => { const x = r instanceof View ? r.t : r.buffer ?? r; if (x.gone) complaints.push(`used after destroy: ${x.label ?? x.what}`); };
 
 /** Remembers what it is told; `run` does it when the queue gets there. */
@@ -89,12 +120,27 @@ function play(list, out, state) {
     else if (kind === 'b') for (const bundle of a) play(bundle.list, out, state);
     else {
       const parts = [pipeline.print, a, JSON.stringify(state)];
-      for (const g of groups) if (g) { for (const e of g.entries) checkGone(e.resource); parts.push(g.entries.map((e) => e.binding + ':' + seen(e.resource)).join()); }
+      for (const g of groups) if (g) for (const e of g.entries) checkGone(e.resource);
+      if (options.byName) parts.push(named(pipeline, groups));
+      else for (const g of groups) if (g) parts.push(g.entries.map((e) => e.binding + ':' + seen(e.resource)).join());
       for (const v of vertices) if (v) { checkGone(v[0]); parts.push(v[0].print + '+' + v[1]); }
       if (index && a.startsWith('indexed')) parts.push(index[0].print + index[1] + index[2]);
       out.push(hash(...parts));
     }
   }
+}
+/** Everything a draw reads, by the names its shaders have for it, in alphabetical order. */
+function named(pipeline, groups) {
+  const out = new Set();
+  for (const vars of pipeline.vars) for (const [slot, { name, members }] of vars) {
+    const [g, b] = slot.split(',').map(Number);
+    const resource = groups[g]?.entries.find((e) => e.binding === b)?.resource;
+    if (!resource) { complaints.push(`nothing bound to ${name}`); continue; }
+    if (!members) { out.add(`${name}=${seen(resource)}`); continue; }
+    const bytes = bound(resource);
+    for (const [member, at, size] of members) out.add(`${member}=${mix(words(bytes.subarray(at, at + size)))}`);
+  }
+  return [...out].sort().join();
 }
 class Encoder {
   constructor() { this.list = []; }
@@ -135,10 +181,14 @@ const queue = {
     if (bytes.length % 4 || at % 4) complaints.push('a write that is not in fours');
     buffer.write(at, bytes);
   },
-  writeTexture(d, data, layout) {
+  writeTexture(d, data, layout, size) {
     const bytes = data.buffer ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
     const part = bytes.slice(0, bytes.length & ~3);
-    d.texture.put(d.mipLevel ?? 0, d.origin?.z ?? 0, hash(mix(words(part)), JSON.stringify(layout), d.origin ? JSON.stringify(d.origin) + d.texture.see(d.mipLevel ?? 0, d.origin.z ?? 0) : ''));
+    // Only what is written over a part of the texture leaves something of what was there.
+    const { x = 0, y = 0, z = 0 } = d.origin ?? {}, level = d.mipLevel ?? 0;
+    const [w, h] = Array.isArray(size) ? size : [size.width, size.height ?? 1];
+    const whole = x === 0 && y === 0 && w >= Math.max(1, d.texture.width >> level) && h >= Math.max(1, d.texture.height >> level);
+    d.texture.put(level, z, hash(mix(words(part)), JSON.stringify(layout), whole ? '' : JSON.stringify([x, y, w, h]) + d.texture.see(level, z)));
   },
   copyExternalImageToTexture(s, d) { d.texture.put(d.mipLevel ?? 0, d.origin?.z ?? 0, hash('image', s.source.width, s.source.height, s.source.tag ?? '', s.flipY ?? '')); },
   onSubmittedWorkDone: () => Promise.resolve(),
@@ -156,8 +206,8 @@ class ModelDevice {
   createBindGroup(d) { return { entries: [...d.entries].map((e) => ({ binding: e.binding, resource: e.resource.buffer instanceof Buffer ? { ...e.resource } : e.resource })) }; }
   createBindGroupLayout(d) { return { entries: d.entries }; }
   createPipelineLayout() { return {}; }
-  createShaderModule(d) { return { print: text(d.code), getCompilationInfo: async () => ({ messages: [] }) }; }
-  createRenderPipeline(d) { return { print: text(plain(d)), getBindGroupLayout: () => ({}) }; }
+  createShaderModule(d) { return { print: text(options.byName ? plainText(d.code) : d.code), vars: declared(d.code), getCompilationInfo: async () => ({ messages: [] }) }; }
+  createRenderPipeline(d) { return { print: text(plain(d)), vars: [d.vertex.module, d.fragment?.module].filter(Boolean).map((m) => m.vars), getBindGroupLayout: () => ({}) }; }
   createRenderPipelineAsync(d) { return Promise.resolve(this.createRenderPipeline(d)); }
   createCommandEncoder() { return new Encoder(); }
   createRenderBundleEncoder() { return new BundleEncoder(); }

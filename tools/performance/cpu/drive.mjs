@@ -1,6 +1,7 @@
 // How long the main thread works on each frame of a drive, module by module.
 //   node tools/performance/cpu/drive.mjs <build folder> [--map city] [--quality low] [--batches 30] [--mount head]
 //     [--profile out.cpuprofile] [--heap] [--json]
+// To compare two builds use versus.mjs, which lets them take turns.
 // The build is best made with `vite build --minify false`, so that a profile shows names.
 // The drive is the same every time: the autopilot's controls, recorded first, then handed to the
 // game as if a player held them. The hash of the car at the end says whether two builds drove alike.
@@ -100,7 +101,17 @@ const at10 = (x, q) => { const s = [...x].sort((p, r) => p - r); return s[Math.m
 const session = new inspector.Session();
 const post = (m, p) => new Promise((res, rej) => session.post(m, p, (e, r) => (e ? rej(e) : res(r))));
 
-if (opt('profile')) {
+if (process.send) {
+  // Driven by versus.mjs: one batch at a time, when it is this build's turn.
+  process.on('message', async (what) => {
+    if (what === 'done') { process.send({ hash: game.stats().hash, errors: errors.length }); setTimeout(() => process.exit(0), 50); return; }
+    for (const k of spent.keys()) spent.set(k, 0);
+    const total = await go(FRAMES);
+    process.send({ total, modules: Object.fromEntries([...spent].map(([k, v]) => [k, v / FRAMES])) });
+  });
+  process.send('ready');
+  await new Promise(() => {});
+} else if (opt('profile')) {
   session.connect();
   await post('Profiler.enable');
   await post('Profiler.setSamplingInterval', { interval: 100 });
