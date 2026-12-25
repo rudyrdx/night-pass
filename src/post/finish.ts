@@ -97,8 +97,13 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
     });
     If(taped.greaterThan(0), () => {
       const recorded = tape.picture(source, pixel, gain).toVar();
-      picture.assign(mix(picture, recorded, taped));
-      around.assign(mix(around, recorded, taped));
+      If(taped.lessThan(1), () => {
+        recorded.assign(mix(picture, recorded, taped));
+        around.assign(mix(around, recorded, taped));
+      }).Else(() => {
+        around.assign(recorded);
+      });
+      picture.assign(recorded);
     });
 
     // --- COMPRESSION: fine detail in dark areas is the first thing a video encoder throws away
@@ -137,21 +142,20 @@ export function createFinishStage(inputs: EffectInputs, light: LightNodes, noise
       signal.assign(mix(signal, vec3(most), burnt));
     });
     const level = luminance(signal).toVar();
-    const keep = mix(p.darkSaturation, p.saturation, smoothstep(0.02, 0.25, level));
-    signal.assign(mix(signal, max(mix(vec3(level), signal, keep), vec3(0)), p.exposureOn));
+    const keep = mix(1, mix(p.darkSaturation, p.saturation, smoothstep(0.02, 0.25, level)), p.exposureOn);
+    signal.assign(max(mix(vec3(level), signal, keep), vec3(0)));
     signal.addAssign(vec3(1.0, 0.95, 1.08).mul(p.blackSignal).mul(push.mul(0.5).add(0.5)).mul(p.exposureOn));
     signal.addAssign(sensorNoise(noiseNode, screen as V2, level as F, r2 as F));
 
     // --- CAMERA CURVE: straight, then a short hard shoulder; every channel clips on its own
-    const x = max(signal, vec3(0)).toVar();
-    const curve = vec3(x).toVar();
-    If(max(max(x.r, x.g), x.b).greaterThan(p.knee), () => {
+    const curve = max(signal, vec3(0)).toVar();
+    If(max(max(curve.r, curve.g), curve.b).greaterThan(p.knee), () => {
       const room = p.knee.oneMinus();
-      const bent = tanh(min(x.sub(p.knee).div(room), vec3(8))).mul(room).add(p.knee);
-      curve.assign(mix(x, bent, x.greaterThan(vec3(p.knee)).select(vec3(1), vec3(0))));
+      const bent = tanh(min(curve.sub(p.knee).div(room), vec3(8))).mul(room).add(p.knee);
+      curve.assign(mix(curve, bent, curve.greaterThan(vec3(p.knee)).select(vec3(p.exposureOn), vec3(0))));
     });
     const floor = p.blackFloor.mul(p.exposureOn);
-    const shown = (sRGBTransferOETF(mix(x, curve, p.exposureOn).clamp(0, 1).mul(floor.oneMinus()).add(floor)) as V3).toVar();
+    const shown = (sRGBTransferOETF(curve.clamp(0, 1).mul(floor.oneMinus()).add(floor)) as V3).toVar();
     If(p.look.greaterThan(0), () => {
       const near = luminance(scattered).mul(gain).toVar();
       const uneven = pane.g.mul(0.6).add(near.div(near.add(0.02))).sub(0.35).mul(p.hazeUneven).add(1);

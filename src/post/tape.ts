@@ -1,6 +1,6 @@
 import type { Node, TextureNode } from 'three/webgpu';
 import { Vector2 } from 'three/webgpu';
-import { Fn, hash, int, ivec2, max, mix, sin, smoothstep, sqrt, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, If, hash, int, ivec2, max, mix, sin, smoothstep, sqrt, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { EffectInputs } from '../render/api';
 import type { LightNodes } from './light';
 import { NOISE_SIGMA, NOISE_SIZE } from './noise';
@@ -80,15 +80,15 @@ export function createTape(inputs: EffectInputs, light: LightNodes, noise: Textu
       const sum = vec3(0).toVar();
       ALONG.forEach((w, i) => sum.addAssign(near(p.tapeSoftness.mul(i - 2) as F).mul(w)));
       const soft = sum.dot(LUMA).toVar();
-      const tint = sum.sub(soft).mul(IN_PLACE).toVar();
+      const colour = sum.mul(IN_PLACE).toVar();
       const left = BLEED.map(([x, w]) => {
         const c = near(p.tapeBleed.mul(-x) as F).toVar();
-        const y = c.dot(LUMA).toVar();
-        tint.addAssign(c.sub(y).mul(w));
-        return y;
+        colour.addAssign(c.mul(w));
+        return c;
       });
+      const tint = colour.sub(colour.dot(LUMA)); // the weights of LUMA add up to 1, so the brightness of the sum is taken off once
       // After an edge the line first goes too far, then a little the other way.
-      const ring = soft.sub(left[0]!).sub(soft.sub(left[1]!).mul(0.45)).clamp(-0.5, 0.5);
+      const ring = soft.sub(left[0]!.dot(LUMA)).sub(soft.sub(left[1]!.dot(LUMA)).mul(0.45)).clamp(-0.5, 0.5);
       const bright = max(soft.add(ring.mul(p.tapeRinging)), 0);
       const mixed = max(vec3(bright).add(tint), vec3(0)).toVar();
       return mixed.mul(mixed).div(gain) as unknown as V3;
@@ -114,12 +114,13 @@ export function createTape(inputs: EffectInputs, light: LightNodes, noise: Textu
       y.assign(y.mul(black.oneMinus()).add(black));
 
       // A flake missing from the tape: a pale streak one line high that dies away to the right.
-      const along = screen.x.sub(u.dropout.y).div(u.dropout.z).toVar();
-      const here = line.equal(u.dropout.x.mul(TAPE_LINES).floor()).and(along.greaterThan(0)).and(along.lessThan(1));
-      const ragged = hash(screen.x.mul(300).floor().add(line)).mul(0.5).add(0.5);
-      const lost = here.select(along.oneMinus().mul(u.dropout.w).mul(ragged), 0).toVar();
-      y.assign(mix(y, 0.62, lost));
-      tint.mulAssign(lost.oneMinus());
+      If(u.dropout.w.greaterThan(0).and(line.equal(u.dropout.x.mul(TAPE_LINES).floor())), () => {
+        const along = screen.x.sub(u.dropout.y).div(u.dropout.z).toVar();
+        const ragged = hash(screen.x.mul(300).floor().add(line)).mul(0.5).add(0.5);
+        const lost = along.greaterThan(0).and(along.lessThan(1)).select(along.oneMinus().mul(u.dropout.w).mul(ragged), 0).toVar();
+        y.assign(mix(y, 0.62, lost));
+        tint.mulAssign(lost.oneMinus());
+      });
       return vec3(y).add(tint).clamp(0, 1) as V3;
     },
 
