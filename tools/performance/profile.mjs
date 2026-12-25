@@ -147,8 +147,9 @@ async function main() {
 }
 
 if (import.meta.url === new URL(`file:///${process.argv[1].replace(/\\/g, '/')}`).href) {
+  // Said out loud: a page that was still opening when another failed would keep the process alive.
   main().catch((error) => {
     console.error(error.message);
     process.exitCode = 2;
-  });
+  }).finally(() => process.exit());
 }
