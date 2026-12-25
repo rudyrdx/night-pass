@@ -48,7 +48,7 @@ import {
 } from 'three/tsl';
 import type { FrameContext } from '../core/types';
 import type { Lamp } from './lamps';
-import { hazeDensity, headlightCandela, headlights, lampAt, lampLevel, lampTables, surfaceDistance } from './shared';
+import { candelaAlong, hazeDensity, headlights, lampAt, lampLevel, lampTables, surfaceDistance, type LampRay } from './shared';
 
 const COLUMNS = 128;
 const ROWS = 72;
@@ -135,6 +135,15 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
       Fn(() => {
         const step = ray().toVar();
         const metres = step.length().toVar();
+        // All samples lie on one straight line, so its start and its direction are turned into the lamps' frame once,
+        // here, and each sample only adds up.
+        const inLampFrame = (v: V3): V3 => vec3(v.dot(headlights.right), v.dot(headlights.up), v.dot(headlights.forward)) as unknown as V3;
+        const direction = inLampFrame(step as unknown as V3).toVar();
+        const metres2 = step.dot(step).toVar();
+        const lamps = ([[headlights.leftPosition, headlights.leftAim], [headlights.rightPosition, headlights.rightAim]] as const).map(([position, aim]) => {
+          const from = cameraPosition.sub(position).toVar() as unknown as V3;
+          return { from: inLampFrame(from).toVar(), along: from.dot(step).toVar(), aim: aim as unknown as Node<'vec2'> };
+        });
         const total: F[] = [];
         for (let k = 0; k < 4; k++) {
           const near = SLICES[k]!;
@@ -147,19 +156,19 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
             const e1 = near * Math.pow(far / near, (i + 1) / steps);
             const t = Math.sqrt(e0 * e1);
             const p = cameraPosition.add(step.mul(t)).toVar() as unknown as V3;
-            const path = metres.mul(t).add(p.sub(headlights.leftPosition).length());
             // The hot points right at the lamps are softened: a few samples cannot follow them.
-            const lit = (lampPosition: V3, aim: Node<'vec2'>): F => {
-              const beam = p.sub(lampPosition).toVar() as unknown as V3;
+            const [left, right] = lamps.map(({ from, along, aim }) => {
+              const beam = from.add(direction.mul(t)).toVar();
               const d2 = beam.dot(beam).toVar();
+              const length = d2.sqrt().toVar();
               // Droplets throw little light back, slightly more exactly along the beam.
-              const offAxis = float(1).sub(beam.dot(step).div(d2.sqrt().mul(metres))).max(0);
+              const offAxis = float(1).sub(along.add(metres2.mul(t)).div(length.mul(metres))).max(0);
               const phase = exp(offAxis.mul(-1500)).mul(0.004).add(0.0045);
-              return headlightCandela(beam, aim).mul(phase).div(d2.add(2.5)) as unknown as F;
-            };
-            const lux = lit(headlights.leftPosition as unknown as V3, headlights.leftAim as unknown as Node<'vec2'>)
-              .add(lit(headlights.rightPosition as unknown as V3, headlights.rightAim as unknown as Node<'vec2'>))
-              .mul(exp(path.mul(density).negate()));
+              const candela = candelaAlong({ forward: beam.z, right: beam.x, up: beam.y, length } as unknown as LampRay, aim);
+              return { length, light: candela.mul(phase).div(d2.add(2.5)) as unknown as F };
+            }) as unknown as [{ length: F; light: F }, { length: F; light: F }];
+            const path = metres.mul(t).add(left.length);
+            const lux = left.light.add(right.light).mul(exp(path.mul(density).negate()));
             sum.addAssign(lux.mul(thickness(p)).mul(metres.mul(e1 - e0)));
           }
           total.push(sum);

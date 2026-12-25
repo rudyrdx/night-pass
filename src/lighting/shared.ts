@@ -117,17 +117,29 @@ export function getPatternTexture(): DataTexture {
   return t;
 }
 
-const candela = (ray: Node<'vec3'>, aim: Node<'vec2'>, withSpill: boolean): Node<'float'> => {
-  const z = ray.dot(headlights.forward).toVar();
+/** One ray in the lamps' common frame: metres forward, to the right and up, and its length. */
+export interface LampRay {
+  forward: Node<'float'>;
+  right: Node<'float'>;
+  up: Node<'float'>;
+  length: Node<'float'>;
+}
+
+const candela = (ray: Node<'vec3'>, aim: Node<'vec2'>, withSpill: boolean): Node<'float'> =>
+  candelaAlong({ forward: ray.dot(headlights.forward), right: ray.dot(headlights.right), up: ray.dot(headlights.up), length: ray.length() } as unknown as LampRay, aim, withSpill);
+
+/** headlightCandela() for a caller that has the ray in the lamps' frame already. */
+export const candelaAlong = (ray: LampRay, aim: Node<'vec2'>, withSpill = false): Node<'float'> => {
+  const z = ray.forward.toVar();
   const inv = z.max(1e-3).reciprocal();
-  const t = vec2(ray.dot(headlights.right), ray.dot(headlights.up)).mul(inv).sub(aim).toVar();
+  const t = vec2(ray.right, ray.up).mul(inv).sub(aim).toVar();
   const uv = t.div(t.abs().add(vec2(PATTERN_K_H, PATTERN_K_V))).mul(0.5).add(0.5);
   const cd = texture(getPatternTexture(), uv, 0);
   // Nothing goes backwards; the housing hides the last few degrees to the side.
   const beam = mix(cd.r, cd.g, headlights.highBeam);
   return (withSpill ? beam.add(cd.b.mul(headlights.sideSpill)) : beam)
     .mul(headlights.intensity)
-    .mul(z.div(ray.length().max(1e-3)).smoothstep(0.0, 0.12)) as unknown as Node<'float'>;
+    .mul(z.div(ray.length.max(1e-3)).smoothstep(0.0, 0.12)) as unknown as Node<'float'>;
 };
 
 /** Intensity in candela that one lamp sends along `ray` (world, any length, pointing away from the lamp). The beam only, without the side spill. */
