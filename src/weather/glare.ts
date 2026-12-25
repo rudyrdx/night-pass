@@ -154,7 +154,7 @@ export class Glare {
       LEVELS.forEach((level) => light.addAssign(soft(at as unknown as Node<'vec2'>, level).mul(2 ** ((level - 2) / 2))));
       light.mulAssign(this.amount);
 
-      const h = glass.hit(at);
+      const h = glass.hit(at as unknown as Node<'vec2'>, glass.ownWay());
       If(h.front.greaterThan(0.5).and(outsideCar.lessThan(0.5)), () => {
         // Fine grooves scatter light at right angles to themselves: a streak through the lamp towards the pivot.
         const fresh = float(0).toVar();
