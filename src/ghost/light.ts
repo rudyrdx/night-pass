@@ -12,7 +12,7 @@
  */
 import { AnalyticLightNode, Light, Vector3, Vector4 } from 'three/webgpu';
 import {
-  Fn, If, cameraPosition, cameraViewMatrix, cameraWorldMatrix, exp, float, normalView, normalWorld, positionViewDirection, positionWorld, uniform, vec3, vec4,
+  Fn, If, cameraPosition, cameraViewMatrix, cameraWorldMatrix, exp, float, normalView, normalWorld, positionViewDirection, positionWorld, renderGroup, uniform, vec3, vec4,
 } from 'three/tsl';
 import { takesLight } from '../lighting/rig-light';
 
@@ -23,21 +23,21 @@ export type N = any;
 export class GhostLight extends Light {
   readonly isGhostLight = true;
   /** Lamp centres, world. */
-  readonly left = uniform(new Vector3());
-  readonly right = uniform(new Vector3());
+  readonly left = uniform(new Vector3()).setGroup(renderGroup);
+  readonly right = uniform(new Vector3()).setGroup(renderGroup);
   /** The ghost's own axes, world: to its right, up, and backwards. */
-  readonly axisRight = uniform(new Vector3(1, 0, 0));
-  readonly axisUp = uniform(new Vector3(0, 1, 0));
-  readonly axisBack = uniform(new Vector3(0, 0, 1));
+  readonly axisRight = uniform(new Vector3(1, 0, 0)).setGroup(renderGroup);
+  readonly axisUp = uniform(new Vector3(0, 1, 0)).setGroup(renderGroup);
+  readonly axisBack = uniform(new Vector3(0, 0, 1)).setGroup(renderGroup);
   /** Linear RGB times candela. Black = off. */
-  readonly leftPower = uniform(new Vector3());
-  readonly rightPower = uniform(new Vector3());
+  readonly leftPower = uniform(new Vector3()).setGroup(renderGroup);
+  readonly rightPower = uniform(new Vector3()).setGroup(renderGroup);
   /**
    * x, y half width and half height of the lit lens, metres; z the brightest a reflection may get (red channel,
    * cd/m²: never brighter than the lamp looks); w extinction of the air per metre. One vector, so that writing it
    * every frame allocates nothing.
    */
-  readonly lens = uniform(new Vector4(0.1, 0.055, 100, 0.003));
+  readonly lens = uniform(new Vector4(0.1, 0.055, 100, 0.003)).setGroup(renderGroup);
 
   constructor() {
     super(0xffffff, 1);

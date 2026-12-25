@@ -153,3 +153,20 @@ describe('beads on the glass', () => {
     expect(worst).toBeLessThan(soaked / 3);
   });
 });
+
+describe('the texture that says how long ago the blades passed', () => {
+  it('goes to the card only while something in it changes', () => {
+    const { water, input, to } = rig();
+    water.update(input);
+    const start = water.age.version;
+    expect(start).toBeGreaterThan(0); // Never sent, a texture stays empty.
+    to(0.4, 1);
+    expect(water.age.version).toBeGreaterThan(start + 50);
+    // Parked, and long enough for every age to have reached its limit.
+    input.wiper = 0;
+    for (let i = 0; i < 70 * FPS; i++) water.update(input);
+    const still = water.age.version;
+    for (let i = 0; i < FPS; i++) water.update(input);
+    expect(water.age.version).toBe(still);
+  });
+});

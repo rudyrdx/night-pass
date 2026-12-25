@@ -19,7 +19,7 @@
  *    so lamps leave a sharp streak inside a wide soft one. Two lobes.
  */
 import { LightingModel, MeshStandardNodeMaterial } from 'three/webgpu';
-import { If, cameraWorldMatrix, float, mix, normalView, positionViewDirection, positionWorld, property, roughness, smoothstep, step, uniform, vec3 } from 'three/tsl';
+import { If, cameraWorldMatrix, float, mix, normalView, positionViewDirection, positionWorld, property, renderGroup, roughness, smoothstep, step, uniform, vec3 } from 'three/tsl';
 import { Color, Vector2, Vector3 } from 'three/webgpu';
 
 // TSL's published types do not follow values through long chains; nodes built
@@ -53,8 +53,8 @@ export const surf = {
 
 /** Faint light from the sky and the lit haze, in cd/m². What puddles show when no lamp is in them. */
 export const skyGlow = {
-  horizon: uniform(new Color(0.012, 0.0125, 0.0135)),
-  zenith: uniform(new Color(0.0022, 0.0025, 0.0032)),
+  horizon: uniform(new Color(0.012, 0.0125, 0.0135)).setGroup(renderGroup),
+  zenith: uniform(new Color(0.0022, 0.0025, 0.0032)).setGroup(renderGroup),
 };
 
 /**
@@ -63,13 +63,13 @@ export const skyGlow = {
  */
 export const mouth = {
   /** Middle of the opening at road level, unit vectors into the tunnel and to the right. */
-  centre: uniform(new Vector3()),
-  inward: uniform(new Vector3(0, 0, -1)),
-  right: uniform(new Vector3(1, 0, 0)),
+  centre: uniform(new Vector3()).setGroup(renderGroup),
+  inward: uniform(new Vector3(0, 0, -1)).setGroup(renderGroup),
+  right: uniform(new Vector3(1, 0, 0)).setGroup(renderGroup),
   /** Half width and height of the opening, metres. */
-  size: uniform(new Vector2(4.5, 5.6)),
+  size: uniform(new Vector2(4.5, 5.6)).setGroup(renderGroup),
   /** Luminance of the lit lower wall, cd/m², already faded for distance. 0 = no tunnel ahead. */
-  color: uniform(new Color(0, 0, 0)),
+  color: uniform(new Color(0, 0, 0)).setGroup(renderGroup),
 };
 
 const mouthSeenAlong = (dir: N, blur: N): N => {
@@ -128,7 +128,7 @@ const below = ({ a2, rest, seen }: Lobe, nh2: N, nl: N, nv: N): N => {
 export type MirrorSource = (direction: N, roughness: N, lobes: { alphaSharp: N; alphaWide: N; sharpness: N }) => N;
 
 /** Strength of the mirror source, 0 = off. */
-export const mirrorAmount = uniform(1);
+export const mirrorAmount = uniform(1).setGroup(renderGroup);
 
 class WetLightingModel extends LightingModel {
   /**

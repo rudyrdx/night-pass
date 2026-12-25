@@ -26,6 +26,7 @@ import {
   normalWorldGeometry,
   positionView,
   positionWorld,
+  renderGroup,
   sin,
   smoothstep,
   step,
@@ -47,15 +48,15 @@ import type { RoadStyle } from '../core/types';
 
 /** Live controls. The module writes time and rain each frame; the rest are look settings. */
 export const roadUniforms = {
-  time: uniform(0),
+  time: uniform(0).setGroup(renderGroup),
   /** 0..1 falling rain: drives the ripples. */
-  rain: uniform(0.6),
+  rain: uniform(0.6).setGroup(renderGroup),
   /** 0 dry .. 1 soaked. */
-  wetness: uniform(0.75),
+  wetness: uniform(0.75).setGroup(renderGroup),
   /** Paint: 0 fresh .. 1 almost gone. */
-  paintWear: uniform(0.5),
+  paintWear: uniform(0.5).setGroup(renderGroup),
   /** Where the start/finish band is, metres along the course. */
-  startS: uniform(-100),
+  startS: uniform(-100).setGroup(renderGroup),
 };
 
 export const rot = (p: N, a: number): N => {
