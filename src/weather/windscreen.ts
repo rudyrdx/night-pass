@@ -27,7 +27,7 @@ import {
   type PassNode,
   type TextureNode,
 } from 'three/webgpu';
-import { Fn, If, context, float, mix, passTexture, renderGroup, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Discard, Fn, If, context, float, mix, passTexture, renderGroup, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { OverlayBuilder, OverlayInputs } from '../render/api';
 import { LINE_ROWS, ROW } from './blades';
 import { Glare } from './glare';
@@ -103,6 +103,7 @@ class GlassPassNode extends NodeBase {
 
   readonly views = new GlassViews();
   readonly glare: Glare;
+  private ready = false;
 
   constructor(
     private readonly inputs: OverlayInputs,
@@ -134,6 +135,9 @@ class GlassPassNode extends NodeBase {
   }
 
   override setup(builder: NodeBuilder): Node<'vec4'> {
+    // Two materials read the views, drawn through the glass and over the picture from the bumper: once is enough.
+    if (this.ready) return vec4(0) as unknown as Node<'vec4'>;
+    this.ready = true;
     const shared = context((builder as unknown as { getSharedContext(): object }).getSharedContext());
     const { outsideCar, glare } = this;
     this.views.setup(shared, { outside: (place, half) => this.outside(place, half), sources: (at) => glare.source(at), outsideCar });
@@ -218,7 +222,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
   const streaks = noise.slice('glass streaks', { x: grid([-leaning * 24 + 3 * front.b0, leaning * 24 + 3 * front.b1], 1), y: grid([2.6 * front.b0 - FLOW, 2.6 * front.b1], 1), z: 3 }, true);
   const tears = noise.slice('glass tears', { x: grid([-leaning, leaning], 7), y: grid([3 * front.b0 - 0.8 * FLOW, 3 * front.b1], 1), z: 9 }, false);
 
-  const overlay: OverlayBuilder = ({ onDispose, ...inputs }) => {
+  const overlay: OverlayBuilder = ({ onDispose, patch, ...inputs }) => {
     const pass = new GlassPassNode(inputs, glass, water, outsideCar, lens);
     passes.add(pass);
     onDispose?.(() => {
@@ -260,6 +264,29 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
       }
       return fill(sum, total).div(total) as unknown as Node<'vec3'>;
     };
+
+    /** The drops on the camera's own lens, for the bumper mount: where they cover the picture, how much, and what they show. */
+    const onLens = (at: Node<'vec2'>, draw: (shown: Node<'vec3'>, cover: Node<'float'>) => void): void => {
+      const place = vec2(at.x.sub(0.5).mul(aspect), at.y.sub(0.5).negate()) as unknown as Node<'vec2'>;
+      const { cover, slope } = lens.sample(place);
+      If(cover.greaterThan(0.004), () => {
+        const seen = at.sub(vec2(slope.x.div(aspect), slope.y.negate()).mul(0.42)) as unknown as Node<'vec2'>;
+        const shown = disc(seen, 0.03, 10).min(vec3(GLINT * 2)).mul(slope.length().smoothstep(0.4, 1.1).mul(-0.25).add(1));
+        draw(shown as unknown as Node<'vec3'>, cover.mul(0.92) as unknown as Node<'float'>);
+      });
+    };
+
+    // From the bumper a few soft drops cover little of the picture and read only the small copy of it.
+    patch?.({
+      when: () => outsideCar.value > 0.5,
+      node: Fn(() => {
+        behind = vec3(0) as unknown as Node<'vec3'>; // Outside the car the cabin covers nothing of the copy.
+        const out = vec4(0).toVar();
+        onLens(uv().toVar() as unknown as Node<'vec2'>, (shown, cover) => out.assign(vec4(shown, cover)));
+        Discard(out.a.lessThanEqual(0));
+        return out;
+      })() as unknown as Node<'vec4'>,
+    });
 
     return Fn(() => {
       const at = uv().toVar();
@@ -575,21 +602,16 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         });
       };
 
-      If(outsideCar.greaterThan(0.5), () => {
-        const place = vec2(at.x.sub(0.5).mul(aspect), at.y.sub(0.5).negate()) as unknown as Node<'vec2'>;
-        const { cover, slope } = lens.sample(place);
-        If(cover.greaterThan(0.004), () => {
-          const seen = at.sub(vec2(slope.x.div(aspect), slope.y.negate()).mul(0.42)) as unknown as Node<'vec2'>;
-          base.assign(mix(base, disc(seen, 0.03, 10).min(vec3(GLINT * 2)).mul(slope.length().smoothstep(0.4, 1.1).mul(-0.25).add(1)), cover.mul(0.92)));
-        });
-      }).Else(() => {
+      const indoors = (): void => {
         const { t, hit } = glass.ray(at);
         // The cabin hides nearly half of the glass: there the picture stays as it is.
         If(inputs.viewDistance(at).greaterThan(t), () => {
           const h = hit();
           If(h.inside.greaterThan(0.5), () => lookThrough(h, t));
         });
-      });
+      };
+      if (patch) indoors();
+      else If(outsideCar.greaterThan(0.5), () => onLens(at, (shown, cover) => base.assign(mix(base, shown, cover)))).Else(indoors);
       return vec4(base, 1);
     })() as unknown as Node<'vec4'>;
   };

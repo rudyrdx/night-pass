@@ -14,6 +14,7 @@
  *      full resolution, no temporal filter, no motion blur. There is no depth buffer in this step: hide
  *      what is behind the scene with `nodes.viewDistance(screenUV)`. Unlit, transparent materials only.
  *   6. OVERLAY NODES  builders from addOverlay(): windscreen water. May sample the image anywhere.
+ *      An overlay that covers little of the picture may be blended over it in place instead, see OverlayPatch.
  *   7. FINISH  the `finish` stage returned by the effects builder: lens, exposure, tone curve, noise.
  *   8. sRGB encoding + output dithering to the canvas. Nobody else may do these two.
  *
@@ -93,6 +94,19 @@ export interface OverlayInputs extends SceneNodes {
   below: Vec4Node;
   /** Register cleanup for this build. Called when the renderer rebuilds or discards the overlay stage. */
   onDispose?(release: () => void): void;
+  /** Offer another way to draw this overlay. Only there while it is the only one. */
+  patch?(patch: OverlayPatch): void;
+}
+
+/**
+ * An overlay that at times covers only parts of the picture. Then it is blended over the picture where it stands, and
+ * the pass that copies the whole of it from one full-size target to another is left out.
+ */
+export interface OverlayPatch {
+  /** rgb = the new colour, a = how much of the old one it covers, 0..1. Must not read `color` or `below`; discard what stays as it is. */
+  node: Vec4Node;
+  /** Asked before the stage is drawn, every frame: draw it this way now? */
+  when(): boolean;
 }
 
 export interface EffectStages {
