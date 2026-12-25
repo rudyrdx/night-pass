@@ -110,6 +110,10 @@ export async function createLighting(deps: LightingDeps, options: LightingOption
       const s = frame.vehicle.s;
       const length = track && track.closed ? track.length : 0;
       reflected.count.value = reflections.select(s, length, 14, far ? 420 : 240, frame.dt, reflected.slots, null);
+      for (let k = 0; k < MAX_REFLECTED; k++) {
+        const slot = reflected.slots.array[k]!;
+        (k < 4 ? reflected.first : reflected.second).value.setComponent(k % 4, slot.z > 0 ? slot.x : -1);
+      }
       nearest.select(s, length, -12, far ? 260 : 120, frame.dt, nearLamps.position, nearLamps.color);
 
       // The same lamps as the driver's mirrors need them: behind as well as ahead, in the body frame.
@@ -247,7 +251,7 @@ function createSelector(lamps: Lamp[], count: number, far: Float64Array | null =
           const lit = lampTables.blink.value.getComponent(lamp.blink);
           colors.array[k]!.set(lamp.rgb[0] * lit, lamp.rgb[1] * lit, lamp.rgb[2] * lit, 0);
         } else {
-          slot.set(i, weight[k]!, 0, 0);
+          slot.set(i, weight[k]!, 1, 0);
         }
       }
       return used;
