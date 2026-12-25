@@ -51,16 +51,19 @@ class Place {
 }
 
 class Sheet {
-  readonly words = new Uint32Array(SHEET / 4);
+  readonly words: Uint32Array;
   /** 1 for every STEP that the card does not have yet as it is here. */
-  readonly changed = new Uint8Array(SHEET / STEP);
+  readonly changed: Uint8Array;
   /** First free word. */
   end = 0;
-  constructor(readonly buffer: GPUBuffer) {}
+  constructor(readonly buffer: GPUBuffer) {
+    this.words = new Uint32Array(buffer.size / 4);
+    this.changed = new Uint8Array(buffer.size / STEP);
+  }
 
   mark(from: number, to: number): void {
-    const last = ((to - 1) * 4) >> 8;
-    for (let i = (from * 4) >> 8; i <= last; i++) this.changed[i] = 1;
+    const last = Math.floor(((to - 1) * 4) / STEP);
+    for (let i = Math.floor((from * 4) / STEP); i <= last; i++) this.changed[i] = 1;
   }
 }
 
@@ -115,7 +118,7 @@ export class UniformSheets {
     let sheet = this.sheets[this.sheets.length - 1];
     if (!sheet || sheet.end + room > sheet.words.length) {
       // 8 = COPY_DST, 64 = UNIFORM: the names are not there before a page has WebGPU.
-      sheet = new Sheet(this.device.createBuffer({ label: `uniforms ${this.sheets.length}`, size: SHEET, usage: 8 | 64 }));
+      sheet = new Sheet(this.device.createBuffer({ label: `uniforms ${this.sheets.length}`, size: Math.max(SHEET, room * 4), usage: 8 | 64 }));
       this.sheets.push(sheet);
     }
     const place: Place = new Place(sheet, sheet.end, words, () => {
