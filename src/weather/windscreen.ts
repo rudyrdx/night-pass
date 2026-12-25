@@ -253,19 +253,21 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
 
     /** What is straight behind the glass at this pixel. Set at the start of the pass. */
     let behind = vec3(0) as unknown as Node<'vec3'>;
+    /** The copy of the view: light, and the share of it that is outside the car. `level`: 0 = half the size of the picture, see FINEST_LEVEL. */
+    const copy = (at: Node<'vec2'>, level: number): Node<'vec4'> =>
+      outside.sample(at.clamp(0.002, 0.998)).level(float(level - FINEST_LEVEL)) as unknown as Node<'vec4'>;
     /**
-     * Outside light at an image position. Where that position is covered by the cabin, use what is
+     * Light from reads of the copy added up, `weight` in all. Where they are covered by the cabin, use what is
      * straight behind the glass instead: glass near a pillar is as clear as glass anywhere else.
-     * `level`: how coarse, 0 = half the size of the picture, see FINEST_LEVEL.
      */
-    const look = (at: Node<'vec2'>, level: number): Node<'vec3'> => {
-      const s = (outside.sample(at.clamp(0.002, 0.998)).level(float(level - FINEST_LEVEL)) as unknown as Node<'vec4'>).toVar();
-      return s.rgb.add(behind.mul(s.a.oneMinus())) as unknown as Node<'vec3'>;
-    };
+    const fill = (sum: Node<'vec4'>, weight: number): Node<'vec3'> =>
+      sum.rgb.add(behind.mul(float(weight).sub(sum.a))) as unknown as Node<'vec3'>;
+    /** Outside light at an image position. */
+    const look = (at: Node<'vec2'>, level: number): Node<'vec3'> => fill(copy(at, level).toVar(), 1);
 
     /** Round, smooth blur: `radius` in image heights. Mip levels alone give square blocks around lamps. */
     const disc = (at: Node<'vec2'>, radius: number, taps: number): Node<'vec3'> => {
-      const sum = vec3(0).toVar();
+      const sum = vec4(0).toVar();
       let total = 0;
       // Each tap covers its share of the disc: pick the mip level whose texel has that size (540 texels high).
       const level = Math.max(FINEST_LEVEL, Math.log2((radius * 540 * 1.77) / Math.sqrt(taps)));
@@ -275,9 +277,9 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         const weight = Math.exp(-2.6 * r * r);
         total += weight;
         const offset = vec2(float(Math.cos(turn) * r * radius).div(aspect), Math.sin(turn) * r * radius);
-        sum.addAssign(look(at.add(offset) as unknown as Node<'vec2'>, level).mul(weight));
+        sum.addAssign(copy(at.add(offset) as unknown as Node<'vec2'>, level).mul(weight));
       }
-      return sum.div(total) as unknown as Node<'vec3'>;
+      return fill(sum, total).div(total) as unknown as Node<'vec3'>;
     };
 
     return Fn(() => {
@@ -463,7 +465,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         If(smearing.greaterThan(0.004), () => {
           // Light is smeared across the arcs: every lamp gets a short streak pointing at the wiper pivot.
           const dir = toImage(across).toVar();
-          const smear = vec3(0).toVar();
+          const smear = vec4(0).toVar();
           const taps = 13;
           let total = 0;
           for (let i = 0; i < taps; i++) {
@@ -471,9 +473,9 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
             const weight = Math.exp(-3.2 * Math.abs(x));
             total += weight;
             // Taps spread apart towards the ends of the streak; the mip level follows their spacing.
-            smear.addAssign(look(at.add(dir.mul(x * Math.abs(x) * 0.055)), 1 + 2.2 * Math.abs(x)).mul(weight));
+            smear.addAssign(copy(at.add(dir.mul(x * Math.abs(x) * 0.055)) as unknown as Node<'vec2'>, 1 + 2.2 * Math.abs(x)).mul(weight));
           }
-          base.assign(mix(base, smear.div(total).mul(0.94), smearing.min(0.5)));
+          base.assign(mix(base, fill(smear, total).mul(0.94 / total), smearing.min(0.5)));
         });
 
         // --- Soaked glass no blade has touched yet ----------------------------------------------------
