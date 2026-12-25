@@ -2,6 +2,8 @@
 // (a b, b a, a b ...), so that whatever else the machine is doing falls on both alike.
 //   node tools/performance/cpu/versus.mjs <build a> <build b> [--map city] [--quality low] [--pairs 40]
 // For each part: the medians, and the median of the differences within a pair with the middle half of them.
+// "processor time used" is what the system charged each process for, over the whole run: waiting for a processor that
+// somebody else has is not in it, the collector and the compiler of the engine are.
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -32,5 +34,8 @@ const line = (name, get) => {
   console.log(name.padEnd(24), at(x, 0.5).toFixed(4).padStart(8), at(y, 0.5).toFixed(4).padStart(8), `${at(d, 0.5) < 0 ? '' : '+'}${at(d, 0.5).toFixed(4)}`.padStart(9), `(${at(d, 0.25).toFixed(4)} to ${at(d, 0.75).toFixed(4)})`, `${d.filter((v) => v < 0).length}/${pairs} faster`);
 };
 line('all', (r) => r.total);
+const mean = (x) => x.reduce((s, r) => s + r.used, 0) / x.length;
+const [ua, ub] = [mean(runs[0]), mean(runs[1])];
+console.log('processor time used'.padEnd(24), ua.toFixed(4).padStart(8), ub.toFixed(4).padStart(8), `${ub < ua ? '' : '+'}${(ub - ua).toFixed(4)}`.padStart(9), `(${((100 * (ub - ua)) / ua).toFixed(1)}%)`);
 for (const k of Object.keys(runs[0][0].modules)) line(k, (r) => r.modules[k]);
 process.exit(0);

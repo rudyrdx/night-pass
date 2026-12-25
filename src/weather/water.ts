@@ -101,12 +101,14 @@ export const AGE_BINS = 256;
 export const NEVER = 1000;
 
 /** Small fast generator; the water never needs to be reproducible, only cheap. */
-let seedState = 0x2545f491;
+const seedState = new Int32Array([0x2545f491]); // In a plain variable, Chrome makes a new object of every such large number.
 function rnd(): number {
-  seedState ^= seedState << 13;
-  seedState ^= seedState >>> 17;
-  seedState ^= seedState << 5;
-  return (seedState >>> 0) / 4294967296;
+  let x = seedState[0]!;
+  x ^= x << 13;
+  x ^= x >>> 17;
+  x ^= x << 5;
+  seedState[0] = x;
+  return (x >>> 0) / 4294967296;
 }
 
 function gaussian(): number {
@@ -737,6 +739,7 @@ export class GlassWater {
   }
 
   private runners(dt: number, v: number): void {
+    const k = 1 - Math.exp(-dt * 14);
     for (let i = this.n - 1; i >= 0; i--) {
       const pi = this.rp[i]!;
       const p = this.panes[pi]!;
@@ -766,7 +769,6 @@ export class GlassWater {
       const speed = Math.min(1.1, drive * mobility * stick);
       const ta = (dirA - dirB * sway) * speed;
       const tb = (dirB + dirA * sway) * speed;
-      const k = 1 - Math.exp(-dt * 14);
       this.rvx[i]! += (ta - this.rvx[i]!) * k;
       this.rvy[i]! += (tb - this.rvy[i]!) * k;
       const x0 = this.rx[i]!;

@@ -80,6 +80,7 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   const setup = pad && createSetup(pad, () => show(resting()));
   const layer = el('div', 'np-ui np-loading', osd.element, start.element, pause.element, credits.element, benchmark.element);
   if (setup) layer.append(setup.element);
+  let loading = true;
   let back: HTMLElement | null = null;
   if (demo?.back) {
     back = button('Back to the maps', () => demo.back!(), chars(['> Maps', 'dim']));
@@ -300,7 +301,8 @@ export function createUI(root: HTMLElement, game: UiGame, options: UiOptions = {
   const offButton = pad?.onPadButton(onButton);
   const offFrame = game.onFrame(() => {
     // Until the first picture the page's own loading line stands where the camera text goes.
-    if (layer.classList.contains('np-loading')) {
+    if (loading) {
+      loading = false;
       layer.classList.remove('np-loading');
       // A controller may have been touched while everything was loading.
       const status = pad?.getPad();
