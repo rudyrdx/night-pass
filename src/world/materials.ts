@@ -43,6 +43,7 @@ import {
   normalWorldGeometry,
   positionLocal,
   positionWorld,
+  renderGroup,
   screenSize,
   smoothstep,
   texture,
@@ -138,9 +139,9 @@ export function createWorldMaterials(
   glowMap: Texture,
 ): WorldMaterials {
   const noise = (at: V2): V4 => texture(tex.noise, at) as unknown as V4;
-  const wetness = uniform(0.8);
-  const time = uniform(0);
-  const retroGain = uniform(1);
+  const wetness = uniform(0.8).setGroup(renderGroup);
+  const time = uniform(0).setGroup(renderGroup);
+  const retroGain = uniform(1).setGroup(renderGroup);
 
   /**
    * The slopes above the road fill the whole windscreen at some bends. No lamp reaches
