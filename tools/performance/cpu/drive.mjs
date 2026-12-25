@@ -106,8 +106,10 @@ if (process.send) {
   process.on('message', async (what) => {
     if (what === 'done') { process.send({ hash: game.stats().hash, errors: errors.length }); setTimeout(() => process.exit(0), 50); return; }
     for (const k of spent.keys()) spent.set(k, 0);
+    const before = process.cpuUsage();
     const total = await go(FRAMES);
-    process.send({ total, modules: Object.fromEntries([...spent].map(([k, v]) => [k, v / FRAMES])) });
+    const { user, system } = process.cpuUsage(before);
+    process.send({ total, used: (user + system) / 1000 / FRAMES, modules: Object.fromEntries([...spent].map(([k, v]) => [k, v / FRAMES])) });
   });
   process.send('ready');
   await new Promise(() => {});
