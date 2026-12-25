@@ -84,6 +84,11 @@ export function stretchNeeded(track: Pick<GrainTrack, 'rpm'>, rpm: number): numb
 interface Voice {
   active: boolean;
   grain: number;
+  /** Of the grain: its level, where it lies in the recording, how long it is, and how many cycles that is. */
+  gain: number;
+  offset: number;
+  length: number;
+  cycles: number;
   /** Phase at which the grain starts, whole cycles. */
   start: number;
   /** Cycles it sounds for, and the cycle of the recording it begins at. */
@@ -94,7 +99,7 @@ interface Voice {
 }
 
 class Stream {
-  private readonly voices: Voice[] = Array.from({ length: VOICES }, () => ({ active: false, grain: 0, start: 0, span: 1, from: 0, bend: 0 }));
+  private readonly voices: Voice[] = Array.from({ length: VOICES }, () => ({ active: false, grain: 0, gain: 0, offset: 0, length: 0, cycles: 1, start: 0, span: 1, from: 0, bend: 0 }));
   private readonly recent = new Int32Array(RECENT).fill(-1);
   private next = 0;
 
@@ -115,6 +120,10 @@ class Stream {
     const thin = rpm < LOW_RPM;
     v.active = true;
     v.grain = g;
+    v.gain = t.gain[g]!;
+    v.offset = t.offset[g]!;
+    v.length = t.length[g]!;
+    v.cycles = cycles;
     v.start = cycle;
     // Where the bank is thin, two of three cycles are used, beginning at either one.
     v.span = Math.max(1, Math.min(SPAN, thin && cycles > 2 ? cycles - 1 : cycles));
@@ -123,10 +132,11 @@ class Stream {
   }
 
   sample(phase: number): number {
-    const t = this.track;
+    const { voices } = this;
+    const { samples } = this.track;
     let sum = 0, amp = 0, pow = 1e-9;
     for (let k = 0; k < VOICES; k++) {
-      const v = this.voices[k]!;
+      const v = voices[k]!;
       if (!v.active) continue;
       const p = phase - v.start;
       if (p >= v.span) {
@@ -135,11 +145,11 @@ class Stream {
       }
       // A one-cycle grain has nothing to overlap with; it runs from edge to edge.
       const w = v.span === 1 ? 1 : WINDOW[((p / v.span) * WINDOW_STEPS) | 0]!;
-      const cycles = t.cycles[v.grain]!;
+      const { cycles } = v;
       let local = v.from + p + v.bend * (p - v.span / 2);
       if (local < 0) local += cycles;
       else if (local >= cycles) local -= cycles;
-      sum += w * t.gain[v.grain]! * readCubic(t.samples, t.offset[v.grain]! + (local * t.length[v.grain]!) / cycles);
+      sum += w * v.gain * readCubic(samples, v.offset + (local * v.length) / cycles);
       amp += w;
       pow += w * w;
     }
@@ -302,29 +312,51 @@ export class EngineSynth {
     const perSample = this.dt / 120;
     // In the shift gap the torque is gone, so the overrun bank takes over completely.
     const loadTarget = input.cut > 0.5 ? -1 : input.load;
+    const { a, b, c, w, dt, kFire, kRunning, limitClock } = this;
+    const kFree = this.kLoad;
+    const kLoad = input.cut > 0.5 ? this.kCut : this.kLoad;
+    const { free: freeTarget, running: runningTarget } = input;
+    let { rpm, phase, cycle, lope, load, free, running, fire } = this;
+    let wLoad = 0, wOverrun = 0, wFree = 0;
     for (let i = 0; i < n; i++) {
-      this.rpm += rpmStep;
-      this.phase += this.rpm * perSample * this.lope;
-      if (this.phase >= this.cycle + 1) {
-        this.cycle = Math.floor(this.phase);
-        this.a.onCycle(this.cycle, this.rpm);
-        this.b.onCycle(this.cycle, this.rpm);
-        this.c?.onCycle(this.cycle, this.rpm);
-        this.lope = this.rpm < LOPE_RPM ? 1 + this.rng.range(-0.015, 0.015) : 1;
+      rpm += rpmStep;
+      phase += rpm * perSample * lope;
+      if (phase >= cycle + 1) {
+        cycle = Math.floor(phase);
+        a.onCycle(cycle, rpm);
+        b.onCycle(cycle, rpm);
+        c?.onCycle(cycle, rpm);
+        lope = rpm < LOPE_RPM ? 1 + this.rng.range(-0.015, 0.015) : 1;
       }
-      this.load += (loadTarget - this.load) * (input.cut > 0.5 ? this.kCut : this.kLoad);
-      this.free += (input.free - this.free) * this.kLoad;
-      this.running += (input.running - this.running) * this.kRunning;
-      const cutting = this.limitClock + i * this.dt < LIMIT_CUT ? 0 : 1;
-      this.fire += (cutting - this.fire) * this.kFire;
-      if ((i & 31) === 0) this.blend();
+      load += (loadTarget - load) * kLoad;
+      free += (freeTarget - free) * kFree;
+      running += (runningTarget - running) * kRunning;
+      const cutting = limitClock + i * dt < LIMIT_CUT ? 0 : 1;
+      fire += (cutting - fire) * kFire;
+      if ((i & 31) === 0) {
+        this.rpm = rpm;
+        this.load = load;
+        this.free = free;
+        this.blend();
+        wLoad = w.load;
+        wOverrun = w.overrun;
+        wFree = w.free;
+      }
       // Usually one bank is silent; skipping it saves most of the work.
       let x = 0;
-      if (this.w.load > 1e-3) x += this.a.sample(this.phase) * this.w.load * this.fire;
-      if (this.w.overrun > 1e-3) x += this.b.sample(this.phase) * this.w.overrun;
-      if (this.c && this.w.free > 1e-3) x += this.c.sample(this.phase) * this.w.free * this.fire;
-      out[i] = x * this.running;
+      if (wLoad > 1e-3) x += a.sample(phase) * wLoad * fire;
+      if (wOverrun > 1e-3) x += b.sample(phase) * wOverrun;
+      if (c && wFree > 1e-3) x += c.sample(phase) * wFree * fire;
+      out[i] = x * running;
     }
+    this.rpm = rpm;
+    this.phase = phase;
+    this.cycle = cycle;
+    this.lope = lope;
+    this.load = load;
+    this.free = free;
+    this.running = running;
+    this.fire = fire;
   }
 
   /** For tests: the rpm being played and the recorded rpm of the loudest bank's grain. */
