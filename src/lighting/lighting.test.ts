@@ -8,7 +8,7 @@ import { carLamps, createLampSelector, createLighting } from './index';
 import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, MAX_LAMPS, shapeOf } from './lamps';
 import { cutoffHeight, highBeamCandela, lowBeamCandela, sideSpillCandela } from './pattern';
 import { inBlocks } from './haze';
-import { reflected, RigLight, takesLight } from './rig-light';
+import { reflected, RigLight, seenHeadlights, takesLight } from './rig-light';
 import { applyHeadlights, headlights } from './shared';
 
 const info = { bodyHalfExtents: [0.82, 0.5, 2.2] } as unknown as VehicleInfo;
@@ -243,6 +243,13 @@ describe('mirror-image lamps', () => {
     });
     expect(checked).toBe(5);
     expect(reflected.up.value.distanceTo(new Vector3(0, 1, 0).transformDirection(camera.matrixWorldInverse))).toBeLessThan(1e-6);
+    // The headlights as well.
+    const place = (v: Vector3): Vector3 => v.clone().applyMatrix4(camera.matrixWorldInverse);
+    const turned = (v: Vector3): Vector3 => v.clone().transformDirection(camera.matrixWorldInverse);
+    for (const [seen, there] of [
+      [seenHeadlights.left, place(headlights.leftPosition.value)], [seenHeadlights.right, place(headlights.rightPosition.value)],
+      [seenHeadlights.forward, turned(headlights.forward.value)], [seenHeadlights.sideways, turned(headlights.right.value)], [seenHeadlights.up, turned(headlights.up.value)],
+    ] as const) expect(seen.value.distanceTo(there)).toBeLessThan(1e-6);
     lighting.dispose();
   });
 });
