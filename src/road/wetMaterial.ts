@@ -19,7 +19,7 @@
  *    so lamps leave a sharp streak inside a wide soft one. Two lobes.
  */
 import { LightingModel, MeshStandardNodeMaterial } from 'three/webgpu';
-import { cameraWorldMatrix, float, mix, normalView, positionViewDirection, positionWorld, property, roughness, smoothstep, step, uniform, vec3 } from 'three/tsl';
+import { If, cameraWorldMatrix, float, mix, normalView, positionViewDirection, positionWorld, property, roughness, smoothstep, step, uniform, vec3 } from 'three/tsl';
 import { Color, Vector2, Vector3 } from 'three/webgpu';
 
 // TSL's published types do not follow values through long chains; nodes built
@@ -97,25 +97,25 @@ const schlick = (f0: N, cos: N): N => {
   return float(f0).add(float(1).sub(f0).mul(m2.mul(m2).mul(m)));
 };
 
-/** One lobe as this pixel is seen: the part of ggx() that no lamp changes. */
+/** One lobe as this pixel is seen: the part of it that no lamp changes. `share` = its share of the reflection. */
 interface Lobe {
   a2: N;
   rest: N;
   seen: N;
+  above: N;
 }
-const lobe = (alpha: N, nv: N): Lobe => {
+const lobe = (alpha: N, share: N, nv: N): Lobe => {
   const a2 = alpha.mul(alpha).toVar();
   const rest = float(1).sub(a2).toVar();
-  return { a2, rest, seen: nv.mul(nv).mul(rest).add(a2).sqrt().toVar() };
+  return { a2, rest, seen: nv.mul(nv).mul(rest).add(a2).sqrt().toVar(), above: a2.mul(0.5).mul(share).toVar() };
 };
 
-/** GGX distribution times height-correlated visibility. */
-const ggx = ({ a2, rest, seen }: Lobe, nh: N, nl: N, nv: N): N => {
-  const k = nh.mul(nh).mul(a2.sub(1)).add(1);
-  const d = a2.div(k.mul(k).mul(PI).max(1e-7));
+/** GGX distribution times height-correlated visibility is lobe.above / below(lobe). */
+const below = ({ a2, rest, seen }: Lobe, nh2: N, nl: N, nv: N): N => {
+  const k = nh2.mul(a2.sub(1)).add(1).toVar();
   const gv = nl.mul(seen);
   const gl = nv.mul(nl.mul(nl).mul(rest).add(a2).sqrt());
-  return d.mul(float(0.5).div(gv.add(gl).max(1e-5)));
+  return k.mul(k).mul(PI).max(1e-7).mul(gv.add(gl).max(1e-5)).toVar();
 };
 
 /**
@@ -146,7 +146,8 @@ class WetLightingModel extends LightingModel {
     const nvm = surf.solidNormal.dot(V).clamp(0.002, 1).toVar();
     const nv = (normalView as N).dot(V).clamp(0.004, 1).toVar();
     this.pixel = {
-      nv, wide: lobe(surf.alphaWide, nv), sharp: lobe(surf.alphaSharp, nv), outOfWater: float(1).sub(surf.submerged.mul(schlick(0.02, nvm))).toVar(),
+      nv, wide: lobe(surf.alphaWide, float(1).sub(surf.sharpness), nv), sharp: lobe(surf.alphaSharp, surf.sharpness, nv),
+      outOfWater: float(1).sub(surf.submerged.mul(schlick(0.02, nvm))).toVar(),
     };
     super.start(builder);
   }
@@ -177,7 +178,10 @@ class WetLightingModel extends LightingModel {
     const nl = (normalView as N).dot(L).clamp().toVar();
     const nh = (normalView as N).dot(H).clamp().toVar();
     const vh = V.dot(H).clamp();
-    const lobes = mix(ggx(wide, nh, nl, nv), ggx(sharp, nh, nl, nv), surf.sharpness);
+    // Both lobes over one division: a / x + b / y = (a y + b x) / (x y).
+    const nh2 = nh.mul(nh).toVar();
+    const wideBelow = below(wide, nh2, nl, nv), sharpBelow = below(sharp, nh2, nl, nv);
+    const lobes = wide.above.mul(sharpBelow).add(sharp.above.mul(wideBelow)).div(wideBelow.mul(sharpBelow));
     const f = schlick(0.022, vh).mul(surf.gloss);
     reflectedLight.directSpecular.addAssign(vec3(lightColor).mul(lobes.mul(f).mul(nl)));
   }
@@ -198,7 +202,11 @@ class WetLightingModel extends LightingModel {
     const sky = mix(vec3(skyGlow.horizon as N), vec3(skyGlow.zenith as N), up.mul(3).clamp().sqrt()).mul(float(1).sub(surf.shelter));
     // A rough film sees a blurred Fresnel: less mirror at grazing angles.
     const mirror = schlick(0.022, nv).mul(surf.gloss).mul(mix(0.35, 1, surf.sharpness));
-    const lit = mouthSeenAlong(seen, mix(0.3, 0.05, surf.sharpness)).mul(surf.sharpness);
+    const lit = vec3(0).toVar();
+    const mouthColor = vec3(mouth.color as N);
+    If(mouthColor.x.add(mouthColor.y).add(mouthColor.z).greaterThan(0), () => {
+      lit.assign(mouthSeenAlong(seen, mix(0.3, 0.05, surf.sharpness)).mul(surf.sharpness));
+    });
     const painted = vec3(radiance).add(sky).add(lit).toVar();
     if (this.mirror) {
       const real = this.mirror(seen, mix(surf.alphaWide, surf.alphaSharp, surf.sharpness).sqrt(), surf).toVar();
