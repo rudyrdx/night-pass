@@ -5,7 +5,7 @@
  * That scattered light is what a driver sees as a veil around a lamp, and it is
  * what lights the beads near it. Two small passes work it out once per frame:
  *
- *   sources  512 x 256 with mip levels: only what is far brighter than a lit road,
+ *   sources  256 x 128 with mip levels: only what is far brighter than a lit road,
  *            in its own colour, without the cabin
  *   spread   320 x 180: that light spread out over the glass, falling off with
  *            distance to the power 1.5 as measured in real footage (still a tenth
@@ -38,8 +38,13 @@ import type { Glass } from './glass';
 import { limitMipLevels } from './mipmaps';
 import type { GlassWater } from './water';
 
-/** Powers of two, so that every mip level is an exact average and a moving lamp does not pulse. */
+/**
+ * Level 0 of the bright sources: 3 x 3 points of the picture for each of its texels. Powers of two, so that every mip
+ * level is an exact average and a moving lamp does not pulse. Nothing reads level 0 itself, so the first that is drawn
+ * is level 1, four of those texels at once.
+ */
 const SOURCES: [number, number] = [512, 256];
+const FINEST_LEVEL = 1;
 const SPREAD: [number, number] = [320, 180];
 
 /**
@@ -69,7 +74,7 @@ export class Glare {
   private readonly share = uniform(1).setGroup(renderGroup);
   private forget = true;
 
-  private readonly sources = new RenderTarget(...SOURCES, { depthBuffer: false, type: HalfFloatType });
+  private readonly sources = new RenderTarget(SOURCES[0] >> FINEST_LEVEL, SOURCES[1] >> FINEST_LEVEL, { depthBuffer: false, type: HalfFloatType });
   private readonly spread = new RenderTarget(...SPREAD, { depthBuffer: false, type: HalfFloatType });
   private readonly gather = new NodeMaterial();
   private readonly scatter = new NodeMaterial();
@@ -84,7 +89,7 @@ export class Glare {
     s.name = 'bright sources';
     s.generateMipmaps = true;
     // The streak reads up to level 5, the veil up to the coarsest LEVELS entry.
-    limitMipLevels(this.sources, Math.max(5, ...LEVELS));
+    limitMipLevels(this.sources, Math.max(5, ...LEVELS) - FINEST_LEVEL);
     s.minFilter = LinearMipmapLinearFilter;
     s.magFilter = LinearFilter;
     const v = this.spread.texture;
@@ -116,23 +121,24 @@ export class Glare {
     m.blendDst = OneMinusSrcAlphaFactor;
 
     this.gather.fragmentNode = Fn(() => {
-      const at = uv();
-      const { t } = glass.ray(at);
       const sum = vec3(0).toVar();
-      const outside = viewDistance(at).greaterThan(t).select(float(1), float(0)).max(outsideCar);
-      // The centre mask applies to the whole footprint, even at the edge of a pillar.
-      If(outside.greaterThan(0), () => {
-        for (let j = -1; j <= 1; j++) {
-          for (let i = -1; i <= 1; i++) {
-            const p = at.add(vec2(i / (3 * SOURCES[0]), j / (3 * SOURCES[1]))).toVar();
-            const c = color.sample(p).level(float(0)).rgb.max(vec3(0)).min(vec3(60000)).toVar();
-            const peak = c.r.max(c.g).max(c.b).toVar();
-            const kept = peak.sub(KNEE).max(0).min(BRIGHTEST).div(peak.max(1e-3));
-            sum.addAssign(c.mul(kept));
+      for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]] as const) {
+        const at = uv().add(vec2(x / SOURCES[0], y / SOURCES[1])).toVar();
+        const { t } = glass.ray(at);
+        // The centre mask applies to the whole footprint, even at the edge of a pillar.
+        If(viewDistance(at).greaterThan(t).or(outsideCar.greaterThan(0.5)), () => {
+          for (let j = -1; j <= 1; j++) {
+            for (let i = -1; i <= 1; i++) {
+              const p = at.add(vec2(i / (3 * SOURCES[0]), j / (3 * SOURCES[1]))).toVar();
+              const c = color.sample(p).level(float(0)).rgb.max(vec3(0)).min(vec3(60000)).toVar();
+              const peak = c.r.max(c.g).max(c.b).toVar();
+              const kept = peak.sub(KNEE).max(0).min(BRIGHTEST).div(peak.max(1e-3));
+              sum.addAssign(c.mul(kept));
+            }
           }
-        }
-      });
-      return vec4(sum.div(9).mul(outside), 1);
+        });
+      }
+      return vec4(sum.div(9 * 4), 1);
     })();
 
     const from = texture(this.sources.texture);
@@ -141,7 +147,7 @@ export class Glare {
       const t = [2 ** level / SOURCES[0], 2 ** level / SOURCES[1]] as const;
       const sum = vec3(0).toVar();
       for (const [x, y, w] of [[0, 0, 4], [-1, 0, 2], [1, 0, 2], [0, -1, 2], [0, 1, 2], [-1, -1, 1], [1, -1, 1], [-1, 1, 1], [1, 1, 1]] as const) {
-        sum.addAssign(from.sample(at.add(vec2(x * t[0], y * t[1]))).level(float(level)).rgb.mul(w / 16));
+        sum.addAssign(from.sample(at.add(vec2(x * t[0], y * t[1]))).level(float(level - FINEST_LEVEL)).rgb.mul(w / 16));
       }
       return sum as unknown as Node<'vec3'>;
     };
@@ -180,7 +186,7 @@ export class Glare {
             const x = (i / (TAPS - 1)) * 2 - 1;
             const weight = Math.exp(-2.6 * Math.abs(x)) * (0.12 + Math.abs(x));
             total += weight;
-            line.addAssign(from.sample(at.add(dir.mul(x * Math.abs(x) * 0.42))).level(float(1.6 + 3.4 * Math.abs(x))).rgb.mul(weight));
+            line.addAssign(from.sample(at.add(dir.mul(x * Math.abs(x) * 0.42))).level(float(1.6 - FINEST_LEVEL + 3.4 * Math.abs(x))).rgb.mul(weight));
           }
           light.addAssign(line.mul(fresh).mul(this.streak).div(total));
         });

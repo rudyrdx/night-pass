@@ -1,7 +1,7 @@
 /**
  * Looking through wet glass: turns the water map into refraction, dark rims,
  * sparkle and wiper smear. One full-screen pass (the overlay node) plus a
- * half-size copy of what is outside the car, with mip levels, which the drops
+ * quarter-size copy of what is outside the car, with mip levels, which the drops
  * sample: a drop squeezes a third of the view into a few pixels, so reading the
  * full-size image would only pick random pixels and flicker.
  *
@@ -97,7 +97,12 @@ const ripple = (x: Node<'float'>): Node<'float'> => {
 
 /** Brightest value kept in the copy, cd/m2: about 40 times what clips the camera, enough to light a drop. */
 const LAMP_LIMIT = 200;
-// The droplet interior uses the coarsest view. Discs, streaks and film use levels below it.
+/**
+ * Sizes of the copy: level 1 is a quarter of the picture, every level after it half the one before. Nothing reads a
+ * finer one, so level 1 is the first that is drawn. The droplet interior uses the coarsest; discs, streaks and film
+ * lie between.
+ */
+const FINEST_LEVEL = 1;
 const INSIDE_LEVEL = 4;
 
 /** Owns the small passes that must run before the full-screen one. */
@@ -110,6 +115,8 @@ class GlassPassNode extends NodeBase {
   readonly glare: Glare;
   private material: NodeMaterial | null = null;
   private readonly result: Node<'vec4'>;
+  /** Half the size of the picture, pixels. The copy averages over points this far apart. */
+  private readonly half = uniform(new Vector2(960, 540)).setGroup(renderGroup);
 
   constructor(
     private readonly inputs: OverlayInputs,
@@ -119,7 +126,7 @@ class GlassPassNode extends NodeBase {
   ) {
     super('vec4');
     this.updateBeforeType = NodeUpdateType.FRAME;
-    this.outside = new RenderTarget(960, 540, { depthBuffer: false, type: HalfFloatType });
+    this.outside = new RenderTarget(480, 270, { depthBuffer: false, type: HalfFloatType });
     const t = this.outside.texture;
     t.name = 'outside the car';
     t.generateMipmaps = true;
@@ -137,8 +144,10 @@ class GlassPassNode extends NodeBase {
     const renderer = frame.renderer!;
     saved = RendererUtils.resetRendererState(renderer, saved as never);
     renderer.getDrawingBufferSize(size);
-    this.outside.setSize(Math.max(2, size.x >> 1), Math.max(2, size.y >> 1));
-    limitMipLevels(this.outside, INSIDE_LEVEL);
+    const { value: half } = this.half;
+    half.set(Math.max(2, size.x >> 1), Math.max(2, size.y >> 1));
+    this.outside.setSize(half.x >> 1, half.y >> 1);
+    limitMipLevels(this.outside, INSIDE_LEVEL - FINEST_LEVEL);
     this.water.render(renderer as never, quad.camera);
     renderer.autoClear = true;
     renderer.setRenderTarget(this.outside);
@@ -161,13 +170,24 @@ class GlassPassNode extends NodeBase {
     m.name = 'outside the car';
     m.fog = false;
     m.fragmentNode = Fn(() => {
-      const at = uv();
-      const { t } = glass.ray(at);
-      const mask = viewDistance(at).greaterThan(t).select(float(1), float(0)).max(this.outsideCar);
-      // Tame lamps so that one pixel does not rule a whole mip level, but keep their colour.
-      const c = color.sample(at).rgb.toVar();
-      const peak = c.r.max(c.g).max(c.b);
-      return vec4(c.mul(float(LAMP_LIMIT).div(peak.max(LAMP_LIMIT))).mul(mask), mask);
+      // The four points of a half-size picture round this one, weighted as a card blends between pixels.
+      const place = uv().mul(this.half).sub(0.5).toVar();
+      const first = place.floor().toVar();
+      const share = place.sub(first).toVar();
+      const sum = vec4(0).toVar();
+      for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+        const at = first.add(vec2(i, j)).clamp(vec2(0), this.half.sub(1)).add(0.5).div(this.half).toVar();
+        const { t } = glass.ray(at);
+        // What the cabin hides counts as nothing.
+        If(viewDistance(at).greaterThan(t).or(this.outsideCar.greaterThan(0.5)), () => {
+          // Tame lamps so that one pixel does not rule a whole mip level, but keep their colour.
+          const c = color.sample(at).rgb.toVar();
+          const peak = c.r.max(c.g).max(c.b);
+          const weight = (i ? share.x : share.x.oneMinus()).mul(j ? share.y : share.y.oneMinus());
+          sum.addAssign(vec4(c.mul(float(LAMP_LIMIT).div(peak.max(LAMP_LIMIT))), 1).mul(weight));
+        });
+      }
+      return sum;
     })();
     m.needsUpdate = true;
     this.material = m;
@@ -226,9 +246,10 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
     /**
      * Outside light at an image position. Where that position is covered by the cabin, use what is
      * straight behind the glass instead: glass near a pillar is as clear as glass anywhere else.
+     * `level`: how coarse, 0 = half the size of the picture, see FINEST_LEVEL.
      */
-    const look = (at: Node<'vec2'>, level: Node<'float'>): Node<'vec3'> => {
-      const s = (outside.sample(at.clamp(0.002, 0.998)).level(level) as unknown as Node<'vec4'>).toVar();
+    const look = (at: Node<'vec2'>, level: number): Node<'vec3'> => {
+      const s = (outside.sample(at.clamp(0.002, 0.998)).level(float(level - FINEST_LEVEL)) as unknown as Node<'vec4'>).toVar();
       return s.rgb.add(behind.mul(s.a.oneMinus())) as unknown as Node<'vec3'>;
     };
 
@@ -237,14 +258,14 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
       const sum = vec3(0).toVar();
       let total = 0;
       // Each tap covers its share of the disc: pick the mip level whose texel has that size (540 texels high).
-      const level = Math.max(0, Math.log2((radius * 540 * 1.77) / Math.sqrt(taps)));
+      const level = Math.max(FINEST_LEVEL, Math.log2((radius * 540 * 1.77) / Math.sqrt(taps)));
       for (let i = 0; i < taps; i++) {
         const r = Math.sqrt((i + 0.5) / taps);
         const turn = i * 2.39996;
         const weight = Math.exp(-2.6 * r * r);
         total += weight;
         const offset = vec2(float(Math.cos(turn) * r * radius).div(aspect), Math.sin(turn) * r * radius);
-        sum.addAssign(look(at.add(offset) as unknown as Node<'vec2'>, float(level)).mul(weight));
+        sum.addAssign(look(at.add(offset) as unknown as Node<'vec2'>, level).mul(weight));
       }
       return sum.div(total) as unknown as Node<'vec3'>;
     };
@@ -440,7 +461,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
             const weight = Math.exp(-3.2 * Math.abs(x));
             total += weight;
             // Taps spread apart towards the ends of the streak; the mip level follows their spacing.
-            smear.addAssign(look(at.add(dir.mul(x * Math.abs(x) * 0.055)), float(1 + 2.2 * Math.abs(x))).mul(weight));
+            smear.addAssign(look(at.add(dir.mul(x * Math.abs(x) * 0.055)), 1 + 2.2 * Math.abs(x)).mul(weight));
           }
           base.assign(mix(base, smear.div(total).mul(0.94), smearing.min(0.5)));
         });
@@ -471,8 +492,8 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
             }
           }
           const rho = nearest.sqrt().toVar();
-          const film2 = look(at.add(toImage(rough.xy as unknown as Node<'vec2'>).mul(0.01)) as unknown as Node<'vec2'>, float(2.4));
-          const lensed = look(at.sub(toImage(from).mul(0.24)) as unknown as Node<'vec2'>, float(3.4)).min(vec3(GLINT)).toVar();
+          const film2 = look(at.add(toImage(rough.xy as unknown as Node<'vec2'>).mul(0.01)) as unknown as Node<'vec2'>, 2.4);
+          const lensed = look(at.sub(toImage(from).mul(0.24)) as unknown as Node<'vec2'>, 3.4).min(vec3(GLINT)).toVar();
           // The rim turns light away on one side and gathers it on the other; on average nothing is lost.
           const crescent = from.y.mul(rho.smoothstep(0.35, 0.95)).mul(0.45).add(1);
           const around = disc(at, 0.036, 14).toVar();
@@ -524,7 +545,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           // a third of the view, so it carries a glint of any lamp within about 25 degrees.
           // The faces of a strand are long and shallow: it moves the picture about, a bead turns it over.
           const seen = at.sub(toImage(n).mul(bend).mul(joined.mul(-0.68).add(1))).toVar();
-          const inside = look(seen, float(INSIDE_LEVEL)).mul(steep.smoothstep(0.6, 1).mul(-0.35).add(1.15)).min(vec3(GLINT));
+          const inside = look(seen, INSIDE_LEVEL).mul(steep.smoothstep(0.6, 1).mul(-0.35).add(1.15)).min(vec3(GLINT));
           // Water does not glow and does not look like dirt: a bead shows only when it catches a light.
           // From a dashcam, centimetres away, the same bead is a big soft lens and plainly bends the picture.
           // So does a strand of water a finger wide: the road bends and wavers in it.
@@ -556,7 +577,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           const side = toImage(vec2(streak.x.add(torn.y.mul(0.5)), streak.y.mul(0.35)) as unknown as Node<'vec2'>).mul(0.05).toVar();
           const along = toImage(vec2(slant, 1) as unknown as Node<'vec2'>).mul(0.014).toVar();
           const from = at.sub(side).toVar();
-          const wash = look(from.add(along) as unknown as Node<'vec2'>, float(2.4)).add(look(from.sub(along) as unknown as Node<'vec2'>, float(2.4))).mul(0.5);
+          const wash = look(from.add(along) as unknown as Node<'vec2'>, 2.4).add(look(from.sub(along) as unknown as Node<'vec2'>, 2.4)).mul(0.5);
           base.assign(mix(base, wash.min(vec3(GLINT)).mul(streak.z.mul(0.15).add(0.85)), c));
           // Its crests catch the lamps, most where a blade piles it up: that is what is seen being shoved aside.
           base.addAssign(glow.mul(c).mul(streak.x.abs().oneMinus().max(0).pow(4)).mul(wave.mul(6).add(1.8)));
