@@ -17,7 +17,7 @@ import { TILES_X, TILES_Y, motionLengths } from './tiles';
  */
 export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: PostUniforms, taps: number): Node<'vec4'> {
   const tiles = vec2(TILES_X, TILES_Y);
-  const { pxLength, halfSmear, speedsAt, limit } = motionLengths(inputs, u);
+  const { pxLength, reachesAt, limit } = motionLengths(inputs, u);
 
   return Fn(() => {
     const p = uv().toVar();
@@ -44,7 +44,6 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
       const still = min(centre, vec3(lampLimit)).toVar();
       const stays = smoothstep(1, 4, lx).oneMinus().toVar();
       const reveal = lx.add(1).toVar();
-      const longest = everywhere(u.p.maxBlur.mul(0.5) as Node<'float'>);
       const sum = vec3(0).toVar();
       const kept = float(0).toVar();
 
@@ -72,7 +71,7 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
         });
 
         const depths = spots.map((s) => inputs.closeness(inputs.texel(s.at)).toVar());
-        const smears = speedsAt(spots.map((s) => s.at), halfSmear, (speed) => speed.mul(u.blurScale).mul(0.5) as Node<'float'>);
+        const reaches = reachesAt(spots.map((s) => s.at));
 
         // Depth is unfiltered and smaller than the picture: over a few px it would only add dots.
         const trust = smoothstep(2, 7, reach).toVar();
@@ -83,7 +82,7 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
           const further = cx.sub(cy).div(min(cx, cy).mul(max(cx, cy).mul(0.05).add(0.2))).toVar();
           const inFront = further.oneMinus().clamp(0, 1);
           const behind = further.add(1).clamp(0, 1);
-          const covers = min(smears[k]!, longest).sub(dist).add(1).clamp(0, 1); // the tap's surface passed over this pixel (see limit)
+          const covers = reaches[k]!.sub(dist).add(1).clamp(0, 1); // the tap's surface passed over this pixel
           const reveals = reveal.sub(dist).clamp(0, 1); // this pixel's surface moved off the tap
           const taken = inFront.mul(covers).add(behind.mul(reveals)).clamp(0, 1).mul(trust).add(blind).toVar();
           sum.addAssign(seen.mul(taken));

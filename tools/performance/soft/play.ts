@@ -34,9 +34,17 @@ export async function play(tree: string, name: string) {
   frame.vehicle.speed = s.speed ?? 25;
   let n = 0, view = null;
   const jitter = r.upscaler.jitter.value;
+  state.nanStays = s.nanStays ?? true;
   state.scene = (color, velocity, depth) => {
+    const n0 = n;
     const [c, v, d] = [color, velocity, depth].map((t) => { const l = levelsOf(t)[0]; dataOf(l); return l; });
     paint(c, v, d, n * frame.dt, { ...view, jx: jitter.x, jy: jitter.y });
+    if (s.broken) for (let i = 0; i < c.data.length; i += 4) {
+      const n = (Math.imul(i / 4 + 7919 * (n0 + 1), 2654435761) >>> 0) % 4000;
+      if (n >= 4) continue;
+      if (s.broken === 'colours') c.data[i + (n % 3)] = [NaN, Infinity, -3, NaN][n];
+      else v.data[i + (n % 2)] = [Infinity, -Infinity, NaN, Infinity][n];
+    }
     for (let i = 0; i < c.data.length; i++) { c.data[i] = half(c.data[i]); v.data[i] = half(v.data[i]); }
   };
   const pictures = [];

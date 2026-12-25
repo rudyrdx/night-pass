@@ -634,17 +634,17 @@ class Maker {
     const dotOf = (x, y) => { let s = `fr(${x[0]}*${y[0]})`; for (let i = 1; i < x.length; i++) s = `fr(${s}+fr(${x[i]}*${y[i]}))`; return s; };
     switch (n) {
       case 'abs': return each((x) => `Math.abs(${x})`, 0, 0);
-      case 'min': return each((x, y) => `(${y}<${x}?${y}:${x})`, 1, 0);
-      case 'max': return each((x, y) => `(${x}<${y}?${y}:${x})`, 1, 0);
-      case 'clamp': return each((x, lo, hi) => `Math.min(Math.max(${x},${lo}),${hi})`, a[1].c.every((x) => Number(x) === 0) && a[2].c.every((x) => Number(x) === 1) ? 0 : 2, 0); // to 0..1 comes free with the operation before
-      case 'saturate': return each((x) => `Math.min(Math.max(${x},0),1)`, 0, 0);
+      case 'min': return each((x, y) => `mn(${x},${y})`, 1, 0);
+      case 'max': return each((x, y) => `mx(${x},${y})`, 1, 0);
+      case 'clamp': return each((x, lo, hi) => `mn(mx(${x},${lo}),${hi})`, a[1].c.every((x) => Number(x) === 0) && a[2].c.every((x) => Number(x) === 1) ? 0 : 2, 0); // to 0..1 comes free with the operation before
+      case 'saturate': return each((x) => `mn(mx(${x},0),1)`, 0, 0);
       case 'mix': return each((x, y, t) => `fr(fr(${x}*fr(1-${t}))+fr(${y}*${t}))`, 2, 0);
       case 'step': return each((e, x) => `(${x}>=${e}?1:0)`, 1, 0);
       case 'select': { const [f, t, c] = a; const w = widen([f, t]); return this.val(w[0].t, w[0].c.map((x, i) => this.H(`(${c.c[i] ?? c.c[0]}?${w[1].c[i]}:${x})`, 1, 0, vary)), vary); }
       case 'smoothstep': {
         a = widen(a); const [lo, hi, x] = a;
         const edges = lo.vary || hi.vary;
-        return this.val(a[2].t, x.c.map((v, i) => { const s = this.H(`Math.min(Math.max(fr(fr(${v}-${lo.c[i]})/fr(${hi.c[i]}-${lo.c[i]})),0),1)`, edges ? 3 : 2, edges ? 1 : 0, vary); return this.H(`fr(fr(${s}*${s})*fr(3-fr(2*${s})))`, 3, 0, vary); }), vary);
+        return this.val(a[2].t, x.c.map((v, i) => { const s = this.H(`mn(mx(fr(fr(${v}-${lo.c[i]})/fr(${hi.c[i]}-${lo.c[i]})),0),1)`, edges ? 3 : 2, edges ? 1 : 0, vary); return this.H(`fr(fr(${s}*${s})*fr(3-fr(2*${s})))`, 3, 0, vary); }), vary);
       }
       case 'floor': return each((x) => `Math.floor(${x})`, 1, 0);
       case 'ceil': return each((x) => `Math.ceil(${x})`, 1, 0);
@@ -708,6 +708,7 @@ class Maker {
 
 const HELP = `
 const fr=Math.fround;
+const {mn,mx}=X;
 const toI=(x)=>x!==x?0:x<=-2147483648?-2147483648:x>=2147483647?2147483647:Math.trunc(x);
 const toU=(x)=>x!==x?0:x<=0?0:x>=4294967295?4294967295:Math.trunc(x);
 const rnd=(x)=>{const f=Math.floor(x);const d=x-f;return d<0.5?f:d>0.5?f+1:(f%2===0?f:f+1);};

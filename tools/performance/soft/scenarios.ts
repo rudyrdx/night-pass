@@ -34,6 +34,14 @@ export const SCENARIOS = {
   dropouts: S({ quality: 'low', overlay: 'same', seed: 18, frames: 12, keep: [5, 7, 9, 11], params: {}, fx: {}, tapeDropouts: 1e5 }),
   /** Every small picture is exactly half of the one before, as at 1280 x 720 and 1920 x 1080. */
   even: S({ w: 320, h: 192, quality: 'low', overlay: 'same', seed: 20 }),
+  /**
+   * Broken numbers in what the scene pass leaves behind: colours that are no number, infinite or below 0; speeds that are infinite or
+   * no number. Each on a card whose min() and max() keep a NaN, and on one that drops it, as with Direct3D.
+   */
+  brokenColoursStay: S({ quality: 'low', overlay: 'same', seed: 23, broken: 'colours', nanStays: true, cuts: [2] }),
+  brokenColoursGo: S({ quality: 'low', overlay: 'same', seed: 23, broken: 'colours', nanStays: false, cuts: [2] }),
+  brokenSpeedsStay: S({ quality: 'low', overlay: 'same', seed: 24, broken: 'speeds', nanStays: true, cuts: [2] }),
+  brokenSpeedsGo: S({ quality: 'low', overlay: 'same', seed: 24, broken: 'speeds', nanStays: false, cuts: [2] }),
   /** The widest view the slider allows. */
   wide: S({ quality: 'medium', overlay: 'same', seed: 19, fovY: 1.7 }),
 };

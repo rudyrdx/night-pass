@@ -83,7 +83,7 @@ export const growNext = (source: TextureNode, size: Node<'vec2'>, p: Node<'vec2'
 
 /**
  * All the small pictures: glow pyramid (5 passes down, 3 up), light meter, and what the motion blur and the milk on the glass need.
- * Every pass costs the card a pause of its own, however small it is, so what has the same size is drawn together.
+ * Every pass costs something of its own, however small it is, so what has the same size is drawn together.
  */
 export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
   const { color } = inputs;
@@ -264,7 +264,7 @@ export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
     beforeNode.value = meterBefore.texture;
     gain.value = meterNow.texture;
 
-    draw(tiles.rows.material, tiles.rows.target);
+    for (const pass of tiles.passes) draw(pass.material, pass.target);
     draw(halfMaterial, down[0]!);
     for (let i = 0; i < downMaterials.length; i++) draw(downMaterials[i]!, down[i + 1]!);
     draw(upMaterials[2]!, up[2]!);
@@ -273,8 +273,8 @@ export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
     draw(fieldsMaterial, fields);
     draw(meterMaterial, meterNow);
   });
-  for (const m of [tiles.rows.material, halfMaterial, ...downMaterials, ...upMaterials, fieldsMaterial, meterMaterial]) passes.addMaterial(m);
-  for (const t of [tiles.rows.target, ...down, ...up, fields, meterNow, meterBefore]) passes.own(t);
+  for (const m of [...tiles.passes.map((pass) => pass.material), halfMaterial, ...downMaterials, ...upMaterials, fieldsMaterial, meterMaterial]) passes.addMaterial(m);
+  for (const t of [...tiles.passes.map((pass) => pass.target), ...down, ...up, fields, meterNow, meterBefore]) passes.own(t);
 
   const gain = passes.output(meterNow);
   return {

@@ -29,7 +29,9 @@ const picture = (file: string): Float32Array => {
   return new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);
 };
 const about = (file: string): Drawn => JSON.parse(readFileSync(file, 'utf8')) as Drawn;
-const level = (x: number): number => Math.round(Math.min(Math.max(x, 0), 1) * 255);
+/** As a canvas stores it: a broken number is 0. */
+const whole = (x: number): number => (x > 0 ? Math.min(x, 1) : 0);
+const level = (x: number): number => Math.round(whole(x) * 255);
 
 console.log('largest: before rounding to 8 bits, in levels of 255. changed: channels that end in another level.');
 for (const file of readdirSync(path.join(work, 'a')).filter((f) => f.endsWith('.f32'))) {
@@ -39,8 +41,7 @@ for (const file of readdirSync(path.join(work, 'a')).filter((f) => f.endsWith('.
   let changed = 0;
   let most = 0;
   for (let i = 0; i < p.length; i++) {
-    const d = Math.abs(p[i]! - q[i]!) * 255;
-    if (!(d <= largest)) largest = d;
+    largest = Math.max(largest, Math.abs(whole(p[i]!) - whole(q[i]!)) * 255);
     const l = Math.abs(level(p[i]!) - level(q[i]!));
     if (l > 0) changed++;
     most = Math.max(most, l);

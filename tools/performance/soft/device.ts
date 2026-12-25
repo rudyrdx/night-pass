@@ -46,6 +46,11 @@ export const state = {
   runs: /Upscale|post_|Render |mipmap/,
   /** The fraction a card uses between two texels: 8 bits. 0 = as exact as floats allow. */
   filterSteps: 256,
+  /**
+   * What min(), max() and clamp() make of a broken number (NaN). WGSL leaves it open, and there are cards of both kinds: true = it
+   * stays, false = the other number comes out, as with Direct3D. A picture may not depend on it.
+   */
+  nanStays: true,
   /** One entry per pass that ran: name, size, seconds, costs. */
   passes: [] as any[],
   /** Every draw: name, target; also of what is skipped. */
@@ -99,6 +104,10 @@ class View {
 }
 const wrap = (i, n, mode) => (mode === 'repeat' ? ((i % n) + n) % n : i < 0 ? 0 : i >= n ? n - 1 : i);
 function warn(text) { if (!state.warned.has(text)) { state.warned.add(text); console.log('  note:', text); } }
+const LIMITS = {
+  stays: { mn: (a, b) => (a !== a || b !== b ? NaN : b < a ? b : a), mx: (a, b) => (a !== a || b !== b ? NaN : a < b ? b : a) },
+  goes: { mn: (a, b) => (a !== a ? b : b !== b || a <= b ? a : b), mx: (a, b) => (a !== a ? b : b !== b || a >= b ? a : b) },
+};
 const X = {
   R,
   cast(x, from, to) { const b = new DataView(new ArrayBuffer(4)); if (from === 'f32') b.setFloat32(0, x); else if (from === 'i32') b.setInt32(0, x); else b.setUint32(0, x); return to === 'f32' ? b.getFloat32(0) : to === 'i32' ? b.getInt32(0) : b.getUint32(0); },
@@ -172,7 +181,8 @@ function fullScreen(pass, pipeline, groups, buffers) {
   const start = performance.now();
   const bind = binder(groups, name, pipeline, 2), bindV = binder(groups, name, pipeline, 1);
   const nv = new Float64Array(vs.blocks.length), nf = new Float64Array(fs.blocks.length);
-  const V = vs.factory({ ...X, bind: bindV }, nv), P = fs.factory({ ...X, bind }, nf);
+  const limits = state.nanStays ? LIMITS.stays : LIMITS.goes;
+  const V = vs.factory({ ...X, ...limits, bind: bindV }, nv), P = fs.factory({ ...X, ...limits, bind }, nf);
   // --- three corners
   const vin = (i) => vs.main.params.flatMap((p) => { if (p.a.builtin?.[0] === 'vertex_index') return [i]; if (p.a.builtin?.[0] === 'instance_index') return [0]; const loc = Number(p.a.location?.[0]);
     for (const [slot, layout] of [...pipeline.vertex.buffers].entries()) for (const at of layout?.attributes ?? []) if (at.shaderLocation === loc) {
