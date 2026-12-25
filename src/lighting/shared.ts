@@ -47,7 +47,7 @@ import {
   type Node,
 } from 'three/webgpu';
 import {
-  Break, Fn, If, Loop, cameraFar, cameraNear, float, int, ivec2, mix, perspectiveDepthToViewZ, renderGroup, screenUV, texture, textureLoad, uniform,
+  Break, Fn, If, Loop, cameraFar, cameraNear, float, int, ivec2, mix, perspectiveDepthToViewZ, renderGroup, screenUV, step, texture, textureLoad, uniform,
   uniformArray, vec2, vec3, vec4, viewportDepthTexture,
 } from 'three/tsl';
 import { computeHeadlights, createHeadlightState } from '../core/headlights';
@@ -213,8 +213,10 @@ export const lampTables = {
 
 /** Brightness right now of the light whose colour row (row 1 of the table) is `row`. */
 export const lampLevel = (row: Node<'vec4'>): Node<'float'> => {
-  const { blink } = lampTables;
-  return row.w.lessThan(1).select(blink.x, row.w.lessThan(2).select(blink.y, blink.z)) as unknown as Node<'float'>;
+  // One of the three, picked by weights of 0 and 1: a choice would become two branches for every lamp of every pixel.
+  const blinks = step(1, row.w).toVar() as unknown as Node<'float'>;
+  const second = step(2, row.w).toVar() as unknown as Node<'float'>;
+  return lampTables.blink.dot(vec3(blinks.oneMinus(), blinks.sub(second), second)) as unknown as Node<'float'>;
 };
 
 /**
@@ -261,13 +263,20 @@ export interface UniformVec4Array {
 }
 
 export interface LampSample {
-  /** World vector from the point to the lamp, not normalised. */
+  /** World vector from the point to the lamp, not normalised, and the same with length 1. */
   toLamp: Node<'vec3'>;
+  direction: Node<'vec3'>;
   /** Lux per channel arriving at the point on a surface facing the lamp, faded to 0 at the lamp's range. */
   lux: Node<'vec3'>;
   /** The same without the range fade. */
   unfaded: Node<'vec3'>;
 }
+
+/** The curve of smoothstep() for a share that is already 0 at one edge and 1 at the other. */
+const eased = (share: Node): Node<'float'> => {
+  const t = (share as Node<'float'>).clamp().toVar();
+  return t.mul(t).mul(float(3).sub(t.mul(2))) as unknown as Node<'float'>;
+};
 
 /** Reads lamp number `index` (0-based) as seen from `worldPosition`. */
 export function lampAt(index: Node<'int'>, worldPosition: Node<'vec3'>): LampSample {
@@ -276,14 +285,17 @@ export function lampAt(index: Node<'int'>, worldPosition: Node<'vec3'>): LampSam
   const c = textureLoad(lampData, ivec2(index, 2)).toVar();
   const toLamp = a.xyz.sub(worldPosition).toVar();
   const d2 = toLamp.dot(toLamp).toVar();
-  const cosDown = toLamp.y.div(d2.sqrt().max(1e-3)).toVar();
-  const beam = cosDown.smoothstep(c.x, c.y).mul(mix(float(1), c.z, cosDown.smoothstep(0.5, 1.0))).max(b.w.fract());
-  const below = toLamp.y.negate().smoothstep(c.w.mul(0.5), c.w).oneMinus();
-  const t = d2.div(a.w.mul(a.w)).toVar();
+  const direction = toLamp.mul(d2.max(1e-6).inverseSqrt()).toVar();
+  const cosDown = direction.y;
+  // The table holds the slopes of these steps, so that nothing is divided here.
+  const beam = eased(cosDown.sub(c.x).mul(c.y)).mul(mix(float(1), c.z, eased(cosDown.mul(2).sub(1)))).max(b.w.fract());
+  const below = eased(toLamp.y.negate().mul(c.w).sub(1)).oneMinus();
+  const t = d2.mul(a.w).toVar();
   const window = t.mul(t).oneMinus().clamp();
   const unfaded = b.rgb.mul(beam.mul(below).mul(lampLevel(b as unknown as Node<'vec4'>)).div(d2.add(0.1)));
   return {
     toLamp: toLamp as unknown as Node<'vec3'>,
+    direction: direction as unknown as Node<'vec3'>,
     lux: unfaded.mul(window.mul(window)) as unknown as Node<'vec3'>,
     unfaded: unfaded as unknown as Node<'vec3'>,
   };

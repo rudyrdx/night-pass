@@ -63,8 +63,9 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
     // Collected in variables of our own, because the shared ones may not be written inside a loop.
     const diffuse = vec3(0).toVar('rigDiffuse') as unknown as V3;
     const specular = vec3(0).toVar('rigSpecular') as unknown as V3;
-    const add = (toLight: V3, light: V3, into: { directDiffuse: V3; directSpecular: V3 }): void => {
-      const lightDirection = cameraViewMatrix.mul(vec4(toLight, 0)).xyz.normalize().toVar() as unknown as V3;
+    /** `towards`: unit world vector to the light. */
+    const add = (towards: V3, light: V3, into: { directDiffuse: V3; directSpecular: V3 }): void => {
+      const lightDirection = cameraViewMatrix.mul(vec4(towards, 0)).xyz.toVar() as unknown as V3;
       const lightColor = light.toVar() as unknown as V3;
       lightingModel.direct({ lightDirection, lightColor, lightNode: this, reflectedLight: into }, builder);
     };
@@ -83,7 +84,7 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
         const e = vec3(shade ? full.mul(shade) : full).toVar();
         If(e.y.greaterThan(1e-4), () => {
           const lamp = (side === 'left' ? headlights.leftPosition : headlights.rightPosition) as unknown as V3;
-          add(lamp.sub(p) as unknown as V3, e as unknown as V3, both);
+          add(lamp.sub(p).normalize() as unknown as V3, e as unknown as V3, both);
         });
       };
       headlamp('left');
@@ -109,9 +110,9 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
             const lamp = lampAt(slot.x.toInt() as unknown as Node<'int'>, p);
             const here = reaches(lamp).toVar() as unknown as Node<'bool'>;
             const near = here.select(lamp.lux, vec3(0)) as unknown as V3;
-            add(lamp.toLamp, lamp.unfaded.sub(lamp.lux).mul(slot.y).add(near) as unknown as V3, { directDiffuse: unused, directSpecular: specular });
+            add(lamp.direction, lamp.unfaded.sub(lamp.lux).mul(slot.y).add(near) as unknown as V3, { directDiffuse: unused, directSpecular: specular });
             If(here, () => {
-              add(lamp.toLamp, lamp.lux, { directDiffuse: diffuse, directSpecular: unused });
+              add(lamp.direction, lamp.lux, { directDiffuse: diffuse, directSpecular: unused });
             });
           });
         });
@@ -121,7 +122,7 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
         flat.and(reflected.first.equal(vec4(index)).any().or(reflected.second.equal(vec4(index)).any())) as unknown as Node<'bool'>;
       forEachLamp(p, (lamp) => {
         If(reaches(lamp), () => {
-          add(lamp.toLamp, lamp.lux, both);
+          add(lamp.direction, lamp.lux, both);
         });
       }, done);
     }, 'void')();

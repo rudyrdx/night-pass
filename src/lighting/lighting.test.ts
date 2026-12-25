@@ -5,7 +5,7 @@ import { computeHeadlights, createHeadlightState } from '../core/headlights';
 import { neutralFrame } from '../render/neutralFrame';
 import { createTrack } from '../track';
 import { carLamps, createLampSelector, createLighting } from './index';
-import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, shapeOf } from './lamps';
+import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, MAX_LAMPS, shapeOf } from './lamps';
 import { cutoffHeight, highBeamCandela, lowBeamCandela, sideSpillCandela } from './pattern';
 import { inBlocks } from './haze';
 import { reflected, RigLight, takesLight } from './rig-light';
@@ -82,6 +82,15 @@ describe('lamp grid', () => {
   it('drops no lamp on the real course', () => {
     expect(lamps.length).toBeGreaterThan(10);
     expect(field.droppedFromCells).toBe(0);
+  });
+  it('holds slopes instead of edges, so that the shader need not divide', () => {
+    lamps.forEach(({ profile }, i) => {
+      expect(field.data[i * 4 + 3]! * profile.range ** 2).toBeCloseTo(1, 5);
+      const [cut0, slope, down, ceiling] = field.data.slice((MAX_LAMPS * 2 + i) * 4, (MAX_LAMPS * 2 + i) * 4 + 4);
+      expect(cut0! + 1 / slope!).toBeCloseTo(profile.cut[1], 5);
+      expect([cut0, down]).toEqual([Math.fround(profile.cut[0]), Math.fround(profile.down)]);
+      expect(2 / ceiling! / profile.ceiling).toBeCloseTo(1, 5);
+    });
   });
   it('lists every lamp that reaches a point', () => {
     let checked = 0;
