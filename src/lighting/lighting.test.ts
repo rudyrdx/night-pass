@@ -1,3 +1,4 @@
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type NodeBuilder } from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
 import type { LightInstance, TrackFrame, VehicleInfo } from '../core/types';
 import { computeHeadlights, createHeadlightState } from '../core/headlights';
@@ -6,6 +7,7 @@ import { createTrack } from '../track';
 import { carLamps, createLampSelector, createLighting } from './index';
 import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, shapeOf } from './lamps';
 import { cutoffHeight, highBeamCandela, lowBeamCandela, sideSpillCandela } from './pattern';
+import { RigLight, takesLight } from './rig-light';
 import { applyHeadlights, headlights } from './shared';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -215,5 +217,18 @@ describe('lamps for the mirrors', () => {
     lighting.update(frame);
     expect(carLamps.position.array.every((l, i) => l === slots[i])).toBe(true); // same objects: no allocation
     lighting.dispose();
+  });
+});
+
+describe('unlit materials', () => {
+  it('get nothing from the lights in their shader', () => {
+    const model = (material: object): object => (material as { setupLightingModel(): object }).setupLightingModel();
+    expect(takesLight(model(new MeshStandardNodeMaterial()))).toBe(true);
+    const unlit = model(new MeshBasicNodeMaterial());
+    expect(takesLight(unlit)).toBe(false);
+    const light = new RigLight() as RigLight & { _lightNode: new (light: RigLight) => { setup(builder: NodeBuilder): unknown } };
+    // Reading anything but the lighting model would throw here.
+    const context = { lightingModel: unlit, get reflectedLight() { return undefined; } };
+    expect(new light._lightNode(light).setup({ context } as unknown as NodeBuilder)).toBeUndefined();
   });
 });

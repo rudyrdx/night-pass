@@ -10,7 +10,7 @@
  * over the few lamps listed for the pixel's grid cell. The number of lights
  * the renderer sees never changes.
  */
-import { AnalyticLightNode, Light, Vector4, type Node, type NodeBuilder } from 'three/webgpu';
+import { AnalyticLightNode, Light, LightingModel, Vector4, type Node, type NodeBuilder } from 'three/webgpu';
 import { Break, Fn, If, Loop, cameraViewMatrix, normalWorld, positionWorld, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
 import { forEachLamp, headlightIlluminanceFrom, headlights, lampAt, type HeadlightSide, type UniformVec4Array } from './shared';
 
@@ -32,6 +32,14 @@ interface LightingContext {
   reflectedLight: { directDiffuse: V3; directSpecular: V3 };
 }
 
+/**
+ * False for unlit materials. three sends its basic materials through the lights as well, with a lighting model whose
+ * `direct` does nothing, so a light's own node has to stop by itself. Otherwise every pixel of the cabin and the sky
+ * walks the list of lamps and throws the result away; the shader compiler does not remove a loop that reads a texture
+ * to know when to end.
+ */
+export const takesLight = (lightingModel: object): boolean => (lightingModel as LightingModel).direct !== LightingModel.prototype.direct;
+
 export class RigLight extends Light {
   readonly isRigLight = true;
   /** `shade`: 1 where the headlights reach a pixel, 0 in shadow; null = no shadows, and no trace of them in any shader. */
@@ -48,6 +56,7 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
 
   override setup(builder: NodeBuilder): undefined {
     const { lightingModel, reflectedLight } = (builder as unknown as { context: LightingContext }).context;
+    if (!takesLight(lightingModel)) return undefined;
     // Collected in variables of our own, because the shared ones may not be written inside a loop.
     const diffuse = vec3(0).toVar('rigDiffuse') as unknown as V3;
     const specular = vec3(0).toVar('rigSpecular') as unknown as V3;
