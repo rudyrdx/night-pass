@@ -37,7 +37,8 @@ interface Drawn {
 type Any = never[];
 interface Backend {
   readonly device: GPUDevice;
-  get(binding: Binding): { buffer?: GPUBuffer };
+  /** `buffer`: whatever stands for the buffer of a block, see ./uploads. */
+  get(binding: Binding): { buffer?: object };
   draw(object: Drawn, info: unknown): void;
   createBindings(group: BindGroup, ...rest: Any): void;
   updateTexture(texture: Picture, ...rest: Any): void;
@@ -48,6 +49,8 @@ interface Backend {
 }
 
 export class Submissions {
+  /** Runs before every delivery: the last chance to write what its passes read. */
+  beforeSubmit: () => void = () => {};
   private holding = false;
   private readonly waiting: GPUCommandBuffer[] = [];
   /** What was drawn in passes that are still waiting or still being written down. */
@@ -55,7 +58,7 @@ export class Submissions {
   /** Number of the delivery those passes are for. A bind group they read carries it. */
   private delivery = 1;
   /** The bind group each uniform buffer belongs to. */
-  private readonly groupOf = new WeakMap<GPUBuffer, BindGroup>();
+  private readonly groupOf = new WeakMap<object, BindGroup>();
   /** Passes being written down: one may be interrupted by another that it needs first. */
   private open = 0;
   /** The write under way lands in something that no waiting pass reads. */
@@ -83,16 +86,13 @@ export class Submissions {
       return begin(descriptor);
     };
 
-    // Every write there is. Uniforms are looked up here, the rest below, where three.js still knows what it writes.
-    const writes = queue as unknown as Record<string, (target: unknown, ...rest: Any) => undefined>;
+    // Every write there is that did not announce itself, below or in `beforeWrite`.
+    const writes = queue as unknown as Record<string, (...args: Any) => undefined>;
     for (const name of ['writeBuffer', 'writeTexture', 'copyExternalImageToTexture']) {
       const write = writes[name]!.bind(queue);
-      writes[name] = (target, ...rest) => {
-        if (this.waiting.length > 0 && !this.harmless) {
-          const group = this.groupOf.get(target as GPUBuffer);
-          if (group === undefined || group.readFor === this.delivery) this.flush();
-        }
-        return write(target, ...rest);
+      writes[name] = (...args) => {
+        if (!this.harmless) this.flush();
+        return write(...args);
       };
     }
     const updateTexture = backend.updateTexture.bind(backend);
@@ -130,6 +130,11 @@ export class Submissions {
     };
   }
 
+  /** Uniforms are about to change. `buffer`: what three.js keeps for that block. */
+  beforeWrite(buffer: object): void {
+    if (this.waiting.length > 0 && this.groupOf.get(buffer)?.readFor === this.delivery) this.flush();
+  }
+
   /** From here on, passes wait. */
   hold(): void {
     this.holding = true;
@@ -145,6 +150,7 @@ export class Submissions {
   /** Sends what waits. */
   flush(): void {
     if (this.waiting.length > 0) {
+      this.write(true, this.beforeSubmit);
       this.submit(this.waiting);
       this.waiting.length = 0;
     }

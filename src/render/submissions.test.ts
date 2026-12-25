@@ -33,7 +33,7 @@ function card() {
     buffers.set(binding, buffer);
     const group = { bindings: [binding, ...(texture ? [{ texture }] : [])] };
     back.createBindings!(group, [group], '', 0);
-    return { group, write: () => queue.writeBuffer(buffer) };
+    return { group, write: () => { submissions.beforeWrite(buffer); log.push(`write ${name}`); } };
   };
   const draw = (groups: object[], vertices: object[] = [], index: object | null = null) =>
     back.draw!({ getBindings: () => groups, getVertexBuffers: () => vertices, getIndex: () => index }, {});
@@ -135,5 +135,16 @@ describe('submissions', () => {
     one.write();
     c.submissions.release();
     expect(c.log).toEqual(['write one', 'a']);
+  });
+
+  it('are told of every delivery just before it goes out', () => {
+    c.submissions.beforeSubmit = () => void c.log.push('uniforms');
+    c.pass('a');
+    c.submissions.hold();
+    c.pass('b');
+    c.pass('c');
+    c.submissions.release();
+    c.submissions.flush();
+    expect(c.log).toEqual(['uniforms', 'a', 'uniforms', 'b+c']);
   });
 });

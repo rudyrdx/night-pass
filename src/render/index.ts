@@ -20,7 +20,7 @@ import { neutralFrame } from './neutralFrame';
 import { QUALITY, type QualityAware, type QualitySettings } from './quality';
 import { takeShortcuts } from './shortcuts';
 import { Submissions } from './submissions';
-import { joinUniformWrites } from './uploads';
+import { UniformSheets } from './uploads';
 import { JITTER, TemporalUpscaler } from './upscaler';
 import { beginMotionFrame, keepBackgroundMotion, sceneOutputs } from './velocity';
 
@@ -43,9 +43,10 @@ export async function createRenderer(canvas: HTMLCanvasElement, opts: RendererOp
     three.dispose();
     throw new Error('WebGPU is not available: no adapter for this GPU.');
   }
-  joinUniformWrites(three);
   takeShortcuts(three);
-  return new Renderer(canvas, three, new Submissions(three), opts);
+  const submissions = new Submissions(three);
+  new UniformSheets(three, submissions);
+  return new Renderer(canvas, three, submissions, opts);
 }
 
 type StageKind = 'effects' | 'overlay' | 'finish';
