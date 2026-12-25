@@ -19,7 +19,7 @@ import type {
 import { neutralFrame } from './neutralFrame';
 import { QUALITY, type QualityAware, type QualitySettings } from './quality';
 import { JITTER, TemporalUpscaler } from './upscaler';
-import { beginMotionFrame, keepBackgroundMotion, sceneOutputs } from './velocity';
+import { beginMotionFrame, keepBackgroundMotion, leaveMotionAlone, sceneOutputs } from './velocity';
 
 export type * from './api';
 export { keepBackgroundMotion } from './velocity';
@@ -107,6 +107,7 @@ class Renderer implements GameRenderer {
     three.highPrecision = true;
     three.setClearColor(0x000000, 1);
     this.gpu = new GpuClock(three);
+    leaveMotionAlone(three);
 
     // Attachment names must match the names in the MRT. (three's pass() is not used: any node that reads
     // its textures would make it draw the scene a second time.)
