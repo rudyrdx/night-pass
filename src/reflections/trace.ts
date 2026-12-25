@@ -147,13 +147,11 @@ export function createTraceMaterial(level: LevelSettings, inputs: TraceInputs, u
     // has no use for: all five points must be covered, so a passing wiper does not count.
     const here = lastUvOf(p).toConst();
     const reach = vec2(14).div(U.depthSize);
-    const covered = inverseAt(here).greaterThan(0.45).toVar();
-    // The four others are only read where the first says so, which is nowhere on the open road.
-    If(covered, () => {
-      for (const at of [here.add(vec2(reach.x, 0)), here.sub(vec2(reach.x, 0)), here.add(vec2(0, reach.y)), here.sub(vec2(0, reach.y))]) {
-        covered.assign(covered.and(inverseAt(at).greaterThan(0.45)));
-      }
-    });
+    const covered = inverseAt(here).greaterThan(0.45)
+      .and(inverseAt(here.add(vec2(reach.x, 0))).greaterThan(0.45))
+      .and(inverseAt(here.sub(vec2(reach.x, 0))).greaterThan(0.45))
+      .and(inverseAt(here.add(vec2(0, reach.y))).greaterThan(0.45))
+      .and(inverseAt(here.sub(vec2(0, reach.y))).greaterThan(0.45));
 
     If(covered.not(), () => {
       const pixel = screenCoordinate.xy.floor();
