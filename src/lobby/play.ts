@@ -4,7 +4,6 @@
 import '../car';
 import '../game';
 import '../ui';
-import { Quaternion, Vector3 } from 'three/webgpu';
 import type { GameRenderer } from '../core/scene';
 import { CAMERA_MOUNTS, SIM_HZ, type CameraRig, type FrameContext, type InputSource, type SimEvent } from '../core/types';
 import type { Game } from '../game/api';
@@ -65,7 +64,6 @@ export function createLobby(options: LobbyOptions) {
   const env = new Environment(track);
   const clock = new FixedClock();
   const opponent = createOpponent(sim.info);
-  const inside = new Vector3(), rotation = new Quaternion();
   const actions: { type: string }[] = [];
   const idle = newControls();
   // The volume, the view and the rest are what the player has chosen for driving alone. So is the car, to begin with.
@@ -204,17 +202,8 @@ export function createLobby(options: LobbyOptions) {
     camera.update(sim.state, frame.pose, frame.controls, dt, frame.camera, frame.drive);
     frame.camera.mount = CAMERA_MOUNTS[mount];
 
-    // Non-contact cars can pass through one another. Keep the camera out of the other cabin.
-    let other = drive?.opponent(now) ?? null;
-    if (other) {
-      const [x, y, z] = other.position;
-      const [w, h, d] = sim.info.bodyHalfExtents;
-      const [cx, cy, cz] = frame.camera.position;
-      inside.set(cx - x, cy - y, cz - z);
-      inside.applyQuaternion(rotation.set(...other.orientation).invert());
-      if (Math.abs(inside.x) < w + 0.25 && Math.abs(inside.y) < h + 0.5 && Math.abs(inside.z) < d + 0.3) other = null;
-    }
-    opponent.update(other);
+    // The cars can pass through one another. The other one thins out for it and stays out of this cabin: see ./overlap.
+    opponent.update(drive?.opponent(now) ?? null, frame.pose, frame.camera.position);
     options.drawFrame(frame, drive?.events ?? []);
     if (drive) drive.events.length = 0;
     if (room && drive && now - lastHud >= 90) {
@@ -240,6 +229,6 @@ export function createLobby(options: LobbyOptions) {
   return {
     run,
     // Observable through the existing __ui test hook. Never publish room tokens or connection descriptions.
-    stats: () => ({ ...room?.status(), ...drive?.stats(), active: !!room?.active, opponent: opponent.root.visible, dropped: clock.dropped }),
+    stats: () => ({ ...room?.status(), ...drive?.stats(), active: !!room?.active, opponent: opponent.root.visible, solid: opponent.solid, dropped: clock.dropped }),
   };
 }
