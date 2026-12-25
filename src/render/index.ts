@@ -1,6 +1,6 @@
 /** Render module entry point. The contract is documented in ./api.ts. */
 import {
-  DepthTexture, FloatType, HalfFloatType, Matrix3, Matrix4, NoBlending, NodeMaterial, NoToneMapping, PerspectiveCamera, QuadMesh,
+  DepthTexture, FloatType, HalfFloatType, LinearSRGBColorSpace, Matrix3, Matrix4, NoBlending, NodeMaterial, NoToneMapping, PerspectiveCamera, QuadMesh,
   Quaternion, RenderTarget, Scene, SRGBColorSpace, Vector2, Vector3, WebGPURenderer,
 } from 'three/webgpu';
 import type { Material, Mesh, Node, Object3D, TextureNode } from 'three/webgpu';
@@ -13,7 +13,7 @@ import type { SceneModule } from '../core/scene';
 import type { QualityLevel } from '../core/project';
 import type { FrameContext } from '../core/types';
 import type {
-  AddOptions, EffectInputs, EffectsBuilder, FrameUniforms, GameRenderer, OverlayBuilder, RendererOptions, RenderStats,
+  AddOptions, EffectInputs, EffectsBuilder, EffectStages, FrameUniforms, GameRenderer, OverlayBuilder, RendererOptions, RenderStats,
   SceneNodes, Vec2Node, Vec3Node, Vec4Node,
 } from './api';
 import { neutralFrame } from './neutralFrame';
@@ -131,23 +131,27 @@ class Renderer implements GameRenderer {
     const { u, turnNode, project, lastProject } = frameUniforms();
     this.u = { ...u, turnNode, project, lastProject };
 
-    const texel = (at?: Vec2Node) => ivec2((at ?? uv()).mul(u.renderSize).clamp(vec2(0), u.renderSize.sub(1)));
+    const texel = (at?: Vec2Node) => ivec2((at ?? uv()).mul(u.renderSize).clamp(vec2(0), u.renderSize.sub(1))) as Node<'ivec2'>;
+    /** How far a point infinitely far away moved, in NDC. */
+    const sky = (where: Vec2Node) => {
+      const ndc = vec2(where.x.mul(2).sub(1), where.y.mul(2).sub(1).negate()).toConst();
+      const before = turnNode.mul(vec3(ndc.div(project), -1)).toConst();
+      return ndc.sub(before.xy.mul(lastProject).div(before.z.negate().max(1e-3)));
+    };
     this.nodes = {
-      depth, velocity, u: u as unknown as FrameUniforms,
+      depth, velocity, texel, u: u as unknown as FrameUniforms,
       viewDistance: (at) => {
         // Reversed depth: 1 at the near plane, 0 at the far plane.
         const d = depth.load(texel(at)).r;
         return near.mul(far).div(far.sub(near).mul(d).add(near)) as Node<'float'>;
       },
+      closeness: (at) => depth.load(at).r.mul(far.sub(near).div(near.mul(far))).add(far.reciprocal()) as Node<'float'>,
       motion: (at) => {
         const where = (at ?? uv()).toConst();
         const v = velocity.load(texel(where)).toConst();
-        // Nothing drawn here: the point is infinitely far away and only moves because the camera turns.
-        const ndc = vec2(where.x.mul(2).sub(1), where.y.mul(2).sub(1).negate()).toConst();
-        const before = turnNode.mul(vec3(ndc.div(project), -1)).toConst();
-        const sky = ndc.sub(before.xy.mul(lastProject).div(before.z.negate().max(1e-3)));
-        return v.w.greaterThan(0.5).select(v.xy, sky).mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node;
+        return v.w.greaterThan(0.5).select(v.xy, sky(where)).mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node;
       },
+      skyMotion: (at) => sky((at ?? uv()).toConst()).mul(vec2(0.5, -0.5)).mul(u.cut.oneMinus()) as Vec2Node,
     };
 
     this.upscaler = new TemporalUpscaler(color, this.nodes);
@@ -459,9 +463,9 @@ class Renderer implements GameRenderer {
     const inputs = (): EffectInputs => ({ ...this.nodes, color });
 
     const made = this.effects?.(inputs()) ?? null;
-    const { image, finish } = made === null ? {} as { image?: Vec4Node; finish?: undefined }
-      : 'isNode' in made ? { image: made as Vec4Node, finish: undefined }
-        : (made as { image?: Vec4Node; finish?: (i: EffectInputs) => Vec4Node });
+    const { image, finish, encoded } = made === null ? {} as EffectStages
+      : 'isNode' in made ? { image: made as Vec4Node } as EffectStages
+        : made as EffectStages;
 
     if (image || this.hasOverlayObjects) {
       this.stage('effects', image ?? color, this.imageTarget);
@@ -475,7 +479,8 @@ class Renderer implements GameRenderer {
       color = texture(this.overlayTarget.texture);
     }
     const display = finish ? finish(inputs()) : plainFinish(color.rgb.mul(this.exposure));
-    this.stage('finish', renderOutput(vec4(display.rgb.clamp(0, 1) as Vec3Node, 1), NoToneMapping, SRGBColorSpace, true), null);
+    const space = finish && encoded ? LinearSRGBColorSpace : SRGBColorSpace; // the working space: no conversion
+    this.stage('finish', renderOutput(vec4(display.rgb.clamp(0, 1) as Vec3Node, 1), NoToneMapping, space, true), null);
   }
 
   private stage(kind: StageKind, node: Node, target: RenderTarget | null): void {
