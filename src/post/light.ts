@@ -1,4 +1,4 @@
-import { RGFormat, Vector2 } from 'three/webgpu';
+import { FloatType, NearestFilter, RGFormat, Vector2 } from 'three/webgpu';
 import type { Node, Renderer, TextureNode } from 'three/webgpu';
 import { Fn, Loop, exp2, float, int, ivec2, log2, luminance, max, min, mix, outputStruct, smoothstep, struct, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { EffectInputs } from '../render/api';
@@ -184,7 +184,10 @@ export function createLight(inputs: EffectInputs, u: PostUniforms): LightNodes {
   const measured = fields.textures[1]!;
   measured.name = 'post / brightness';
   measured.format = RGFormat;
-  fields.textures[2]!.name = 'post / motion around tiles';
+  const nearby = fields.textures[2]!;
+  nearby.name = 'post / motion around tiles';
+  nearby.type = FloatType;
+  nearby.magFilter = nearby.minFilter = NearestFilter;
   const field = (Fn(() => {
       const p = uv();
       const sum = vec4(0).toVar();

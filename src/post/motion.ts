@@ -17,7 +17,7 @@ import { TILES_X, TILES_Y, motionLengths } from './tiles';
  */
 export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: PostUniforms, taps: number): Node<'vec4'> {
   const tiles = vec2(TILES_X, TILES_Y);
-  const { pxLength, halfSmear, speedsAt } = motionLengths(inputs, u);
+  const { pxLength, halfSmear, speedsAt, limit } = motionLengths(inputs, u);
 
   return Fn(() => {
     const p = uv().toVar();
@@ -31,12 +31,9 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
     const n2 = hash(seed.add(977));
     const tileUv = p.add(vec2(n1, n2).sub(0.5).mul(0.6).div(tiles)).clamp(0, 0.9999);
 
-    const limit = (v: Node<'vec2'>): Node<'vec2'> => {
-      const scaled = v.mul(u.blurScale);
-      return scaled.mul(min(u.p.maxBlur.div(max(pxLength(scaled as Node<'vec2'>), 1e-3)), 1)) as Node<'vec2'>;
-    };
-    const vn = limit(light.fastest.load(ivec2(tileUv.mul(tiles)) as Node<'ivec2'>).xy as Node<'vec2'>).toVar();
-    const ln = pxLength(vn).toVar();
+    const nearby = light.fastest.load(ivec2(tileUv.mul(tiles)) as Node<'ivec2'>).toVar();
+    const vn = nearby.xy;
+    const ln = nearby.z;
 
     If(ln.greaterThan(0.75), () => {
       const vx = limit(inputs.motion(p)).toVar();

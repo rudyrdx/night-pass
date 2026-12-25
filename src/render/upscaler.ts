@@ -179,7 +179,7 @@ export class TemporalUpscaler {
         const d2 = squares[x + 1]!.x.add(squares[y + 1]!.y).toConst();
         const taper = d2.mul(0.25).oneMinus().max(0).toConst();
         const w = d2.oneMinus().mul(taper).mul(taper).mul(taper).toConst();
-        const c = toYCoCg(safeHalfFloat(sceneColor.load(ivec2(neighbour(x, y)))).rgb.toConst()).toConst();
+        const c = toYCoCg(sceneColor.load(ivec2(neighbour(x, y))).rgb.max(0).min(65504).toConst()).toConst(); // as safeHalfFloat, one step less
         sum.addAssign(c.mul(w));
         weight.addAssign(w);
         m1.addAssign(c);

@@ -94,6 +94,7 @@ describe('what the post chain leaves out makes no difference', () => {
   it('the fastest motion around a tile is the fastest of all its samples', () => {
     const u = new PostUniforms(defaultParams(), tapeParams());
     u.output.value.set(canvas.width, canvas.height);
+    u.p.maxBlur.value = 1e6; // the length itself, not where it is cut off
     const { rows, fastest } = createTiles({ ...nodes, color: nodes.velocity }, u);
     draw(rows.material, rows.target);
     const found = drawn(fastest, TILES_X, TILES_Y);

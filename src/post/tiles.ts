@@ -35,13 +35,21 @@ export function motionLengths(inputs: EffectInputs, u: PostUniforms) {
     });
     return speeds as Node<'float'>[];
   };
-  return { pxLength, storedPx, halfSmear, speedsAt };
+  /** Motion of one frame -> smear of one exposure, no longer than `maxBlur`. */
+  const limit = (v: Node<'vec2'>): Node<'vec2'> => {
+    const scaled = v.mul(u.blurScale);
+    return scaled.mul(min(u.p.maxBlur.div(max(pxLength(scaled as Node<'vec2'>), 1e-3)), 1)) as Node<'vec2'>;
+  };
+  return { pxLength, storedPx, halfSmear, speedsAt, limit };
 }
 
 export interface Tiles {
   /** To be drawn first: the fastest motion in each row of texels of every tile. */
   rows: { material: NodeMaterial; target: RenderTarget };
-  /** For a picture of TILES_X x TILES_Y: the largest motion in this tile and the eight around it (uv in xy, px in z). */
+  /**
+   * For a picture of TILES_X x TILES_Y: the smear that the largest motion in this tile and the eight around it leaves in one exposure,
+   * uv in xy, and its length, px, in z.
+   */
   fastest: Node<'vec4'>;
 }
 
@@ -55,7 +63,7 @@ export function createTiles(inputs: EffectInputs, u: PostUniforms): Tiles {
   const rows = smallTarget('motion rows', { nearest: true, float32: true });
   rows.setSize(TILES_X, TILES_Y * TILE_TAPS);
   const tiles = vec2(TILES_X, TILES_Y);
-  const { storedPx, speedsAt } = motionLengths(inputs, u);
+  const { pxLength, storedPx, speedsAt, limit } = motionLengths(inputs, u);
 
   const rowMaterial = quadMaterial(
     'motion_rows',
@@ -96,7 +104,8 @@ export function createTiles(inputs: EffectInputs, u: PostUniforms): Tiles {
       const rounded = vec4(inHalf(winner.xy as Node<'vec2'>), inHalf(vec2(winner.z, 0) as Node<'vec2'>).x, 0).toVar();
       best.assign(rounded.z.greaterThan(best.z).select(rounded, best));
     });
-    return best;
+    const smear = limit(best.xy as Node<'vec2'>).toVar() as Node<'vec2'>;
+    return vec4(smear, pxLength(smear), 0);
   })() as unknown as Node<'vec4'>;
 
   return { rows: { material: rowMaterial, target: rows }, fastest };
