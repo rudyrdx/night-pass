@@ -42,7 +42,7 @@ export async function quietWindow(what, measure, { minutes = 10, timing = true, 
   const sign = timing ? process.env.NP_BENCH_WANTED : null;
   let until = Date.now() + minutes * 60000;
   const say = (text) => console.log(new Date().toTimeString().slice(0, 8), text);
-  let release = null, chrome = null, card = null;
+  let release = null, chrome = null, card = null, watch = null;
   const ask = () => { if (sign) fs.writeFileSync(sign, `${process.pid} ${what}\n`); };
   // Only our own: by the time this process ends, the next one may have put up its sign.
   const tidy = () => {
@@ -98,9 +98,15 @@ export async function quietWindow(what, measure, { minutes = 10, timing = true, 
     if (strangers.length) say(`note: ${strangers.length} test Chrome of another agent is open (${strangers.map((p) => p.id)})`);
     say('quiet, measuring ' + what);
     chrome = await launchChrome({ args: chromeArgs });
-    return await measure(chrome.browser, { card, chromePid: chrome.pid, say, load: take });
+    take();
+    const loads = [];
+    watch = setInterval(() => loads.push(take().load), 3000);
+    const result = await measure(chrome.browser, { card, chromePid: chrome.pid, say });
+    if (timing && loads.length) say(`the whole processor meanwhile, this run included: ${median(loads).toFixed(0)}% in the middle, ${Math.max(...loads).toFixed(0)}% at most`);
+    return result;
   } finally {
     clearInterval(over);
+    clearInterval(watch);
     await chrome?.close();
     card?.stop();
     release?.();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { difference } from './frames.mjs';
+import { difference, judge } from './frames.mjs';
 import { compareBlocks, spread } from './pair.mjs';
 import { byPass, intervals, nameOf } from './profile.mjs';
 import { steady, untilTurn } from './stand.mjs';
@@ -84,4 +84,13 @@ it('waits for its turn of the hour', () => {
   expect(untilTurn('30-55', at('06:55:00'))).toBe(35);
   expect(untilTurn('30-55', at('07:10:30'))).toBe(19.5);
   expect(untilTurn(undefined, at('07:10:30'))).toBe(0);
+});
+
+it('judges a picture by what the build does to itself', () => {
+  const of = (different, channels, most) => ({ different, most, worst: different ? { channels } : null });
+  expect(judge({ b: of(0), again: of(9, 50, 1) })).toBe('identical');
+  expect(judge({ b: of(80, 90, 1), again: of(80, 50, 1) })).toBe('as equal as the build is to itself');
+  expect(judge({ b: of(80, 900, 1), again: of(80, 50, 1) })).toBe('one level apart at most');
+  expect(judge({ b: of(1, 3, 1), again: of(0) })).toBe('one level apart at most');
+  expect(judge({ b: of(80, 90, 3), again: of(80, 50, 1) })).toBe('different');
 });

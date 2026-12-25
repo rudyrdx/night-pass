@@ -72,7 +72,7 @@ export function intervals(rows) {
   const share = (limit) => (100 * ms.filter((x) => x > limit).length) / ms.length;
   const slow = rows.slice(1).map((r, i) => ({ second: r[0] / 120, ms: r[1] - rows[i][1], cpu: r[2] })).sort((a, b) => b.ms - a.ms).slice(0, 8);
   return { frames: ms.length, fps: (1000 * ms.length) / ms.reduce((a, b) => a + b, 0), p50: quantile(ms, 0.5), p95: quantile(ms, 0.95), p99: quantile(ms, 0.99), max: Math.max(...ms),
-    over72: share(1000 / 72 + 0.1), over60: share(1000 / 60 + 0.1), cpu: median(rows.map((r) => r[2])), cpu95: quantile(rows.map((r) => r[2]), 0.95),
+    over72: share(1000 / 72 + 0.1), over60: share(1000 / 60 + 0.1), over24: share(24), cpu: median(rows.map((r) => r[2])), cpu95: quantile(rows.map((r) => r[2]), 0.95),
     render: median(rows.map((r) => r[3])), sim: median(rows.map((r) => r[4])), slow };
 }
 

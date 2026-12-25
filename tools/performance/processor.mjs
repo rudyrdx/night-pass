@@ -5,6 +5,7 @@
 //   node tools/performance/processor.mjs --build dist-plain --maps city --sizes low:1280x720 --out folder
 //
 // Options: --maps, --sizes, --mounts, --drives, --query as in profile.mjs     --seconds 20
+//          --threads   only the threads, for comparing two builds (an ordinary build will do)
 import fs from 'node:fs';
 import path from 'node:path';
 import { intervals } from './profile.mjs';
@@ -37,7 +38,7 @@ export function threads(trace) {
 }
 
 async function main() {
-  const o = options(process.argv.slice(2), { build: '', maps: 'city', sizes: 'low:1280x720', mounts: 'head', drives: '', query: '', seconds: '20', out: '.', wait: '10' });
+  const o = options(process.argv.slice(2), { build: '', maps: 'city', sizes: 'low:1280x720', mounts: 'head', drives: '', query: '', seconds: '20', out: '.', wait: '10', threads: false });
   fs.mkdirSync(o.out, { recursive: true });
   await quietWindow('processor profile', async (browser) => {
     for (const map of o.maps.split(',')) {
@@ -53,6 +54,13 @@ async function main() {
             await browser.startTracing(game.page, { categories: ['toplevel', '__metadata'] });
             const plain = await run();
             const trace = JSON.parse((await browser.stopTracing()).toString());
+            const each = intervals(plain.rows), n = plain.rows.length;
+            const head = `${map} ${quality} ${size} ${mount}: ${n} frames, ${each.fps.toFixed(1)} a second, p50 ${each.p50.toFixed(1)} p95 ${each.p95.toFixed(1)} p99 ${each.p99.toFixed(1)}, over 24 ms ${each.over24.toFixed(2)}%; frame on the main thread ${each.cpu.toFixed(2)} ms, draw call ${each.render.toFixed(2)}, simulation ${each.sim.toFixed(3)}`;
+            const busy = ['threads, busy ms a frame while driving:', ...threads(trace).slice(0, 10).map((t) => `  ${(t.ms / n).toFixed(3).padStart(8)}  ${t.thread}`)];
+            if (o.threads) {
+              console.log([head, ...busy].join('\n'));
+              continue;
+            }
             const cdp = await game.page.context().newCDPSession(game.page);
             await cdp.send('Profiler.enable');
             await cdp.send('Profiler.setSamplingInterval', { interval: 100 });
@@ -60,9 +68,8 @@ async function main() {
             const profiled = await run();
             const { profile } = await cdp.send('Profiler.stop');
             fs.writeFileSync(name + '.cpuprofile', JSON.stringify(profile));
-            const own = ownTimes(profile), frames = profiled.rows.length, each = intervals(plain.rows);
-            const lines = [`${map} ${quality} ${size} ${mount}: ${frames} frames profiled, ${plain.rows.length} traced; frame on the main thread ${each.cpu.toFixed(2)} ms, draw call ${each.render.toFixed(2)}, simulation ${each.sim.toFixed(3)}`,
-              'threads, ms a frame while driving:', ...threads(trace).slice(0, 10).map((t) => `  ${(t.ms / plain.rows.length).toFixed(3).padStart(8)}  ${t.thread}`),
+            const own = ownTimes(profile), frames = profiled.rows.length;
+            const lines = [head, ...busy,
               'functions, own time, ms a frame:', ...own.filter((x) => !/^\((idle|program)\)$/.test(x.name)).slice(0, 70).map((x) => `  ${(x.ms / frames).toFixed(4).padStart(8)}  ${x.name}  ${x.url ? `${x.url}:${x.line}` : '(browser)'}`)];
             fs.writeFileSync(name + '.txt', lines.join('\n') + '\n');
             console.log(lines.slice(0, 40).join('\n'));

@@ -84,10 +84,12 @@ export async function compareViews(games, tape, { mounts, run, settings, folder,
   return lines;
 }
 
-/** 'identical', 'as equal as the build is to itself', or 'different'. */
+/** From best to worst. One level of 255 is the smallest step there is: rounding, unless it is in very many places. */
+const VERDICTS = ['identical', 'as equal as the build is to itself', 'one level apart at most', 'different'];
+
 export function judge({ b, again }) {
-  if (!b.different) return 'identical';
-  return again.worst && b.most <= again.most && b.worst.channels <= 2 * again.worst.channels ? 'as equal as the build is to itself' : 'different';
+  if (!b.different) return VERDICTS[0];
+  return again.worst && b.most <= again.most && b.worst.channels <= 2 * again.worst.channels ? VERDICTS[1] : VERDICTS[b.most <= 1 ? 2 : 3];
 }
 
 const inWords = ({ different, worst, most }, frames) => different ? `${different} of ${frames} frames, at most ${worst.channels} channels (${(100 * worst.share).toFixed(4)}%), by ${most} at most` : 'none';
@@ -118,10 +120,10 @@ async function main() {
       }
     }
   }, { minutes: Number(o.wait), timing: false });
-  const verdict = ['different', 'as equal as the build is to itself', 'identical'].find((v) => verdicts.has(v));
+  const verdict = VERDICTS.findLast((v) => verdicts.has(v));
   if (o.json) fs.writeFileSync(o.json, JSON.stringify({ a: o.a, b: o.b, taken: new Date().toISOString(), verdict, results }, null, 1));
   console.log('THE PICTURE: ' + verdict);
-  process.exitCode = verdict === 'different' ? 1 : 0;
+  process.exitCode = VERDICTS.indexOf(verdict) > 1 ? 1 : 0;
 }
 
 if (import.meta.url === new URL(`file:///${process.argv[1].replace(/\\/g, '/')}`).href) {
