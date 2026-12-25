@@ -8,7 +8,7 @@
  * Output (vec4): xy = NDC now minus NDC one frame ago (y up), z = view-space z now minus then
  * (metres), w = 1 where geometry was drawn.
  */
-import { BlendMode, Matrix4, NormalBlending, Vector2 } from 'three/webgpu';
+import { BlendMode, MaterialBlending, Matrix4, Vector2 } from 'three/webgpu';
 import type { Material, MRTNode, Node, NodeBuilder, NodeMaterial, Object3D } from 'three/webgpu';
 import { Fn, mrt, output, positionLocal, positionPrevious, positionView, renderGroup, uniform, vec4 } from 'three/tsl';
 
@@ -70,12 +70,14 @@ export const sceneVelocity = Fn((builder: NodeBuilder) => {
 })();
 
 /**
- * The scene pass's outputs. Motion is blended by its w: 1 replaces what is there, 0 leaves it alone.
+ * The scene pass's outputs. Motion is blended the way the material blends its colour. Solid things do not blend: the
+ * graphics card writes their motion without first reading what is there. See-through things write 0 with a weight of 0
+ * (keepBackgroundMotion), and any blending that adds its source to what is behind then leaves the motion alone.
  * (Blend modes set on a material's own MRT are ignored by three r188; only the pass's count.)
  */
 export function sceneOutputs(): MRTNode {
   const outputs = mrt({ output, velocity: sceneVelocity });
-  outputs.setBlendMode('velocity', new BlendMode(NormalBlending));
+  outputs.setBlendMode('velocity', new BlendMode(MaterialBlending));
   outputs.setClearColor('velocity', 0x000000, 0);
   return outputs;
 }
@@ -84,12 +86,12 @@ const keep = mrt({ velocity: vec4(0) });
 
 /**
  * For see-through things (mist, beams, halos): the motion of what is behind stays in the velocity buffer.
- * Applied automatically to transparent materials without depth write that are present at warm-up,
- * unless `material.userData.ownMotion` is true.
+ * Applied automatically to transparent materials without depth write that are present at warm-up. Without it, motion of
+ * their own would be added to what is there.
  */
 export function keepBackgroundMotion(material: Material): void {
   const m = material as NodeMaterial;
-  if (m.mrtNode || m.userData.ownMotion === true) return;
+  if (m.mrtNode) return;
   m.mrtNode = keep;
   m.needsUpdate = true;
 }

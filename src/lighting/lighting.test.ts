@@ -1,3 +1,4 @@
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, PlaneGeometry, type NodeBuilder } from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
 import type { LightInstance, TrackFrame, VehicleInfo } from '../core/types';
 import { computeHeadlights, createHeadlightState } from '../core/headlights';
@@ -6,7 +7,11 @@ import { createTrack } from '../track';
 import { carLamps, createLampSelector, createLighting } from './index';
 import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, shapeOf } from './lamps';
 import { cutoffHeight, highBeamCandela, lowBeamCandela, sideSpillCandela } from './pattern';
+import { inBlocks } from './haze';
+import { reflected, RigLight, takesLight } from './rig-light';
 import { applyHeadlights, headlights } from './shared';
+
+const info = { bodyHalfExtents: [0.82, 0.5, 2.2] } as unknown as VehicleInfo;
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
 /** Angles from the horizontal, as in the visual spec; the lamp frame is dipped by 0.6 degrees. */
@@ -184,9 +189,23 @@ describe('mirror-image lamps', () => {
     // 0.25 m a frame is 65 km/h.
     expect(worst).toBeLessThan(0.05);
   });
+  it('are handed to the shader by number as well, so that none is counted twice', async () => {
+    const lights: LightInstance[] = Array.from({ length: 5 }, (_, i) => ({ kind: 'street', position: [3, 8, -i * 30], color: [1, 0.4, 0], intensity: 2200, s: i * 30 }));
+    const lighting = await createLighting({ track: null, geometry: { lights }, info }, { haze: false });
+    const frame = neutralFrame();
+    for (const s of [0, 40, 41, 100, 900]) {
+      frame.vehicle.s = s;
+      lighting.update(frame);
+      const slots = reflected.slots.array;
+      const numbers = [...reflected.first.value.toArray(), ...reflected.second.value.toArray()];
+      expect(numbers).toEqual(slots.map((slot) => (slot.z > 0 ? slot.x : -1)));
+      expect(numbers.filter((n) => n >= 0).length).toBe(lights.filter((l) => l.s - s > 14 && l.s - s < 240).length);
+      // An empty slot names lamp 0 with no weight: the shader must tell it from the real one.
+      expect(slots.every((slot) => slot.z === 1 || slot.y === 0)).toBe(true);
+    }
+    lighting.dispose();
+  });
 });
-
-const info = { bodyHalfExtents: [0.82, 0.5, 2.2] } as unknown as VehicleInfo;
 
 describe('starter', () => {
   it('leaves the headlights alone', () => {
@@ -215,5 +234,61 @@ describe('lamps for the mirrors', () => {
     lighting.update(frame);
     expect(carLamps.position.array.every((l, i) => l === slots[i])).toBe(true); // same objects: no allocation
     lighting.dispose();
+  });
+});
+
+describe('unlit materials', () => {
+  it('get nothing from the lights in their shader', () => {
+    const model = (material: object): object => (material as { setupLightingModel(): object }).setupLightingModel();
+    expect(takesLight(model(new MeshStandardNodeMaterial()))).toBe(true);
+    const unlit = model(new MeshBasicNodeMaterial());
+    expect(takesLight(unlit)).toBe(false);
+    const light = new RigLight() as RigLight & { _lightNode: new (light: RigLight) => { setup(builder: NodeBuilder): unknown } };
+    // Reading anything but the lighting model would throw here.
+    const context = { lightingModel: unlit, get reflectedLight() { return undefined; } };
+    expect(new light._lightNode(light).setup({ context } as unknown as NodeBuilder)).toBeUndefined();
+  });
+});
+
+describe('the sheet the beams are worked out on', () => {
+  const [columns, rows] = [128, 72];
+  const plain = [...new PlaneGeometry(2, 2, columns, rows).index!.array];
+  /** Corners worked out by a card that keeps the last `memory` of them. */
+  const kept = (index: number[], memory: number): number => {
+    const last: number[] = [];
+    let n = 0;
+    for (const i of index) {
+      if (last.includes(i)) continue;
+      n++;
+      last.push(i);
+      if (last.length > memory) last.shift();
+    }
+    return n;
+  };
+  /** The same by a card that works in handfuls of at most 32 corners and 32 triangles, and keeps nothing between them. */
+  const inHandfuls = (index: number[]): number => {
+    let n = 0;
+    let hand = new Set<number>();
+    for (let t = 0, first = 0; t < index.length; t += 3) {
+      const three = index.slice(t, t + 3);
+      if (t - first >= 96 || new Set([...hand, ...three]).size > 32) {
+        hand = new Set();
+        first = t;
+      }
+      for (const i of three) if (!hand.has(i)) { hand.add(i); n++; }
+    }
+    return n;
+  };
+  const triangles = (index: number[]): string[] => Array.from({ length: index.length / 3 }, (_, i) => index.slice(i * 3, i * 3 + 3).join()).sort();
+  it('has the same triangles, listed so that few corners are worked out twice', () => {
+    const ordered = inBlocks(plain, columns, rows);
+    expect(triangles(ordered)).toEqual(triangles(plain));
+    const corners = (columns + 1) * (rows + 1);
+    for (const memory of [32, 64, 128]) {
+      expect(kept(plain, memory) / corners).toBeGreaterThan(1.9);
+      expect(kept(ordered, memory) / corners).toBeLessThan(1.2);
+    }
+    expect(inHandfuls(plain) / corners).toBeGreaterThan(2);
+    expect(inHandfuls(ordered) / corners).toBeLessThan(1.6);
   });
 });

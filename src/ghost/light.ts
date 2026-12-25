@@ -14,6 +14,7 @@ import { AnalyticLightNode, Light, Vector3, Vector4 } from 'three/webgpu';
 import {
   Fn, If, cameraPosition, cameraViewMatrix, cameraWorldMatrix, exp, float, normalView, normalWorld, positionViewDirection, positionWorld, renderGroup, uniform, vec3, vec4,
 } from 'three/tsl';
+import { takesLight } from '../lighting/rig-light';
 
 // TSL's published types do not follow values through long chains.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -51,6 +52,7 @@ class GhostLightNode extends AnalyticLightNode<GhostLight> {
 
   override setup(builder: N): undefined {
     const { lightingModel, reflectedLight } = builder.context;
+    if (!takesLight(lightingModel)) return undefined;
     const light = this.light as unknown as Record<string, N>;
     const diffuse = vec3(0).toVar('ghostDiffuse') as N;
     const specular = vec3(0).toVar('ghostSpecular') as N;

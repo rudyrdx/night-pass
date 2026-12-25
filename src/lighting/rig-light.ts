@@ -10,17 +10,20 @@
  * over the few lamps listed for the pixel's grid cell. The number of lights
  * the renderer sees never changes.
  */
-import { AnalyticLightNode, Light, Vector4, type Node, type NodeBuilder } from 'three/webgpu';
-import { Break, Fn, If, Loop, cameraViewMatrix, normalWorld, positionWorld, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
-import { forEachLamp, headlightIlluminanceFrom, headlights, lampAt, type HeadlightSide, type UniformVec4Array } from './shared';
+import { AnalyticLightNode, Light, LightingModel, Vector4, type Node, type NodeBuilder } from 'three/webgpu';
+import { Break, Fn, If, Loop, cameraViewMatrix, normalWorld, positionWorld, renderGroup, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
+import { forEachLamp, headlightIlluminanceFrom, headlights, lampAt, type HeadlightSide, type LampSample, type UniformVec4Array } from './shared';
 
 /** Lamps whose mirror image may lie on the wet road in front of the car. */
 export const MAX_REFLECTED = 8;
 
-/** Internal: filled by the module's update(). x = lamp index, y = weight. */
+/** Internal: filled by the module's update(). x = lamp index, y = weight, z = 1 for a slot in use. */
 export const reflected = {
-  slots: uniformArray(Array.from({ length: MAX_REFLECTED }, () => new Vector4()), 'vec4') as unknown as UniformVec4Array,
-  count: uniform(0, 'int'),
+  slots: uniformArray(Array.from({ length: MAX_REFLECTED }, () => new Vector4()), 'vec4').setGroup(renderGroup) as unknown as UniformVec4Array,
+  count: uniform(0, 'int').setGroup(renderGroup),
+  /** The same eight lamp indices again, four to a vector, -1 for an empty slot: for asking whether a lamp is one of them. */
+  first: uniform(new Vector4(-1, -1, -1, -1)).setGroup(renderGroup),
+  second: uniform(new Vector4(-1, -1, -1, -1)).setGroup(renderGroup),
 };
 
 type V3 = Node<'vec3'>;
@@ -31,6 +34,14 @@ interface LightingContext {
   };
   reflectedLight: { directDiffuse: V3; directSpecular: V3 };
 }
+
+/**
+ * False for unlit materials. three sends its basic materials through the lights as well, with a lighting model whose
+ * `direct` does nothing, so a light's own node has to stop by itself. Otherwise every pixel of the cabin and the sky
+ * walks the list of lamps and throws the result away; the shader compiler does not remove a loop that reads a texture
+ * to know when to end.
+ */
+export const takesLight = (lightingModel: object): boolean => (lightingModel as LightingModel).direct !== LightingModel.prototype.direct;
 
 export class RigLight extends Light {
   readonly isRigLight = true;
@@ -48,6 +59,7 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
 
   override setup(builder: NodeBuilder): undefined {
     const { lightingModel, reflectedLight } = (builder as unknown as { context: LightingContext }).context;
+    if (!takesLight(lightingModel)) return undefined;
     // Collected in variables of our own, because the shared ones may not be written inside a loop.
     const diffuse = vec3(0).toVar('rigDiffuse') as unknown as V3;
     const specular = vec3(0).toVar('rigSpecular') as unknown as V3;
@@ -77,27 +89,41 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
       headlamp('left');
       headlamp('right');
 
-      forEachLamp(p, (lamp) => {
-        // Any channel: a pure red or blue sign has next to no green.
-        If(lamp.lux.x.add(lamp.lux.y).add(lamp.lux.z).greaterThan(3e-4), () => {
-          add(lamp.toLamp, lamp.lux, both);
-        });
-      });
+      // Any channel: a pure red or blue sign has next to no green.
+      const reaches = (lamp: LampSample): Node<'bool'> => lamp.lux.x.add(lamp.lux.y).add(lamp.lux.z).greaterThan(3e-4) as unknown as Node<'bool'>;
 
       // Mirror images. A lamp 150 m away lights nothing here, but the wet road
-      // still reflects it as a long streak. Only the part of its light that the
-      // range fade removed above is added back, so nothing is counted twice.
-      If(normalWorld.y.greaterThan(0.6), () => {
+      // still reflects it as a long streak: the part of its light that the
+      // range fade removed is added back. A lamp of these eight that does reach
+      // this pixel gives all its light here, so that its highlight is worked
+      // out once, and the list below leaves it out.
+      const flat = normalWorld.y.greaterThan(0.6).toVar() as unknown as Node<'bool'>;
+      If(flat, () => {
         const unused = vec3(0).toVar() as unknown as V3;
         Loop({ start: 0, end: MAX_REFLECTED, type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
           If(i.greaterThanEqual(reflected.count), () => {
             Break();
           });
           const slot = reflected.slots.element(i).toVar();
-          const lamp = lampAt(slot.x.toInt() as unknown as Node<'int'>, p);
-          add(lamp.toLamp, lamp.unfaded.sub(lamp.lux).mul(slot.y) as unknown as V3, { directDiffuse: unused, directSpecular: specular });
+          If(slot.z.greaterThan(0), () => {
+            const lamp = lampAt(slot.x.toInt() as unknown as Node<'int'>, p);
+            const here = reaches(lamp).toVar() as unknown as Node<'bool'>;
+            const near = here.select(lamp.lux, vec3(0)) as unknown as V3;
+            add(lamp.toLamp, lamp.unfaded.sub(lamp.lux).mul(slot.y).add(near) as unknown as V3, { directDiffuse: unused, directSpecular: specular });
+            If(here, () => {
+              add(lamp.toLamp, lamp.lux, { directDiffuse: diffuse, directSpecular: unused });
+            });
+          });
         });
       });
+
+      const done = (index: Node<'float'>): Node<'bool'> =>
+        flat.and(reflected.first.equal(vec4(index)).any().or(reflected.second.equal(vec4(index)).any())) as unknown as Node<'bool'>;
+      forEachLamp(p, (lamp) => {
+        If(reaches(lamp), () => {
+          add(lamp.toLamp, lamp.lux, both);
+        });
+      }, done);
     }, 'void')();
 
     const target = reflectedLight as unknown as Record<'directDiffuse' | 'directSpecular', { addAssign(n: V3): void }>;
