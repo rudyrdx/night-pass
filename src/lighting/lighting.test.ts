@@ -1,4 +1,4 @@
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, PlaneGeometry, type NodeBuilder } from 'three/webgpu';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, PerspectiveCamera, PlaneGeometry, Vector3, type NodeBuilder } from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
 import type { LightInstance, TrackFrame, VehicleInfo } from '../core/types';
 import { computeHeadlights, createHeadlightState } from '../core/headlights';
@@ -212,6 +212,37 @@ describe('mirror-image lamps', () => {
       // An empty slot names lamp 0 with no weight: the shader must tell it from the real one.
       expect(slots.every((slot) => slot.z === 1 || slot.y === 0)).toBe(true);
     }
+    lighting.dispose();
+  });
+  it('are placed as the camera of the frame sees them, a blinking one as bright as it is now', async () => {
+    const lights: LightInstance[] = Array.from({ length: 6 }, (_, i) => ({ kind: i === 2 ? 'signal_flash' : 'street', position: [3, 8 - i, -i * 30], color: [1, 0.4, 0.2], intensity: 2200, s: i * 30 }));
+    const lighting = await createLighting({ track: null, geometry: { lights }, info }, { haze: false });
+    const { data } = lighting.field;
+    const frame = neutralFrame();
+    frame.env.time = 0.53; // the signal is going out
+    const camera = new PerspectiveCamera();
+    camera.position.set(1.5, 1.2, -4);
+    camera.rotation.set(-0.1, 0.4, 0.05);
+    camera.updateMatrixWorld();
+    camera.position.toArray(frame.camera.position);
+    frame.camera.orientation = [camera.quaternion.x, camera.quaternion.y, camera.quaternion.z, camera.quaternion.w];
+    lighting.update(frame);
+    let checked = 0;
+    reflected.slots.array.forEach((slot, k) => {
+      if (slot.z === 0) return;
+      const lamp = lighting.field.lamps[slot.x]!;
+      const seen = new Vector3(...lamp.position).applyMatrix4(camera.matrixWorldInverse);
+      const place = reflected.place.array[k]!;
+      expect(new Vector3(place.x, place.y, place.z).distanceTo(seen)).toBeLessThan(1e-4);
+      expect(place.w).toBe(data[slot.x * 4 + 3]);
+      const lit = blinkLevel(frame.env.time, lamp.blink);
+      if (lamp.blink) expect(lit).toBeLessThan(0.9);
+      expect(reflected.color.array[k]!.x / (data[(MAX_LAMPS + slot.x) * 4]! * lit)).toBeCloseTo(1, 6);
+      expect(reflected.shape.array[k]!.toArray()).toEqual([...data.slice((MAX_LAMPS * 2 + slot.x) * 4, (MAX_LAMPS * 2 + slot.x) * 4 + 4)]);
+      checked++;
+    });
+    expect(checked).toBe(5);
+    expect(reflected.up.value.distanceTo(new Vector3(0, 1, 0).transformDirection(camera.matrixWorldInverse))).toBeLessThan(1e-6);
     lighting.dispose();
   });
 });

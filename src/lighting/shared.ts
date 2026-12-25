@@ -280,22 +280,32 @@ const eased = (share: Node): Node<'float'> => {
 
 /** Reads lamp number `index` (0-based) as seen from `worldPosition`. */
 export function lampAt(index: Node<'int'>, worldPosition: Node<'vec3'>): LampSample {
-  const a = textureLoad(lampData, ivec2(index, 0)).toVar();
-  const b = textureLoad(lampData, ivec2(index, 1)).toVar();
-  const c = textureLoad(lampData, ivec2(index, 2)).toVar();
-  const toLamp = a.xyz.sub(worldPosition).toVar();
+  const a = textureLoad(lampData, ivec2(index, 0)).toVar() as unknown as Node<'vec4'>;
+  const b = textureLoad(lampData, ivec2(index, 1)).toVar() as unknown as Node<'vec4'>;
+  const c = textureLoad(lampData, ivec2(index, 2)).toVar() as unknown as Node<'vec4'>;
+  const toLamp = a.xyz.sub(worldPosition).toVar() as unknown as Node<'vec3'>;
+  return lampSeen(toLamp, toLamp.y, a.w, b, c, lampLevel(b));
+}
+
+/**
+ * The light of one lamp at a point. `toLamp` in any frame, `above` = metres the lamp hangs above the point. The rest is
+ * its row of the table (see LampField.data): `reach` = 1 / range^2, `color` = rgb and light above the horizontal,
+ * `shape`. `level` = its brightness right now, if `color` does not hold it already.
+ */
+export function lampSeen(toLamp: Node<'vec3'>, above: Node<'float'>, reach: Node<'float'>, color: Node<'vec4'>, shape: Node<'vec4'>, level?: Node<'float'>): LampSample {
   const d2 = toLamp.dot(toLamp).toVar();
-  const direction = toLamp.mul(d2.max(1e-6).inverseSqrt()).toVar();
-  const cosDown = direction.y;
+  const closeness = d2.max(1e-6).inverseSqrt().toVar();
+  const cosDown = above.mul(closeness).toVar();
   // The table holds the slopes of these steps, so that nothing is divided here.
-  const beam = eased(cosDown.sub(c.x).mul(c.y)).mul(mix(float(1), c.z, eased(cosDown.mul(2).sub(1)))).max(b.w.fract());
-  const below = eased(toLamp.y.negate().mul(c.w).sub(1)).oneMinus();
-  const t = d2.mul(a.w).toVar();
+  const beam = eased(cosDown.sub(shape.x).mul(shape.y)).mul(mix(float(1), shape.z, eased(cosDown.mul(2).sub(1)))).max(color.w.fract());
+  const below = eased(above.negate().mul(shape.w).sub(1)).oneMinus();
+  const t = d2.mul(reach).toVar();
   const window = t.mul(t).oneMinus().clamp();
-  const unfaded = b.rgb.mul(beam.mul(below).mul(lampLevel(b as unknown as Node<'vec4'>)).div(d2.add(0.1)));
+  const strength = beam.mul(below);
+  const unfaded = color.rgb.mul((level ? strength.mul(level) : strength).div(d2.add(0.1)));
   return {
-    toLamp: toLamp as unknown as Node<'vec3'>,
-    direction: direction as unknown as Node<'vec3'>,
+    toLamp,
+    direction: toLamp.mul(closeness).toVar() as unknown as Node<'vec3'>,
     lux: unfaded.mul(window.mul(window)) as unknown as Node<'vec3'>,
     unfaded: unfaded as unknown as Node<'vec3'>,
   };

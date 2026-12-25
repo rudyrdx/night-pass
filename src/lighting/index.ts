@@ -18,7 +18,7 @@ import type { FrameContext, Track, TrackGeometry, VehicleInfo } from '../core/ty
 import { createHaze, type Haze } from './haze';
 import { createHeadlightShadow, SHADOW_MAPS } from './headlight-shadow';
 import { blinkLevel, buildLampField, buildLamps, isOpenYard, SIGHT_SPACING, SIGHT_STEPS, type Lamp, type LampField } from './lamps';
-import { MAX_REFLECTED, RigLight, reflected } from './rig-light';
+import { MAX_REFLECTED, placeReflected, RigLight, reflected } from './rig-light';
 import { applyHeadlights, CAR_LAMPS, carLamps, headlights, lampTables, NEAR_LAMPS, nearLamps, type UniformVec4Array } from './shared';
 
 export * from './shared';
@@ -110,10 +110,7 @@ export async function createLighting(deps: LightingDeps, options: LightingOption
       const s = frame.vehicle.s;
       const length = track && track.closed ? track.length : 0;
       reflected.count.value = reflections.select(s, length, 14, far ? 420 : 240, frame.dt, reflected.slots, null);
-      for (let k = 0; k < MAX_REFLECTED; k++) {
-        const slot = reflected.slots.array[k]!;
-        (k < 4 ? reflected.first : reflected.second).value.setComponent(k % 4, slot.z > 0 ? slot.x : -1);
-      }
+      placeReflected(field, frame.camera);
       nearest.select(s, length, -12, far ? 260 : 120, frame.dt, nearLamps.position, nearLamps.color);
 
       // The same lamps as the driver's mirrors need them: behind as well as ahead, in the body frame.
