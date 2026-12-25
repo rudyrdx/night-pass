@@ -1,12 +1,17 @@
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, PerspectiveCamera, PlaneGeometry, Vector3, type NodeBuilder } from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
 import type { LightInstance, TrackFrame, VehicleInfo } from '../core/types';
 import { computeHeadlights, createHeadlightState } from '../core/headlights';
 import { neutralFrame } from '../render/neutralFrame';
 import { createTrack } from '../track';
 import { carLamps, createLampSelector, createLighting } from './index';
-import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, shapeOf } from './lamps';
+import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, MAX_LAMPS, shapeOf } from './lamps';
 import { cutoffHeight, highBeamCandela, lowBeamCandela, sideSpillCandela } from './pattern';
+import { inBlocks } from './haze';
+import { reflected, RigLight, takesLight } from './rig-light';
 import { applyHeadlights, headlights } from './shared';
+
+const info = { bodyHalfExtents: [0.82, 0.5, 2.2] } as unknown as VehicleInfo;
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
 /** Angles from the horizontal, as in the visual spec; the lamp frame is dipped by 0.6 degrees. */
@@ -77,6 +82,15 @@ describe('lamp grid', () => {
   it('drops no lamp on the real course', () => {
     expect(lamps.length).toBeGreaterThan(10);
     expect(field.droppedFromCells).toBe(0);
+  });
+  it('holds slopes instead of edges, so that the shader need not divide', () => {
+    lamps.forEach(({ profile }, i) => {
+      expect(field.data[i * 4 + 3]! * profile.range ** 2).toBeCloseTo(1, 5);
+      const [cut0, slope, down, ceiling] = field.data.slice((MAX_LAMPS * 2 + i) * 4, (MAX_LAMPS * 2 + i) * 4 + 4);
+      expect(cut0! + 1 / slope!).toBeCloseTo(profile.cut[1], 5);
+      expect([cut0, down]).toEqual([Math.fround(profile.cut[0]), Math.fround(profile.down)]);
+      expect(2 / ceiling! / profile.ceiling).toBeCloseTo(1, 5);
+    });
   });
   it('lists every lamp that reaches a point', () => {
     let checked = 0;
@@ -184,9 +198,54 @@ describe('mirror-image lamps', () => {
     // 0.25 m a frame is 65 km/h.
     expect(worst).toBeLessThan(0.05);
   });
+  it('are handed to the shader by number as well, so that none is counted twice', async () => {
+    const lights: LightInstance[] = Array.from({ length: 5 }, (_, i) => ({ kind: 'street', position: [3, 8, -i * 30], color: [1, 0.4, 0], intensity: 2200, s: i * 30 }));
+    const lighting = await createLighting({ track: null, geometry: { lights }, info }, { haze: false });
+    const frame = neutralFrame();
+    for (const s of [0, 40, 41, 100, 900]) {
+      frame.vehicle.s = s;
+      lighting.update(frame);
+      const slots = reflected.slots.array;
+      const numbers = [...reflected.first.value.toArray(), ...reflected.second.value.toArray()];
+      expect(numbers).toEqual(slots.map((slot) => (slot.z > 0 ? slot.x : -1)));
+      expect(numbers.filter((n) => n >= 0).length).toBe(lights.filter((l) => l.s - s > 14 && l.s - s < 240).length);
+      // An empty slot names lamp 0 with no weight: the shader must tell it from the real one.
+      expect(slots.every((slot) => slot.z === 1 || slot.y === 0)).toBe(true);
+    }
+    lighting.dispose();
+  });
+  it('are placed as the camera of the frame sees them, a blinking one as bright as it is now', async () => {
+    const lights: LightInstance[] = Array.from({ length: 6 }, (_, i) => ({ kind: i === 2 ? 'signal_flash' : 'street', position: [3, 8 - i, -i * 30], color: [1, 0.4, 0.2], intensity: 2200, s: i * 30 }));
+    const lighting = await createLighting({ track: null, geometry: { lights }, info }, { haze: false });
+    const { data } = lighting.field;
+    const frame = neutralFrame();
+    frame.env.time = 0.53; // the signal is going out
+    const camera = new PerspectiveCamera();
+    camera.position.set(1.5, 1.2, -4);
+    camera.rotation.set(-0.1, 0.4, 0.05);
+    camera.updateMatrixWorld();
+    camera.position.toArray(frame.camera.position);
+    frame.camera.orientation = [camera.quaternion.x, camera.quaternion.y, camera.quaternion.z, camera.quaternion.w];
+    lighting.update(frame);
+    let checked = 0;
+    reflected.slots.array.forEach((slot, k) => {
+      if (slot.z === 0) return;
+      const lamp = lighting.field.lamps[slot.x]!;
+      const seen = new Vector3(...lamp.position).applyMatrix4(camera.matrixWorldInverse);
+      const place = reflected.place.array[k]!;
+      expect(new Vector3(place.x, place.y, place.z).distanceTo(seen)).toBeLessThan(1e-4);
+      expect(place.w).toBe(data[slot.x * 4 + 3]);
+      const lit = blinkLevel(frame.env.time, lamp.blink);
+      if (lamp.blink) expect(lit).toBeLessThan(0.9);
+      expect(reflected.color.array[k]!.x / (data[(MAX_LAMPS + slot.x) * 4]! * lit)).toBeCloseTo(1, 6);
+      expect(reflected.shape.array[k]!.toArray()).toEqual([...data.slice((MAX_LAMPS * 2 + slot.x) * 4, (MAX_LAMPS * 2 + slot.x) * 4 + 4)]);
+      checked++;
+    });
+    expect(checked).toBe(5);
+    expect(reflected.up.value.distanceTo(new Vector3(0, 1, 0).transformDirection(camera.matrixWorldInverse))).toBeLessThan(1e-6);
+    lighting.dispose();
+  });
 });
-
-const info = { bodyHalfExtents: [0.82, 0.5, 2.2] } as unknown as VehicleInfo;
 
 describe('starter', () => {
   it('leaves the headlights alone', () => {
@@ -215,5 +274,61 @@ describe('lamps for the mirrors', () => {
     lighting.update(frame);
     expect(carLamps.position.array.every((l, i) => l === slots[i])).toBe(true); // same objects: no allocation
     lighting.dispose();
+  });
+});
+
+describe('unlit materials', () => {
+  it('get nothing from the lights in their shader', () => {
+    const model = (material: object): object => (material as { setupLightingModel(): object }).setupLightingModel();
+    expect(takesLight(model(new MeshStandardNodeMaterial()))).toBe(true);
+    const unlit = model(new MeshBasicNodeMaterial());
+    expect(takesLight(unlit)).toBe(false);
+    const light = new RigLight() as RigLight & { _lightNode: new (light: RigLight) => { setup(builder: NodeBuilder): unknown } };
+    // Reading anything but the lighting model would throw here.
+    const context = { lightingModel: unlit, get reflectedLight() { return undefined; } };
+    expect(new light._lightNode(light).setup({ context } as unknown as NodeBuilder)).toBeUndefined();
+  });
+});
+
+describe('the sheet the beams are worked out on', () => {
+  const [columns, rows] = [128, 72];
+  const plain = [...new PlaneGeometry(2, 2, columns, rows).index!.array];
+  /** Corners worked out by a card that keeps the last `memory` of them. */
+  const kept = (index: number[], memory: number): number => {
+    const last: number[] = [];
+    let n = 0;
+    for (const i of index) {
+      if (last.includes(i)) continue;
+      n++;
+      last.push(i);
+      if (last.length > memory) last.shift();
+    }
+    return n;
+  };
+  /** The same by a card that works in handfuls of at most 32 corners and 32 triangles, and keeps nothing between them. */
+  const inHandfuls = (index: number[]): number => {
+    let n = 0;
+    let hand = new Set<number>();
+    for (let t = 0, first = 0; t < index.length; t += 3) {
+      const three = index.slice(t, t + 3);
+      if (t - first >= 96 || new Set([...hand, ...three]).size > 32) {
+        hand = new Set();
+        first = t;
+      }
+      for (const i of three) if (!hand.has(i)) { hand.add(i); n++; }
+    }
+    return n;
+  };
+  const triangles = (index: number[]): string[] => Array.from({ length: index.length / 3 }, (_, i) => index.slice(i * 3, i * 3 + 3).join()).sort();
+  it('has the same triangles, listed so that few corners are worked out twice', () => {
+    const ordered = inBlocks(plain, columns, rows);
+    expect(triangles(ordered)).toEqual(triangles(plain));
+    const corners = (columns + 1) * (rows + 1);
+    for (const memory of [32, 64, 128]) {
+      expect(kept(plain, memory) / corners).toBeGreaterThan(1.9);
+      expect(kept(ordered, memory) / corners).toBeLessThan(1.2);
+    }
+    expect(inHandfuls(plain) / corners).toBeGreaterThan(2);
+    expect(inHandfuls(ordered) / corners).toBeLessThan(1.6);
   });
 });

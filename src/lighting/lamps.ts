@@ -83,8 +83,8 @@ export interface Lamp {
 export interface LampField {
   lamps: Lamp[];
   /**
-   * RGBA32F, MAX_LAMPS x LAMP_ROWS: [xyz, range] [rgb, up + blink group]
-   * [cut0, cut1, down, ceiling] [in a tunnel, near a mouth, size of its glow's core in metres, -].
+   * RGBA32F, MAX_LAMPS x LAMP_ROWS: [xyz, 1 / range^2] [rgb, up + blink group]
+   * [cut0, 1 / (cut1 - cut0), down, 2 / ceiling] [in a tunnel, near a mouth, size of its glow's core in metres, -].
    */
   data: Float32Array;
   /** RGBA32F, GRID * CELL_TEXELS x GRID: lamp index + 1, 0 = end of list. */
@@ -291,9 +291,9 @@ export function buildLampField(lamps: Lamp[]): LampField {
 
   lamps.forEach((lamp, i) => {
     const { position: p, profile: f, rgb } = lamp;
-    field.data.set([p[0], p[1], p[2], f.range], i * 4);
+    field.data.set([p[0], p[1], p[2], 1 / (f.range * f.range)], i * 4);
     field.data.set([rgb[0], rgb[1], rgb[2], f.up + lamp.blink], (MAX_LAMPS + i) * 4);
-    field.data.set([f.cut[0], f.cut[1], f.down, f.ceiling], (MAX_LAMPS * 2 + i) * 4);
+    field.data.set([f.cut[0], 1 / (f.cut[1] - f.cut[0]), f.down, 2 / f.ceiling], (MAX_LAMPS * 2 + i) * 4);
     field.data.set([lamp.tunnel ? 1 : 0, lamp.mouth ? 1 : 0, lamp.core, 0], (MAX_LAMPS * 3 + i) * 4);
   });
   cells.forEach((c, i) => {

@@ -166,13 +166,16 @@ export class Glass {
   /**
    * TSL, call inside an Fn. For the pixel at `uv` (0..1, y down):
    *   t        distance to the glass along the view axis, comparable with viewDistance()
-   *   ab       pane coordinates of the hit, metres
-   *   atlas    where that is in the water map
-   *   front    1 on the windscreen, 0 on a side window
-   *   slip     how far the view ray moves along the pane for every metre it has gone beyond it (windscreen)
-   *   axisA/B  view-space x, y of the pane's two axes (to turn slopes into image offsets)
+   *   hit()    where on the glass that is. Call it only where the pixel does look through the glass: the cabin
+   *            hides nearly half of it, and what is not asked for is not worked out.
+   *     ab       pane coordinates of the hit, metres
+   *     atlas    where that is in the water map
+   *     front    1 on the windscreen, 0 on a side window
+   *     inside   1 on a pane, 0 beside it
+   *     slip     how far the view ray moves along the pane for every metre it has gone beyond it (windscreen)
+   *     axisA/B  view-space x, y of the pane's two axes (to turn slopes into image offsets)
    */
-  hit(uv: Node<'vec2'>) {
+  ray(uv: Node<'vec2'>) {
     const s = this.spec;
     const sin = Math.sin(s.rake);
     const cos = Math.cos(s.rake);
@@ -193,7 +196,6 @@ export class Glass {
       t.assign(a.mul(a).mul(-s.bend).sub(on).div(safe));
     }
     const tFront = select(dn.greaterThan(1e-4).and(t.greaterThan(0)), t, float(1e4)).toVar();
-    const frontAB = vec2(o.x.add(dir.x.mul(t)), o.add(dir.mul(t)).dot(up)).toVar();
 
     // Side windows: mirror the ray so that both are the right-hand one.
     const right = dir.x.greaterThan(0).toVar();
@@ -205,34 +207,46 @@ export class Glass {
     const denom = dd.x.mul(cl).add(dd.y.mul(sl)).toVar();
     const tSide = od.x.mul(cl).add(od.y.mul(sl)).negate().div(denom.max(1e-4)).toVar();
     const tSideOk = select(denom.greaterThan(1e-4).and(tSide.greaterThan(0)), tSide, float(1e4)).toVar();
-    const hs = od.add(dd.mul(tSide));
-    const sideAB = vec2(hs.z, hs.x.mul(-sl).add(hs.y.mul(cl))).toVar();
 
-    const front = tFront.lessThan(tSideOk).toVar();
-    const ab = select(front, frontAB, sideAB).toVar();
-    const [p0, p1, p2] = this.panes;
-    const off = select(front, vec2(p0.offU, p0.offV), select(right, vec2(p2.offU, p2.offV), vec2(p1.offU, p1.offV)));
-    const scale = select(front, vec2(p0.scaleU, p0.scaleV), vec2(p1.scaleU, p1.scaleV));
-    const rectMin = select(front, vec2(p0.a0, p0.b0), vec2(p1.a0, p1.b0));
-    const rectMax = select(front, vec2(p0.a1, p0.b1), vec2(p1.a1, p1.b1));
-    const inside = ab.x.greaterThan(rectMin.x).and(ab.x.lessThan(rectMax.x)).and(ab.y.greaterThan(rectMin.y)).and(ab.y.lessThan(rectMax.y));
+    const hit = () => {
+      const frontAB = vec2(o.x.add(dir.x.mul(t)), o.add(dir.mul(t)).dot(up));
+      const hs = od.add(dd.mul(tSide));
+      const sideAB = vec2(hs.z, hs.x.mul(-sl).add(hs.y.mul(cl)));
+      const front = tFront.lessThan(tSideOk).toVar();
+      const ab = select(front, frontAB, sideAB).toVar();
+      const [p0, p1, p2] = this.panes;
+      const off = select(front, vec2(p0.offU, p0.offV), select(right, vec2(p2.offU, p2.offV), vec2(p1.offU, p1.offV)));
+      const scale = select(front, vec2(p0.scaleU, p0.scaleV), vec2(p1.scaleU, p1.scaleV));
+      const rectMin = select(front, vec2(p0.a0, p0.b0), vec2(p1.a0, p1.b0));
+      const rectMax = select(front, vec2(p0.a1, p0.b1), vec2(p1.a1, p1.b1));
+      const inside = ab.x.greaterThan(rectMin.x).and(ab.x.lessThan(rectMax.x)).and(ab.y.greaterThan(rectMin.y)).and(ab.y.lessThan(rectMax.y));
 
-    // Body axes seen from the camera: transpose of a rotation = its inverse.
-    const column = (i: number) => (this.bodyFromView as unknown as { element(i: number): Node<'vec3'> }).element(i);
-    const toView = (axis: Node<'vec3'>): Node<'vec2'> =>
-      vec2(column(0).dot(axis), column(1).dot(axis)) as unknown as Node<'vec2'>;
-    const axisA = select(front, toView(vec3(1, 0, 0)), toView(vec3(0, 0, 1)));
-    const axisB = select(front, toView(up), toView(vec3(flip.mul(-sl), cl, 0)));
+      // Body axes seen from the camera: transpose of a rotation = its inverse.
+      const column = (i: number) => (this.bodyFromView as unknown as { element(i: number): Node<'vec3'> }).element(i);
+      const toView = (axis: Node<'vec3'>): Node<'vec2'> =>
+        vec2(column(0).dot(axis), column(1).dot(axis)) as unknown as Node<'vec2'>;
+      const axisA = select(front, toView(vec3(1, 0, 0)), toView(vec3(0, 0, 1)));
+      const axisB = select(front, toView(up), toView(vec3(flip.mul(-sl), cl, 0)));
 
-    return {
-      t: tFront.min(tSideOk).toVar(),
-      ab,
-      atlas: off.add(ab.mul(scale)).toVar(),
-      front: select(front, float(1), float(0)).toVar(),
-      slip: vec2(dir.x, dir.dot(up)).div(safe),
-      inside: select(inside, float(1), float(0)).toVar(),
-      axisA: axisA.toVar(),
-      axisB: axisB.toVar(),
+      return {
+        ab,
+        atlas: off.add(ab.mul(scale)).toVar(),
+        front: select(front, float(1), float(0)).toVar(),
+        slip: vec2(dir.x, dir.dot(up)).div(safe),
+        inside: select(inside, float(1), float(0)).toVar(),
+        axisA: axisA.toVar(),
+        axisB: axisB.toVar(),
+      };
     };
+    return { t: tFront.min(tSideOk).toVar(), hit };
+  }
+
+  /** The two together, for whoever needs all of it at every pixel. */
+  hit(uv: Node<'vec2'>) {
+    const { t, hit } = this.ray(uv);
+    return { t, ...hit() };
   }
 }
+
+/** Where a pixel looks through the glass, see Glass.ray(). */
+export type GlassHit = ReturnType<ReturnType<Glass['ray']>['hit']>;

@@ -15,7 +15,6 @@
  */
 import {
   AdditiveBlending,
-  BackSide,
   DoubleSide,
   MeshBasicNodeMaterial,
   MeshLambertNodeMaterial,
@@ -44,6 +43,7 @@ import {
   normalWorldGeometry,
   positionLocal,
   positionWorld,
+  renderGroup,
   screenSize,
   smoothstep,
   texture,
@@ -54,6 +54,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
+import { SkyMaterial } from '../render/sky';
 import { headlightIlluminanceFrom, headlights } from '../lighting/shared';
 import { CARD_HEIGHT, CARD_WIDTH } from './cards';
 import { GLOW_MODE } from './lamps';
@@ -96,7 +97,7 @@ export interface WorldMaterials {
   terrain: MeshStandardNodeMaterial;
   retro: MeshStandardNodeMaterial;
   card: MeshLambertNodeMaterial;
-  sky: MeshBasicNodeMaterial;
+  sky: SkyMaterial;
   glow: MeshBasicNodeMaterial;
   /** 0 dry .. 1 soaked: how wet the open-air surfaces look. */
   wetness: { value: number };
@@ -138,9 +139,9 @@ export function createWorldMaterials(
   glowMap: Texture,
 ): WorldMaterials {
   const noise = (at: V2): V4 => texture(tex.noise, at) as unknown as V4;
-  const wetness = uniform(0.8);
-  const time = uniform(0);
-  const retroGain = uniform(1);
+  const wetness = uniform(0.8).setGroup(renderGroup);
+  const time = uniform(0).setGroup(renderGroup);
+  const retroGain = uniform(1).setGroup(renderGroup);
 
   /**
    * The slopes above the road fill the whole windscreen at some bends. No lamp reaches
@@ -520,12 +521,8 @@ export function createWorldMaterials(
   }
 
   // ----------------------------------------------------------------------- sky
-  const sky = new MeshBasicNodeMaterial();
+  const sky = new SkyMaterial();
   sky.name = 'world sky';
-  sky.side = BackSide;
-  sky.depthTest = false;
-  sky.depthWrite = false;
-  sky.fog = false;
   {
     const d = positionWorld.sub(cameraPosition).normalize().toVar();
     const flat = d.xz.div(d.xz.length().max(1e-4)).toVar();

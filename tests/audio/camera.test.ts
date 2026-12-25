@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Biquad } from '../../src/audio/dsp/biquad.ts';
 import { agcGainDb, CAMERA_DEFAULTS, CameraMic, softClip } from '../../src/audio/dsp/camera.ts';
+import { clamp, dbToGain, onePole } from '../../src/audio/dsp/math.ts';
+import { Rng } from '../../src/audio/dsp/random.ts';
 import { encodeWav16, parseWav } from '../../src/audio/dsp/wav.ts';
 import { tunnelImpulse } from '../../src/audio/standin.ts';
 
@@ -158,5 +160,93 @@ describe('helpers', () => {
     expect(t60(500)).toBeGreaterThan(2);
     expect(t60(500)).toBeLessThan(2.8);
     expect(t60(4000)).toBeLessThan(1.5);
+  });
+});
+
+/** The microphone written the plain way: every sample goes through everything before the next one comes. */
+function plainMic(): (l: number, r: number, tyreL: number, tyreR: number) => [number, number] {
+  const s = CAMERA_DEFAULTS;
+  const dt = 1 / SR;
+  const chain = () => [
+    new Biquad('highpass', SR, s.lowCut, 0.541), new Biquad('highpass', SR, s.lowCut, 1.307),
+    new Biquad('lowpass', SR, s.highCut, Math.SQRT1_2), new Biquad('peak', SR, s.presenceHz, s.presenceQ, s.presenceDb),
+  ];
+  const through = (c: Biquad[]) => (x: number) => c.reduce((y, b) => b.step(y), x);
+  const clean = [0, 1, 2, 3].map(() => through(chain()));
+
+  const h = new Float32Array(48);
+  let total = 0;
+  for (let i = 0; i < 48; i++) {
+    const t = i - 23.5;
+    const x = (Math.PI * t * 0.82) / 4;
+    h[i] = (Math.sin(x) / x) * (0.42 + 0.5 * Math.cos((2 * Math.PI * t) / 48) + 0.08 * Math.cos((4 * Math.PI * t) / 48));
+    total += h[i]!;
+  }
+  for (let i = 0; i < 48; i++) h[i] = h[i]! / total;
+  const clip = () => {
+    const low = new Array<number>(12).fill(0);
+    const high = new Array<number>(48).fill(0);
+    return (x: number): number => {
+      low.unshift(Math.fround(x));
+      low.pop();
+      for (let p = 0; p < 4; p++) {
+        const y = low.reduce((sum, v, k) => sum + h[p + 4 * k]! * v, 0);
+        high.unshift(Math.fround(softClip(y * 4, dbToGain(s.clipFromDb), dbToGain(s.clipAtDb))));
+        high.pop();
+      }
+      return high.reduce((sum, v, k) => sum + h[k]! * v, 0);
+    };
+  };
+  const [clipL, clipR] = [clip(), clip()];
+
+  const rng = new Rng(77);
+  const ceiling = dbToGain(s.ceilingDb);
+  let pink = 0, power = 1e-6, gainDb = s.makeupDb, gain = dbToGain(gainDb), step = 0, count = 0, limit = 1;
+  return (inL, inR, tyreL, tyreR) => {
+    const white = rng.next() * 2 - 1;
+    pink += (white - pink) * 0.06;
+    const hiss = (white * 0.95 + pink * 5) * dbToGain(s.noiseDb);
+    const [l, r, gl, gr] = [inL + hiss, inR + hiss, tyreL, tyreR].map((x, i) => clean[i]!(x)) as [number, number, number, number];
+    const mid = 0.5 * (l + r), side = 0.5 * (l - r) * s.width;
+    const tyreMid = 0.5 * (gl + gr), tyreSide = 0.5 * (gl - gr) * s.width;
+    const e = (mid + tyreMid) * (mid + tyreMid) + (side + tyreSide) * (side + tyreSide);
+    power += (e - power) * (e > power ? onePole(0.006, dt) : onePole(0.06, dt));
+    if (count === 0) {
+      const want = agcGainDb(10 * Math.log10(power + 1e-12), s);
+      gainDb += (want - gainDb) * (want < gainDb ? onePole(s.attack, 16 * dt) : onePole(s.release, 16 * dt));
+      step = (dbToGain(gainDb) - gain) / 16;
+    }
+    count = (count + 1) % 16;
+    gain += step;
+    const tyreGain = Math.max(gain, dbToGain(s.tyreFloorDb));
+    const x = clipL((mid + side) * gain + (tyreMid + tyreSide) * tyreGain);
+    const y = clipR((mid - side) * gain + (tyreMid - tyreSide) * tyreGain);
+    const peak = Math.max(Math.abs(x), Math.abs(y));
+    const want = peak * limit > ceiling ? ceiling / peak : 1;
+    limit += (want - limit) * (want < limit ? onePole(0.001, dt) : onePole(0.08, dt));
+    return [Math.fround(clamp(x * limit, -ceiling, ceiling)), Math.fround(clamp(y * limit, -ceiling, ceiling))];
+  };
+}
+
+describe('the microphone in blocks', () => {
+  it('gives to the bit what one sample after the other gives, for blocks of any length', () => {
+    const mic = new CameraMic(SR);
+    const plain = plainMic();
+    const rng = new Rng(5);
+    const lengths = [128, 128, 1, 17, 128, 300, 3, 64];
+    let wrong = 0;
+    for (let block = 0; block < 120; block++) {
+      const n = lengths[block % lengths.length]!;
+      // From silence to far beyond the ceiling, and no two inputs alike.
+      const loud = block % 40 < 10 ? 0 : 3 * rng.next() ** 3;
+      const [l, r, tl, tr] = [0, 1, 2, 3].map(() => Float32Array.from({ length: n }, () => loud * (rng.next() * 2 - 1))) as [Float32Array, Float32Array, Float32Array, Float32Array];
+      const [outL, outR] = [new Float32Array(n), new Float32Array(n)];
+      mic.process(l, r, tl, tr, outL, outR, n);
+      for (let i = 0; i < n; i++) {
+        const [x, y] = plain(l[i]!, r[i]!, tl[i]!, tr[i]!);
+        if (!Object.is(x, outL[i]) || !Object.is(y, outR[i])) wrong++;
+      }
+    }
+    expect(wrong).toBe(0);
   });
 });

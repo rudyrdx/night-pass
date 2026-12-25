@@ -39,6 +39,7 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import { Discard, Fn, If, attribute, float, hash, varying, vec2, vec4 } from 'three/tsl';
+import { hypot2 } from '../core/math';
 import { BladeWater, type Push } from './blades';
 import { ATLAS_HEIGHT, ATLAS_WIDTH, type GlassSpec, type PaneRect } from './glass';
 
@@ -78,8 +79,21 @@ const enum Kind {
   Runner = 4,
   Mist = 5,
 }
+/** In which order the kinds are drawn: a bead must land on top of what was erased in the same frame. By kind. */
+const LAYER = [0, 1, 2, 4, 5, 3];
+const LAYERS = LAYER.length;
 
-const toHalf = DataUtils.toHalfFloat;
+/** Writes numbers into a texture of half floats. True if the texture holds something new now. */
+function putHalves(texels: Uint16Array, numbers: Float32Array): boolean {
+  let changed = false;
+  for (let i = 0; i < texels.length; i++) {
+    const half = DataUtils.toHalfFloat(numbers[i]!);
+    if (texels[i] === half) continue;
+    texels[i] = half;
+    changed = true;
+  }
+  return changed;
+}
 
 /** Bins of "seconds since the blade passed" per wiper, across its sweep. */
 export const AGE_BINS = 256;
@@ -87,12 +101,14 @@ export const AGE_BINS = 256;
 export const NEVER = 1000;
 
 /** Small fast generator; the water never needs to be reproducible, only cheap. */
-let seedState = 0x2545f491;
+const seedState = new Int32Array([0x2545f491]); // In a plain variable, Chrome makes a new object of every such large number.
 function rnd(): number {
-  seedState ^= seedState << 13;
-  seedState ^= seedState >>> 17;
-  seedState ^= seedState << 5;
-  return (seedState >>> 0) / 4294967296;
+  let x = seedState[0]!;
+  x ^= x << 13;
+  x ^= x >>> 17;
+  x ^= x << 5;
+  seedState[0] = x;
+  return (x >>> 0) / 4294967296;
 }
 
 function gaussian(): number {
@@ -193,6 +209,8 @@ export class GlassWater {
   private readonly ageSeconds = new Float32Array(AGE_BINS * 2).fill(NEVER);
   private readonly panes: [PaneState, PaneState, PaneState];
   private readonly data = new Float32Array(MAX_STAMPS * FLOATS);
+  /** Where the next stamp of each layer goes, and behind the last one how many there are. */
+  private readonly next = new Int32Array(LAYERS + 1);
   private readonly buffer0: InstancedBufferAttribute;
   private readonly buffer1: InstancedBufferAttribute;
   private readonly geometry: InstancedBufferGeometry;
@@ -353,7 +371,7 @@ export class GlassWater {
     const runs = this.tooHeavy(paneIndex, r, seed) && this.n < MAX_LOOSE;
     for (let q = 0; q < joined; q += 3) {
       // The new bead hides an old one that it covers; erasing that would also nibble at the neighbours.
-      const covered = Math.hypot(joins[q]! - a, joins[q + 1]! - b) * 1e3 + joins[q + 2]! < r + 0.25;
+      const covered = hypot2(joins[q]! - a, joins[q + 1]! - b) * 1e3 + joins[q + 2]! < r + 0.25;
       if (runs || i < 0 || !covered) this.push(Kind.Erase, paneIndex, joins[q]!, joins[q + 1]!, 0, 0, joins[q + 2]! * 1.18e-3 + SOFT, 1);
     }
     if (i < 0) return;
@@ -381,7 +399,7 @@ export class GlassWater {
 
   /** Small drops hang on; the seed says how well this one does. */
   private tooHeavy(paneIndex: number, r: number, seed: number): boolean {
-    const force = paneIndex === 0 ? Math.hypot(this.pushA, this.pushB) : 9.81;
+    const force = paneIndex === 0 ? hypot2(this.pushA, this.pushB) : 9.81;
     return r > 1.1 && force * r * r > 11 + 12 * seed;
   }
 
@@ -655,7 +673,7 @@ export class GlassWater {
           // The tip of the blade cuts into a bead on the edge: what is left of it pulls itself together outside.
           const dx = x - w.pivot[0];
           const dy = y - w.pivot[1];
-          const far = Math.hypot(dx, dy);
+          const far = hypot2(dx, dy);
           if (far < w.outer || far > w.outer + r * 1e-3 || loX * dy - loY * dx < 0 || hiX * dy - hiY * dx > 0) continue;
           this.lift(k);
           this.trimmed[this.trims++] = w.pivot[0] + (dx * (w.outer + r * 0.95e-3)) / far;
@@ -711,7 +729,7 @@ export class GlassWater {
 
   private wind(v: number, input: WaterInput): void {
     const weight = 9.81 * Math.sin(this.spec.rake);
-    const through = Math.hypot(v, input.sideways);
+    const through = hypot2(v, input.sideways);
     // Drag on a bead relative to its weight: equal at about 16 m/s, growing with the square.
     const drag = (weight * through) / (16 * 16);
     // Sliding right means the air comes from the right and drives the water left; so does a right-hand bend.
@@ -721,6 +739,7 @@ export class GlassWater {
   }
 
   private runners(dt: number, v: number): void {
+    const k = 1 - Math.exp(-dt * 14);
     for (let i = this.n - 1; i >= 0; i--) {
       const pi = this.rp[i]!;
       const p = this.panes[pi]!;
@@ -735,7 +754,7 @@ export class GlassWater {
         fa = 9.81 * (v / 21) * (v / 21);
         fb = -9.81 * 0.95;
       }
-      const f = Math.hypot(fa, fb) + 1e-6;
+      const f = hypot2(fa, fb) + 1e-6;
       // Mobility grows quickly with size: small drops hang on, big ones run.
       const hold = 7.5 / (r * r);
       const drive = Math.max(0, f - hold);
@@ -750,14 +769,13 @@ export class GlassWater {
       const speed = Math.min(1.1, drive * mobility * stick);
       const ta = (dirA - dirB * sway) * speed;
       const tb = (dirB + dirA * sway) * speed;
-      const k = 1 - Math.exp(-dt * 14);
       this.rvx[i]! += (ta - this.rvx[i]!) * k;
       this.rvy[i]! += (tb - this.rvy[i]!) * k;
       const x0 = this.rx[i]!;
       const y0 = this.ry[i]!;
       const x1 = x0 + this.rvx[i]! * dt;
       const y1 = y0 + this.rvy[i]! * dt;
-      const step = Math.hypot(x1 - x0, y1 - y0);
+      const step = hypot2(x1 - x0, y1 - y0);
 
       // Swallow what lies in the way.
       const ci = this.cell(p, x1, y1);
@@ -787,7 +805,7 @@ export class GlassWater {
         const inv = 1 / step;
         const tx = (x0 - x1) * inv;
         const ty = (y0 - y1) * inv;
-        const back = r * 1e-3 * (1.6 + rnd()) + Math.hypot(this.rtx[i]!, this.rty[i]!);
+        const back = r * 1e-3 * (1.6 + rnd()) + hypot2(this.rtx[i]!, this.rty[i]!);
         this.bead(pi, x1 + tx * back + gaussian() * 2e-4, y1 + ty * back + gaussian() * 2e-4, Math.max(0.35, r * (0.16 + 0.26 * rnd())));
       }
 
@@ -798,7 +816,7 @@ export class GlassWater {
         this.killRunner(i);
         continue;
       }
-      const vNow = Math.hypot(this.rvx[i]!, this.rvy[i]!);
+      const vNow = hypot2(this.rvx[i]!, this.rvy[i]!);
       if (r < 0.95 || (drive <= 0 && vNow < 0.002)) {
         this.bead(pi, x1, y1, r);
         this.killRunner(i);
@@ -882,28 +900,31 @@ export class GlassWater {
   }
 
   private upload(): void {
-    // Beads must land on top of what was erased this frame, so sort by kind (stable, few hundred items).
+    // Sorted by layer; within one they stay in the order they came.
     const a = this.buffer0.array as Float32Array;
     const b = this.buffer1.array as Float32Array;
-    const d = this.data;
-    let o = 0;
-    for (let kind = 0; kind <= Kind.Mist; kind++) {
-      const k = kind === Kind.Bead ? Kind.Mist : kind === Kind.Runner ? Kind.Bead : kind === Kind.Mist ? Kind.Runner : kind;
-      for (let i = 0; i < this.count; i++) {
-        const s = i * FLOATS;
-        if (d[s + 5]! % 10 !== k) continue;
-        const q = o++ * 4;
-        a[q] = d[s]!;
-        a[q + 1] = d[s + 1]!;
-        a[q + 2] = d[s + 2]!;
-        a[q + 3] = d[s + 3]!;
-        b[q] = d[s + 4]!;
-        b[q + 1] = d[s + 5]!;
-        b[q + 2] = d[s + 6]!;
-        b[q + 3] = d[s + 7]!;
-      }
+    const { data: d, next, count } = this;
+    next.fill(0);
+    for (let i = 0; i < count; i++) {
+      const kind = d[i * FLOATS + 5]! % 10;
+      if (kind !== NOTHING) next[LAYER[kind]! + 1]!++;
     }
-    this.geometry.instanceCount = o;
+    for (let layer = 0; layer < LAYERS; layer++) next[layer + 1]! += next[layer]!;
+    for (let i = 0; i < count; i++) {
+      const s = i * FLOATS;
+      const kind = d[s + 5]! % 10;
+      if (kind === NOTHING) continue;
+      const q = next[LAYER[kind]!]!++ * 4;
+      a[q] = d[s]!;
+      a[q + 1] = d[s + 1]!;
+      a[q + 2] = d[s + 2]!;
+      a[q + 3] = d[s + 3]!;
+      b[q] = d[s + 4]!;
+      b[q + 1] = d[s + 5]!;
+      b[q + 2] = d[s + 6]!;
+      b[q + 3] = d[s + 7]!;
+    }
+    this.geometry.instanceCount = next[LAYERS]!;
     if (this.count > 0) {
       this.buffer0.clearUpdateRanges();
       this.buffer0.addUpdateRange(0, this.count * 4);
@@ -912,9 +933,7 @@ export class GlassWater {
       this.buffer1.addUpdateRange(0, this.count * 4);
       this.buffer1.needsUpdate = true;
     }
-    const half = this.age.image.data as Uint16Array;
-    for (let i = 0; i < half.length; i++) half[i] = toHalf(this.ageSeconds[i]!);
-    this.age.needsUpdate = true;
+    if (putHalves(this.age.image.data as Uint16Array, this.ageSeconds) || this.age.version === 0) this.age.needsUpdate = true;
     this.blades.upload();
   }
 
@@ -1029,6 +1048,8 @@ function createStampMaterial(rects: [PaneRect, PaneRect, PaneRect]): NodeMateria
   m.name = 'water stamps';
   m.transparent = true;
   m.side = DoubleSide;
+  // Every stamp is flat and seen from one side or the other: one draw, not one for each side.
+  m.forceSinglePass = true;
   m.depthTest = false;
   m.depthWrite = false;
   m.fog = false;

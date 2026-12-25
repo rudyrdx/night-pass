@@ -8,8 +8,8 @@
  * Output (vec4): xy = NDC now minus NDC one frame ago (y up), z = view-space z now minus then
  * (metres), w = 1 where geometry was drawn.
  */
-import { BlendMode, Matrix4, NormalBlending, Vector2 } from 'three/webgpu';
-import type { Material, MRTNode, Node, NodeBuilder, NodeMaterial, Object3D } from 'three/webgpu';
+import { BlendMode, MaterialBlending, Matrix4, Vector2 } from 'three/webgpu';
+import type { Material, MRTNode, Node, NodeBuilder, NodeMaterial, Object3D, WebGPURenderer } from 'three/webgpu';
 import { Fn, mrt, output, positionLocal, positionPrevious, positionView, renderGroup, uniform, vec4 } from 'three/tsl';
 
 interface ObjectMotion {
@@ -70,26 +70,54 @@ export const sceneVelocity = Fn((builder: NodeBuilder) => {
 })();
 
 /**
- * The scene pass's outputs. Motion is blended by its w: 1 replaces what is there, 0 leaves it alone.
+ * The scene pass's outputs. Motion is blended the way the material blends its colour. Solid things do not blend: the
+ * graphics card writes their motion without first reading what is there. See-through things write 0 with a weight of 0
+ * (keepBackgroundMotion), and any blending that adds its source to what is behind then leaves the motion alone.
  * (Blend modes set on a material's own MRT are ignored by three r188; only the pass's count.)
  */
 export function sceneOutputs(): MRTNode {
   const outputs = mrt({ output, velocity: sceneVelocity });
-  outputs.setBlendMode('velocity', new BlendMode(NormalBlending));
+  outputs.setBlendMode('velocity', new BlendMode(MaterialBlending));
   outputs.setClearColor('velocity', 0x000000, 0);
   return outputs;
+}
+
+/**
+ * See-through things leave the motion behind them as it is: whatever blending they use, it adds 0 to 1 times what is
+ * there. Left to blend, the card still reads and writes the 8 bytes of motion of every pixel of mist, glow and glass to
+ * come to that. three cannot switch one target of a material off, so it is done where the pipeline is made: a pass
+ * into colour and motion whose motion would be blended does not write motion at all.
+ */
+export function leaveMotionAlone(renderer: WebGPURenderer): void {
+  const { device } = renderer.backend as unknown as { device: Record<'createRenderPipeline' | 'createRenderPipelineAsync', (d: Pipeline) => unknown> };
+  for (const name of ['createRenderPipeline', 'createRenderPipelineAsync'] as const) {
+    const make = device[name].bind(device);
+    device[name] = (descriptor) => {
+      const targets = descriptor.fragment?.targets;
+      // Both have the blending of the material: that is sceneOutputs() above and nothing else.
+      if (targets?.length === 2 && targets[1]!.blend && targets[1]!.blend === targets[0]!.blend) {
+        targets[1]!.blend = undefined;
+        targets[1]!.writeMask = 0;
+      }
+      return make(descriptor);
+    };
+  }
+}
+
+interface Pipeline {
+  fragment?: { targets: { blend?: object; writeMask?: number }[] };
 }
 
 const keep = mrt({ velocity: vec4(0) });
 
 /**
  * For see-through things (mist, beams, halos): the motion of what is behind stays in the velocity buffer.
- * Applied automatically to transparent materials without depth write that are present at warm-up,
- * unless `material.userData.ownMotion` is true.
+ * Applied automatically to transparent materials without depth write that are present at warm-up. Without it, motion of
+ * their own would be added to what is there.
  */
 export function keepBackgroundMotion(material: Material): void {
   const m = material as NodeMaterial;
-  if (m.mrtNode || m.userData.ownMotion === true) return;
+  if (m.mrtNode) return;
   m.mrtNode = keep;
   m.needsUpdate = true;
 }

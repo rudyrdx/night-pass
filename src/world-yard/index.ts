@@ -7,9 +7,10 @@
  * The concrete with everything painted on it is the road module's (src/road/apron.ts), the light of the masts the
  * lighting module's. Seven draw calls, six materials.
  */
-import { BufferAttribute, BufferGeometry, Group, Mesh, SphereGeometry, type Material, type Object3D } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, Group, Mesh, type Material, type Object3D } from 'three/webgpu';
 import type { QualityLevel } from '../core/project';
 import type { SceneModule } from '../core/scene';
+import { createSkyDome } from '../render/sky';
 import type { FrameContext, SurfaceSample, Track, TrackGeometry } from '../core/types';
 import { hazeDensity } from '../lighting/shared';
 import { EDGE, PAVED, type YardProp } from '../track-yard';
@@ -63,10 +64,8 @@ export async function createYardWorld({ track, geometry }: YardWorldDeps): Promi
   const glass = add(lights.build(), m.glow, 'lamp glass and far lights');
   glass.frustumCulled = false;
   glass.renderOrder = 2;
-  const dome = add(new SphereGeometry(50, 32, 16), m.sky, 'sky');
-  dome.frustumCulled = false;
-  dome.renderOrder = -1000;
-  dome.matrixAutoUpdate = true;
+  const dome = createSkyDome(m.sky, 32, 16);
+  root.add(dome);
   const things = createThings(props, m.board);
   root.add(...things.meshes);
 

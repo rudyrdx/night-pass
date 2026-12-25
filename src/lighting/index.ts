@@ -18,7 +18,7 @@ import type { FrameContext, Track, TrackGeometry, VehicleInfo } from '../core/ty
 import { createHaze, type Haze } from './haze';
 import { createHeadlightShadow, SHADOW_MAPS } from './headlight-shadow';
 import { blinkLevel, buildLampField, buildLamps, isOpenYard, SIGHT_SPACING, SIGHT_STEPS, type Lamp, type LampField } from './lamps';
-import { MAX_REFLECTED, RigLight, reflected } from './rig-light';
+import { MAX_REFLECTED, placeReflected, RigLight, reflected } from './rig-light';
 import { applyHeadlights, CAR_LAMPS, carLamps, headlights, lampTables, NEAR_LAMPS, nearLamps, type UniformVec4Array } from './shared';
 
 export * from './shared';
@@ -110,6 +110,7 @@ export async function createLighting(deps: LightingDeps, options: LightingOption
       const s = frame.vehicle.s;
       const length = track && track.closed ? track.length : 0;
       reflected.count.value = reflections.select(s, length, 14, far ? 420 : 240, frame.dt, reflected.slots, null);
+      placeReflected(field, frame.camera);
       nearest.select(s, length, -12, far ? 260 : 120, frame.dt, nearLamps.position, nearLamps.color);
 
       // The same lamps as the driver's mirrors need them: behind as well as ahead, in the body frame.
@@ -247,7 +248,7 @@ function createSelector(lamps: Lamp[], count: number, far: Float64Array | null =
           const lit = lampTables.blink.value.getComponent(lamp.blink);
           colors.array[k]!.set(lamp.rgb[0] * lit, lamp.rgb[1] * lit, lamp.rgb[2] * lit, 0);
         } else {
-          slot.set(i, weight[k]!, 0, 0);
+          slot.set(i, weight[k]!, 1, 0);
         }
       }
       return used;

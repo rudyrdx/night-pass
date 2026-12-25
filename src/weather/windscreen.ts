@@ -30,12 +30,14 @@ import {
   type NodeFrame,
   type PassNode,
 } from 'three/webgpu';
-import { Fn, If, context, float, hash, mix, mx_noise_vec3, passTexture, renderGroup, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Discard, Fn, If, context, float, mix, passTexture, renderGroup, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { OverlayBuilder, OverlayInputs } from '../render/api';
 import { LINE_ROWS, ROW } from './blades';
 import { Glare } from './glare';
-import { ATLAS_HEIGHT, ATLAS_WIDTH, type Glass } from './glass';
+import { ATLAS_HEIGHT, ATLAS_WIDTH, type Glass, type GlassHit } from './glass';
 import type { LensWater } from './lens';
+import { limitMipLevels } from './mipmaps';
+import { GlassNoise, type Grid } from './noise';
 import { NEVER, NICKS, type GlassWater } from './water';
 
 const quad = /*@__PURE__*/ new QuadMesh(new NodeMaterial());
@@ -54,6 +56,10 @@ const BEAD_LIMIT = 15;
 const BEAD_FROM = 0.012;
 /** Spacing of the beads on soaked glass, metres. */
 const BEAD = 0.0085;
+/** Steps to the metre of the crumpled film between them, across and up. */
+const CRUMPLE = [210, 170] as const;
+/** The sheet of puddle water has flowed this far when its clock starts again, see index.ts. */
+export const FLOW = 256;
 
 /**
  * Exposure over which the ridge in front of a moving blade is smeared, seconds. The camera's own is 1/60; with
@@ -65,19 +71,38 @@ const BLADE_HEIGHT = 0.018;
 /** Out of focus, metres: how wide the edge of a strand of water is. */
 const STRAND_SOFT = 0.0011;
 
+/**
+ * Where a wiper has anything to show, metres. The windscreen pass works a wiper out only there: that is most of the
+ * arithmetic of the pass, and much of the glass is out of reach of both.
+ */
+export const REACH = {
+  /** Water thrown past the tip lies within 18 mm of it, and the ridge along the arc, a bell of 4.5 mm, is nothing there. */
+  pastTip: 0.02,
+  /** From the inner end of the rubber towards the pivot. */
+  beforeInner: 0.01,
+  /** In front of a moving blade: its ridge of water ends at 60 mm. */
+  ahead: 0.07,
+  /** The ragged edge takes at most 6 mm off the tip of the arc and 20 mm off its end. Farther in than this it changes nothing. */
+  raggedTip: 0.03,
+  raggedEnd: 0.04,
+  /** The line a nick in the rubber leaves is a bell too; this is in units of its width. */
+  nick: 6,
+} as const;
+
 /** Radius of the defocus disc on the glass, in map uv (about 1.2 mm). */
 const BLUR_U = 1.6 / ATLAS_WIDTH;
 const BLUR_V = 1.4 / ATLAS_HEIGHT;
 
-/** Smooth 1D noise, 0..1. */
-const ripple = (x: Node<'float'>): Node<'float'> => {
-  const i = x.floor();
-  const f = x.fract();
-  return mix(hash(i), hash(i.add(1)), f.mul(f).mul(float(3).sub(f.mul(2)))) as unknown as Node<'float'>;
-};
-
 /** Brightest value kept in the copy, cd/m2: about 40 times what clips the camera, enough to light a drop. */
 const LAMP_LIMIT = 200;
+/**
+ * The droplet interior uses the coarsest view. Discs, streaks and film use levels below it, never the finest.
+ *
+ * The finest is drawn all the same, in the way it always was: its pixels ask the depth picture for places that lie, at
+ * a scale of 1 (High), exactly on the line between two texels. Which of the two they get hangs on the last bit of the
+ * place, so the cabin's edge in the copy moves with any other way of working it out.
+ */
+const INSIDE_LEVEL = 4;
 
 /** Owns the small passes that must run before the full-screen one. */
 class GlassPassNode extends NodeBase {
@@ -89,12 +114,15 @@ class GlassPassNode extends NodeBase {
   readonly glare: Glare;
   private material: NodeMaterial | null = null;
   private readonly result: Node<'vec4'>;
+  /** The copy holds a picture, and what draws it has been compiled. */
+  private drawn = false;
 
   constructor(
     private readonly inputs: OverlayInputs,
     private readonly glass: Glass,
     private readonly water: GlassWater,
     private readonly outsideCar: Node<'float'>,
+    private readonly lens: LensWater,
   ) {
     super('vec4');
     this.updateBeforeType = NodeUpdateType.FRAME;
@@ -116,21 +144,32 @@ class GlassPassNode extends NodeBase {
     const renderer = frame.renderer!;
     saved = RendererUtils.resetRendererState(renderer, saved as never);
     renderer.getDrawingBufferSize(size);
-    this.outside.setSize(Math.max(2, size.x >> 1), Math.max(2, size.y >> 1));
+    const width = Math.max(2, size.x >> 1);
+    const height = Math.max(2, size.y >> 1);
+    if (this.outside.width !== width || this.outside.height !== height) this.drawn = false;
+    this.outside.setSize(width, height);
+    limitMipLevels(this.outside, INSIDE_LEVEL);
     this.water.render(renderer as never, quad.camera);
-    renderer.autoClear = true;
-    renderer.setRenderTarget(this.outside);
-    quad.material = this.material!;
-    quad.name = 'outside the car';
-    quad.render(renderer as never);
+    const behindGlass = (this.outsideCar as unknown as { value: number }).value < 0.5;
+    // From the bumper only a drop on the lens shows this view. It is drawn once in any case, so that it is ready.
+    if (behindGlass || this.lens.wet || !this.drawn) {
+      renderer.autoClear = true;
+      renderer.setRenderTarget(this.outside);
+      quad.material = this.material!;
+      quad.name = 'outside the car';
+      quad.render(renderer as never);
+      this.drawn = true;
+    }
     // Outside the car there is no windscreen for the light to fall on.
-    if ((this.outsideCar as unknown as { value: number }).value < 0.5) this.glare.render(renderer as never, quad);
+    if (behindGlass) this.glare.render(renderer as never, quad);
     RendererUtils.restoreRendererState(renderer, saved as never);
     return undefined;
   }
 
   override setup(builder: NodeBuilder): Node<'vec4'> {
-    const m = this.material ?? new NodeMaterial();
+    // Two materials read the copy, the one behind the glass and the one from the bumper: once is enough.
+    if (this.material) return this.result;
+    const m = new NodeMaterial();
     const { color, viewDistance } = this.inputs;
     const glass = this.glass;
     const shared = context((builder as unknown as { getSharedContext(): object }).getSharedContext());
@@ -140,14 +179,13 @@ class GlassPassNode extends NodeBase {
     m.fog = false;
     m.fragmentNode = Fn(() => {
       const at = uv();
-      const h = glass.hit(at);
-      const mask = viewDistance(at).greaterThan(h.t).select(float(1), float(0)).max(this.outsideCar);
+      const { t } = glass.ray(at);
+      const mask = viewDistance(at).greaterThan(t).select(float(1), float(0)).max(this.outsideCar);
       // Tame lamps so that one pixel does not rule a whole mip level, but keep their colour.
       const c = color.sample(at).rgb.toVar();
       const peak = c.r.max(c.g).max(c.b);
       return vec4(c.mul(float(LAMP_LIMIT).div(peak.max(LAMP_LIMIT))).mul(mask), mask);
     })();
-    m.needsUpdate = true;
     this.material = m;
     return this.result;
   }
@@ -167,6 +205,11 @@ export interface WindscreenUniforms {
   bend: ReturnType<typeof uniform<'float', number>>;
 }
 
+/** Smallest and largest. */
+const span = (values: number[]): [number, number] => [Math.min(...values), Math.max(...values)];
+/** Corners of a noise grid needed for places from `from` to `to`, `scale` steps to the metre, with one to spare. */
+const grid = ([from, to]: [number, number], scale: number): Grid['x'] => [Math.floor(from * scale) - 1, Math.floor(to * scale) + 2];
+
 export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWater) {
   /** 1 = the camera is outside the car: no windscreen in front of it, drops on its own lens instead. */
   const outsideCar = uniform(0).setGroup(renderGroup);
@@ -184,11 +227,31 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
   /** The wiper blades: position 0..1, the way they move (+1 out, -1 back, 0 parked), strokes per second. */
   const blade = uniform(new Vector4()).setGroup(renderGroup);
   const glint = uniform(1).setGroup(renderGroup);
-  const passes: GlassPassNode[] = [];
+  const passes = new Set<GlassPassNode>();
 
-  const overlay: OverlayBuilder = (inputs) => {
-    const pass = new GlassPassNode(inputs, glass, water, outsideCar);
-    passes.push(pass);
+  // The still patterns, over the panes they are asked for on.
+  const noise = new GlassNoise();
+  const ripple = (x: Node<'float'>): Node<'float'> => noise.ripple(x);
+  const [front] = glass.panes;
+  const across = span(glass.panes.flatMap((p) => [p.a0, p.a1]));
+  const up = span(glass.panes.flatMap((p) => [p.b0, p.b1]));
+  /** Unevenness of the film on soaked glass. */
+  const crumple = noise.slice('glass crumple', { x: grid(across, CRUMPLE[0]), y: grid(up, CRUMPLE[1]), z: 5 }, false);
+  /** The bead in a cell of soaked glass: its place, and its radius in cells: many small, a few big ones that have swallowed their neighbours. */
+  const cellsX = grid(across, 1 / BEAD);
+  const cellsY = grid(up, 0.8 / BEAD);
+  const beadIn = noise.cells('glass beads', [cellsX[0] - 1, cellsY[0] - 1], [cellsX[1] - cellsX[0] + 3, cellsY[1] - cellsY[0] + 3], (roll) => Math.fround(Math.fround(Math.fround(Math.fround(roll * roll) * roll) * 0.5) + Math.fround(0.13)));
+  // The sheet of puddle water flows for 256 units and starts again; the wind leans it by at most its own height.
+  const leaning = Math.max(Math.abs(front.a0), front.a1) + front.b1;
+  const streaks = noise.slice('glass streaks', { x: grid([-leaning * 24 + 3 * front.b0, leaning * 24 + 3 * front.b1], 1), y: grid([2.6 * front.b0 - FLOW, 2.6 * front.b1], 1), z: 3 }, true);
+  const tears = noise.slice('glass tears', { x: grid([-leaning, leaning], 7), y: grid([3 * front.b0 - 0.8 * FLOW, 3 * front.b1], 1), z: 9 }, false);
+
+  const overlay: OverlayBuilder = ({ onDispose, patch, ...inputs }) => {
+    const pass = new GlassPassNode(inputs, glass, water, outsideCar, lens);
+    passes.add(pass);
+    onDispose?.(() => {
+      if (passes.delete(pass)) pass.dispose();
+    });
     const outside = pass.getTextureNode() as unknown as ReturnType<typeof texture>;
     const map = texture(water.target.texture);
     const ages = texture(water.age);
@@ -198,18 +261,21 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
 
     /** What is straight behind the glass at this pixel. Set at the start of the pass. */
     let behind = vec3(0) as unknown as Node<'vec3'>;
+    /** The copy of the view: light, and the share of it that is outside the car. `level`: 0 = half the size of the picture. */
+    const copy = (at: Node<'vec2'>, level: number): Node<'vec4'> =>
+      outside.sample(at.clamp(0.002, 0.998)).level(float(level)) as unknown as Node<'vec4'>;
     /**
-     * Outside light at an image position. Where that position is covered by the cabin, use what is
+     * Light from reads of the copy added up, `weight` in all. Where they are covered by the cabin, use what is
      * straight behind the glass instead: glass near a pillar is as clear as glass anywhere else.
      */
-    const look = (at: Node<'vec2'>, level: Node<'float'>): Node<'vec3'> => {
-      const s = (outside.sample(at.clamp(0.002, 0.998)).level(level) as unknown as Node<'vec4'>).toVar();
-      return s.rgb.add(behind.mul(s.a.oneMinus())) as unknown as Node<'vec3'>;
-    };
+    const fill = (sum: Node<'vec4'>, weight: number): Node<'vec3'> =>
+      sum.rgb.add(behind.mul(float(weight).sub(sum.a))) as unknown as Node<'vec3'>;
+    /** Outside light at an image position. */
+    const look = (at: Node<'vec2'>, level: number): Node<'vec3'> => fill(copy(at, level).toVar(), 1);
 
     /** Round, smooth blur: `radius` in image heights. Mip levels alone give square blocks around lamps. */
     const disc = (at: Node<'vec2'>, radius: number, taps: number): Node<'vec3'> => {
-      const sum = vec3(0).toVar();
+      const sum = vec4(0).toVar();
       let total = 0;
       // Each tap covers its share of the disc: pick the mip level whose texel has that size (540 texels high).
       const level = Math.max(0, Math.log2((radius * 540 * 1.77) / Math.sqrt(taps)));
@@ -219,26 +285,48 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         const weight = Math.exp(-2.6 * r * r);
         total += weight;
         const offset = vec2(float(Math.cos(turn) * r * radius).div(aspect), Math.sin(turn) * r * radius);
-        sum.addAssign(look(at.add(offset) as unknown as Node<'vec2'>, float(level)).mul(weight));
+        sum.addAssign(copy(at.add(offset) as unknown as Node<'vec2'>, level).mul(weight));
       }
-      return sum.div(total) as unknown as Node<'vec3'>;
+      return fill(sum, total).div(total) as unknown as Node<'vec3'>;
     };
+
+    /** The drops on the camera's own lens, for the bumper mount: where they cover the picture, how much, and what they show. */
+    const onLens = (at: Node<'vec2'>, draw: (shown: Node<'vec3'>, cover: Node<'float'>) => void): void => {
+      const place = vec2(at.x.sub(0.5).mul(aspect), at.y.sub(0.5).negate()) as unknown as Node<'vec2'>;
+      const { cover, slope } = lens.sample(place);
+      If(cover.greaterThan(0.004), () => {
+        const seen = at.sub(vec2(slope.x.div(aspect), slope.y.negate()).mul(0.42)) as unknown as Node<'vec2'>;
+        const shown = disc(seen, 0.03, 10).min(vec3(GLINT * 2)).mul(slope.length().smoothstep(0.4, 1.1).mul(-0.25).add(1));
+        draw(shown as unknown as Node<'vec3'>, cover.mul(0.92) as unknown as Node<'float'>);
+      });
+    };
+
+    // From the bumper a few soft drops cover little of the picture and read only the small copy of it.
+    patch?.({
+      when: () => outsideCar.value > 0.5,
+      node: Fn(() => {
+        behind = vec3(0) as unknown as Node<'vec3'>; // Outside the car the cabin covers nothing of the copy.
+        const out = vec4(0).toVar();
+        onLens(uv().toVar() as unknown as Node<'vec2'>, (shown, cover) => out.assign(vec4(shown, cover)));
+        Discard(out.a.lessThanEqual(0));
+        return out;
+      })() as unknown as Node<'vec4'>,
+    });
 
     return Fn(() => {
       const at = uv().toVar();
       const base = inputs.below.rgb.toVar();
       behind = base.min(vec3(GLINT)).toVar() as unknown as Node<'vec3'>;
-      const h = glass.hit(at);
-      const throughGlass = inputs.viewDistance(at).greaterThan(h.t).and(h.inside.greaterThan(0.5)).and(outsideCar.lessThan(0.5));
 
-      If(throughGlass, () => {
+      /** What the water does to the view at a pixel that looks through a pane at `h`. */
+      const lookThrough = (h: GlassHit, t: Node<'float'>): void => {
         const toImage = (slope: Node<'vec2'>): Node<'vec2'> => {
           const v = h.axisA.mul(slope.x).add(h.axisB.mul(slope.y));
           return vec2(v.x.div(aspect), v.y.negate()) as unknown as Node<'vec2'>;
         };
 
         /** 1 for a dashcam, a hand's width or less from the pane. */
-        const close = h.t.smoothstep(0.3, 0.12).toVar();
+        const close = t.smoothstep(0.3, 0.12).toVar();
         /** From there everything on the glass is far out of focus. */
         const blurred = close.mul(2.4).add(1).mul(STRAND_SOFT).toVar();
 
@@ -279,105 +367,136 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           });
         };
         If(h.front.greaterThan(0.5), () => {
+          /** The wave in a sheet of puddle water reaches far ahead of the blades: then nothing may be left out. */
+          const flooded = sheet.x.max(sheet.y).greaterThan(0.004).toVar();
+          /** From a blade's rubber to its top edge, which stands clear of the glass, as seen from here: metres along the glass. */
+          const lean = h.slip.mul(BLADE_HEIGHT).toVar();
+          /** A blade moves and hides nothing farther ahead of it than this, metres along its arc. */
+          const reach = lean.length().mul(Math.PI).add(REACH.ahead).toVar();
           for (let j = 0; j < 2; j++) {
             const w = spec.wipers[j]!;
+            const span = w.endAngle - w.parkAngle;
             const p = h.ab.sub(vec2(...w.pivot)).toVar();
             const r = p.length().toVar();
-            const th = p.y.atan(p.x);
-            const f = th.sub(w.parkAngle).div(w.endAngle - w.parkAngle).toVar();
-            // A blade is not a ruler: it bows under the arm's pressure and its edge leaves a ragged line.
-            const span = w.endAngle - w.parkAngle;
-            const u = r.sub(w.inner).div(w.outer - w.inner).clamp();
-            const bow = u.mul(u.oneMinus()).mul(0.02).add(ripple(r.mul(140)).mul(0.007)).add(ripple(r.mul(37)).mul(0.008));
-            const fromPark = f.mul(span).mul(r);
-            const fromEnd = float(1).sub(f).mul(span).mul(r).sub(bow);
-            const tip = float(w.outer).sub(r).sub(ripple(th.mul(70)).mul(0.006));
-            const band = r.smoothstep(w.inner, w.inner + 0.012).mul(tip.smoothstep(0, 0.011)).mul(fromPark.smoothstep(0, 0.008)).mul(fromEnd.smoothstep(0, 0.012)).toVar();
-            const age = ages.sample(vec2(f, (j + 0.5) / 2)).r;
-            sinceWiped.assign(sinceWiped.min(mix(float(NEVER), age, band)));
-            If(band.greaterThan(swept), () => {
-              swept.assign(band);
-              // Coarse enough to survive the camera: arcs 4 to 16 mm wide that come and go along the sweep.
-              grooves.assign(ripple(r.mul(210).add(f.mul(2.3)).add(j * 57)).mul(0.55).add(ripple(r.mul(63).sub(f.mul(1.7)).add(j * 31)).mul(0.75)));
-            });
-            // Water the blade pushed out lies along the edge of the arc and at the end of the stroke.
-            const outer = tip.sub(0.001).div(0.0045).toVar();
-            const onArc = fromPark.smoothstep(0.02, 0.06).mul(fromEnd.smoothstep(-0.004, 0.004));
-            ridge.assign(ridge.max(outer.mul(outer).negate().exp().mul(onArc).mul(0.45)));
+            // Most of the glass is out of reach of this wiper, much of it of both. Nothing below would add anything there.
+            If(r.lessThan(w.outer + REACH.pastTip).and(r.greaterThan(w.inner - REACH.beforeInner)), () => {
+              const th = p.y.atan(p.x).toVar();
+              const f = th.sub(w.parkAngle).div(span).toVar();
+              const over = p.add(lean).toVar();
+              /** Seen below its pivot a blade turns up on the other side: no short cuts there. */
+              const whole = flooded.or(over.y.lessThan(0)).toVar();
+              If(f.sub(1).mul(span).mul(r).lessThan(reach).or(whole), () => {
+                // A blade is not a ruler: it bows under the arm's pressure and its edge leaves a ragged line.
+                // The rags only show near the two ends.
+                const u = r.sub(w.inner).div(w.outer - w.inner).clamp();
+                const bow = u.mul(u.oneMinus()).mul(0.02).toVar();
+                const toEnd = float(1).sub(f).mul(span).mul(r).toVar();
+                If(toEnd.lessThan(REACH.raggedEnd), () => {
+                  bow.addAssign(ripple(r.mul(140)).mul(0.007));
+                  bow.addAssign(ripple(r.mul(37)).mul(0.008));
+                });
+                const fromPark = f.mul(span).mul(r).toVar();
+                const fromEnd = toEnd.sub(bow).toVar();
+                const tip = float(w.outer).sub(r).toVar();
+                If(tip.lessThan(REACH.raggedTip), () => {
+                  tip.subAssign(ripple(th.mul(70)).mul(0.006));
+                });
+                const band = r.smoothstep(w.inner, w.inner + 0.012).mul(tip.smoothstep(0, 0.011)).mul(fromPark.smoothstep(0, 0.008)).mul(fromEnd.smoothstep(0, 0.012)).toVar();
+                const age = ages.sample(vec2(f, (j + 0.5) / 2)).level(float(0)).r.toVar();
+                sinceWiped.assign(sinceWiped.min(mix(float(NEVER), age, band)));
+                If(band.greaterThan(swept), () => {
+                  swept.assign(band);
+                  // Coarse enough to survive the camera: arcs 4 to 16 mm wide that come and go along the sweep.
+                  grooves.assign(ripple(r.mul(210).add(f.mul(2.3)).add(j * 57)).mul(0.55).add(ripple(r.mul(63).sub(f.mul(1.7)).add(j * 31)).mul(0.75)));
+                });
+                // Water the blade pushed out lies along the edge of the arc and at the end of the stroke.
+                const outer = tip.sub(0.001).div(0.0045).toVar();
+                const onArc = fromPark.smoothstep(0.02, 0.06).mul(fromEnd.smoothstep(-0.004, 0.004));
+                ridge.assign(ridge.max(outer.mul(outer).negate().exp().mul(onArc).mul(0.45)));
 
-            // --- What the blade moves --------------------------------------------------------------
-            const outwards = p.div(r.max(0.01)).toVar();
-            /** Towards the far end of the stroke. */
-            const onwards = vec2(outwards.y.negate(), outwards.x).toVar();
-            const place = r.sub(w.inner).div(w.outer - w.inner).toVar();
-            const onBlade = place.smoothstep(-0.012, 0.012).mul(place.smoothstep(1.015, 0.99)).toVar();
-            If(onBlade.greaterThan(0.01), () => {
-              const way = blade.y;
-              const onGlass = f.sub(blade.x).mul(way).mul(span).mul(r).toVar();
-              // The same through the top of the blade, which stands clear of the glass.
-              const over = p.add(h.slip.mul(BLADE_HEIGHT)).toVar();
-              const front = onGlass.min(over.y.atan(over.x).sub(w.parkAngle).div(span).sub(blade.x).mul(way).mul(span).mul(r)).toVar();
-              If(way.abs().greaterThan(0.5).and(onGlass.greaterThan(-0.002)).and(front.lessThan(0.002)), () => {
-                open.assign(0);
-              });
-              If(way.abs().greaterThan(0.5).and(front.greaterThan(-0.02)), () => {
-                ahead.assign(ahead.min(front));
-                If(front.lessThan(0.06), () => {
-                  const q = line(place, ROW.ridge + j).toVar();
-                  // The lumps travel outwards with the water.
-                  const lump = ripple(r.sub(q.y).mul(125).add(j * 41 + 300)).mul(0.65).add(ripple(r.sub(q.y).mul(52).add(j * 17 + 200)).mul(0.35)).toVar();
-                  const width = q.x.mul(1e-3).mul(lump.mul(lump).mul(1.5).add(0.8)).toVar();
-                  const soft = blade.z.mul(span * RIDGE_SMEAR).mul(r).mul(0.5).add(blurred);
-                  lay(front, width, soft, onwards.mul(way) as unknown as Node<'vec2'>, outwards, lump, onBlade.mul(q.x.smoothstep(0.5, 1.8)) as unknown as Node<'float'>, true);
+                // --- What the blade moves --------------------------------------------------------------
+                const outwards = p.div(r.max(0.01)).toVar();
+                /** Towards the far end of the stroke. */
+                const onwards = vec2(outwards.y.negate(), outwards.x).toVar();
+                const place = r.sub(w.inner).div(w.outer - w.inner).toVar();
+                const onBlade = place.smoothstep(-0.012, 0.012).mul(place.smoothstep(1.015, 0.99)).toVar();
+                If(onBlade.greaterThan(0.01), () => {
+                  const way = blade.y;
+                  const onGlass = f.sub(blade.x).mul(way).mul(span).mul(r).toVar();
+                  If(way.abs().greaterThan(0.5).and(onGlass.greaterThan(-0.02)).and(onGlass.lessThan(reach).or(whole)), () => {
+                    // The same through the top of the blade.
+                    const front = onGlass.min(over.y.atan(over.x).sub(w.parkAngle).div(span).sub(blade.x).mul(way).mul(span).mul(r)).toVar();
+                    If(onGlass.greaterThan(-0.002).and(front.lessThan(0.002)), () => {
+                      open.assign(0);
+                    });
+                    If(front.greaterThan(-0.02), () => {
+                      ahead.assign(ahead.min(front));
+                      If(front.lessThan(0.06), () => {
+                        const q = line(place, ROW.ridge + j).toVar();
+                        // The lumps travel outwards with the water.
+                        const lump = ripple(r.sub(q.y).mul(125).add(j * 41 + 300)).mul(0.65).add(ripple(r.sub(q.y).mul(52).add(j * 17 + 200)).mul(0.35)).toVar();
+                        const width = q.x.mul(1e-3).mul(lump.mul(lump).mul(1.5).add(0.8)).toVar();
+                        const soft = blade.z.mul(span * RIDGE_SMEAR).mul(r).mul(0.5).add(blurred);
+                        lay(front, width, soft, onwards.mul(way) as unknown as Node<'vec2'>, outwards, lump, onBlade.mul(q.x.smoothstep(0.5, 1.8)) as unknown as Node<'float'>, true);
+                      });
+                    });
+                  });
+                  // Left where the blade turned round.
+                  const beyondEnd = f.sub(1).mul(span).mul(r).toVar();
+                  const beyondPark = f.negate().mul(span).mul(r).toVar();
+                  for (const [d, row, sign] of [[beyondEnd, ROW.end, 1], [beyondPark, ROW.park, -1]] as const) {
+                    If(d.greaterThan(-0.012).and(d.lessThan(0.034)), () => {
+                      const q = line(place, row + j).toVar();
+                      const lump = ripple(r.mul(83).add(row * 29 + j * 13)).toVar();
+                      lay(d.sub(q.y.mul(1e-3)), q.x.mul(1e-3).mul(lump.mul(lump).mul(1.4).add(0.6)), blurred, onwards.mul(sign) as unknown as Node<'vec2'>, outwards, lump, onBlade.mul(q.x.smoothstep(1, 4)) as unknown as Node<'float'>, false);
+                    });
+                  }
+                  // The film behind the blade: thin arcs that break up within a second, and the lines of a nicked edge, which last.
+                  If(band.greaterThan(0), () => {
+                    const fray = ripple(f.mul(13).add(r.mul(260)).add(j * 71)).mul(0.75).add(0.25).toVar();
+                    const film = age.mul(-2.4).exp().mul(ripple(r.mul(330).add(f.mul(1.6)).add(j * 57)).smoothstep(0.55, 1)).mul(fray).mul(0.6).toVar();
+                    for (const n of NICKS[j]!) {
+                      const line = place.sub(n).mul((w.outer - w.inner) / 0.0017).toVar();
+                      If(line.abs().lessThan(REACH.nick), () => {
+                        const off = line.add(ripple(f.mul(31)).sub(0.5)).toVar();
+                        film.assign(film.max(off.mul(off).negate().exp().mul(age.mul(-0.8).exp()).mul(ripple(f.mul(47).add(n * 90)).smoothstep(0.2, 0.7)).mul(1.5)));
+                      });
+                    }
+                    film.mulAssign(band.mul(wet));
+                    arcs.assign(arcs.max(film));
+                    const thin = film.min(1).mul(0.6).toVar();
+                    If(thin.greaterThan(strand), () => {
+                      strand.assign(thin);
+                      strandSlope.assign(outwards.mul(ripple(r.mul(420).add(j * 7)).sub(0.5).mul(1.6)));
+                      strandGlint.assign(0.02);
+                    });
+                  });
+                });
+                // Thrown past the tip: it lies along the arc.
+                const past = r.sub(w.outer).toVar();
+                If(past.greaterThan(-0.004).and(past.lessThan(0.018)).and(f.greaterThan(-0.01)).and(f.lessThan(1.01)), () => {
+                  const q = line(f, ROW.rim + j).toVar();
+                  const lump = ripple(f.mul(span * 74).add(j * 19)).mul(0.6).add(ripple(f.mul(span * 23).add(j * 5)).mul(0.4)).toVar();
+                  const inFan = f.smoothstep(-0.01, 0.01).mul(f.smoothstep(1.01, 0.99)).mul(q.x.smoothstep(1, 4));
+                  lay(past.sub(q.y.mul(1e-3)), q.x.mul(1e-3).mul(lump.mul(lump).mul(2).add(0.45)), blurred, outwards, onwards, lump, inFan as unknown as Node<'float'>, false);
+                });
+                // The rubber leaves water in fine arcs of uneven thickness.
+                If(band.greaterThan(0), () => {
+                  const lines = ripple(r.mul(850)).mul(0.6).add(ripple(r.mul(230).add(f.mul(1.5))).mul(0.6)).toVar();
+                  const fresh = age.mul(-4.5).exp().mul(0.6).add(0.03).mul(wet).mul(band).mul(lines.mul(0.9).add(0.4)).toVar();
+                  If(fresh.greaterThan(smearing), () => {
+                    smearing.assign(fresh);
+                    across.assign(outwards);
+                  });
                 });
               });
-              // Left where the blade turned round.
-              const beyondEnd = f.sub(1).mul(span).mul(r).toVar();
-              const beyondPark = f.negate().mul(span).mul(r).toVar();
-              for (const [d, row, sign] of [[beyondEnd, ROW.end, 1], [beyondPark, ROW.park, -1]] as const) {
-                If(d.greaterThan(-0.012).and(d.lessThan(0.034)), () => {
-                  const q = line(place, row + j).toVar();
-                  const lump = ripple(r.mul(83).add(row * 29 + j * 13)).toVar();
-                  lay(d.sub(q.y.mul(1e-3)), q.x.mul(1e-3).mul(lump.mul(lump).mul(1.4).add(0.6)), blurred, onwards.mul(sign) as unknown as Node<'vec2'>, outwards, lump, onBlade.mul(q.x.smoothstep(1, 4)) as unknown as Node<'float'>, false);
-                });
-              }
-              // The film behind the blade: thin arcs that break up within a second, and the lines of a nicked edge, which last.
-              const fray = ripple(f.mul(13).add(r.mul(260)).add(j * 71)).mul(0.75).add(0.25).toVar();
-              const film = age.mul(-2.4).exp().mul(ripple(r.mul(330).add(f.mul(1.6)).add(j * 57)).smoothstep(0.55, 1)).mul(fray).mul(0.6).toVar();
-              for (const n of NICKS[j]!) {
-                const off = place.sub(n).mul((w.outer - w.inner) / 0.0017).add(ripple(f.mul(31)).sub(0.5)).toVar();
-                film.assign(film.max(off.mul(off).negate().exp().mul(age.mul(-0.8).exp()).mul(ripple(f.mul(47).add(n * 90)).smoothstep(0.2, 0.7)).mul(1.5)));
-              }
-              film.mulAssign(band.mul(wet));
-              arcs.assign(arcs.max(film));
-              const thin = film.min(1).mul(0.6).toVar();
-              If(thin.greaterThan(strand), () => {
-                strand.assign(thin);
-                strandSlope.assign(outwards.mul(ripple(r.mul(420).add(j * 7)).sub(0.5).mul(1.6)));
-                strandGlint.assign(0.02);
-              });
-            });
-            // Thrown past the tip: it lies along the arc.
-            const past = r.sub(w.outer).toVar();
-            If(past.greaterThan(-0.004).and(past.lessThan(0.018)).and(f.greaterThan(-0.01)).and(f.lessThan(1.01)), () => {
-              const q = line(f, ROW.rim + j).toVar();
-              const lump = ripple(f.mul(span * 74).add(j * 19)).mul(0.6).add(ripple(f.mul(span * 23).add(j * 5)).mul(0.4)).toVar();
-              const inFan = f.smoothstep(-0.01, 0.01).mul(f.smoothstep(1.01, 0.99)).mul(q.x.smoothstep(1, 4));
-              lay(past.sub(q.y.mul(1e-3)), q.x.mul(1e-3).mul(lump.mul(lump).mul(2).add(0.45)), blurred, outwards, onwards, lump, inFan as unknown as Node<'float'>, false);
-            });
-            // The rubber leaves water in fine arcs of uneven thickness.
-            const lines = ripple(r.mul(850)).mul(0.6).add(ripple(r.mul(230).add(f.mul(1.5))).mul(0.6)).toVar();
-            const fresh = age.mul(-4.5).exp().mul(0.6).add(0.03).mul(wet).mul(band).mul(lines.mul(0.9).add(0.4)).toVar();
-            If(fresh.greaterThan(smearing), () => {
-              smearing.assign(fresh);
-              across.assign(p.div(r.max(0.01)));
             });
           }
         });
         If(smearing.greaterThan(0.004), () => {
           // Light is smeared across the arcs: every lamp gets a short streak pointing at the wiper pivot.
           const dir = toImage(across).toVar();
-          const smear = vec3(0).toVar();
+          const smear = vec4(0).toVar();
           const taps = 13;
           let total = 0;
           for (let i = 0; i < taps; i++) {
@@ -385,9 +504,9 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
             const weight = Math.exp(-3.2 * Math.abs(x));
             total += weight;
             // Taps spread apart towards the ends of the streak; the mip level follows their spacing.
-            smear.addAssign(look(at.add(dir.mul(x * Math.abs(x) * 0.055)), float(1 + 2.2 * Math.abs(x))).mul(weight));
+            smear.addAssign(copy(at.add(dir.mul(x * Math.abs(x) * 0.055)) as unknown as Node<'vec2'>, 1 + 2.2 * Math.abs(x)).mul(weight));
           }
-          base.assign(mix(base, smear.div(total).mul(0.94), smearing.min(0.5)));
+          base.assign(mix(base, fill(smear, total).mul(0.94 / total), smearing.min(0.5)));
         });
 
         // --- Soaked glass no blade has touched yet ----------------------------------------------------
@@ -395,7 +514,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         // The one thing that glows is a lamp: a round bloom about itself.
         const drowned = sinceWiped.smoothstep(NEVER * 0.4, NEVER * 0.6).mul(soaked).toVar();
         If(drowned.greaterThan(0.004), () => {
-          const rough = mx_noise_vec3(vec3(h.ab.mul(vec2(210, 170)), 5)).toVar();
+          const rough = crumple(h.ab.mul(vec2(...CRUMPLE)) as unknown as Node<'vec2'>).toVar();
           const p = h.ab.mul(vec2(1 / BEAD, 0.8 / BEAD)).add(rough.xy.mul(0.09)).toVar();
           const cell = p.floor().toVar();
           const nearest = float(4).toVar();
@@ -403,11 +522,8 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           for (let j = -1; j <= 1; j++) {
             for (let i = -1; i <= 1; i++) {
               const c = cell.add(vec2(i, j)).toVar();
-              const k = c.x.add(500).add(c.y.add(500).mul(1009)).toVar();
-              const roll = hash(k.add(31337)).toVar();
-              // Radius in cells: many small, a few big ones that have swallowed their neighbours.
-              const radius = roll.mul(roll).mul(roll).mul(0.5).add(0.13);
-              const to = p.sub(c).sub(vec2(hash(k), hash(k.add(77777)))).div(radius).toVar();
+              const bead = beadIn(c as unknown as Node<'vec2'>).toVar();
+              const to = p.sub(c).sub(bead.xy).div(bead.z).toVar();
               const d = to.dot(to).toVar();
               If(d.lessThan(nearest), () => {
                 nearest.assign(d);
@@ -416,8 +532,8 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
             }
           }
           const rho = nearest.sqrt().toVar();
-          const film2 = look(at.add(toImage(rough.xy as unknown as Node<'vec2'>).mul(0.01)) as unknown as Node<'vec2'>, float(2.4));
-          const lensed = look(at.sub(toImage(from).mul(0.24)) as unknown as Node<'vec2'>, float(3.4)).min(vec3(GLINT)).toVar();
+          const film2 = look(at.add(toImage(rough.xy as unknown as Node<'vec2'>).mul(0.01)) as unknown as Node<'vec2'>, 2.4);
+          const lensed = look(at.sub(toImage(from).mul(0.24)) as unknown as Node<'vec2'>, 3.4).min(vec3(GLINT)).toVar();
           // The rim turns light away on one side and gathers it on the other; on average nothing is lost.
           const crescent = from.y.mul(rho.smoothstep(0.35, 0.95)).mul(0.45).add(1);
           const around = disc(at, 0.036, 14).toVar();
@@ -432,7 +548,10 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         If(shine.greaterThan(0.002), () => {
           // Where no blade reaches the film is thick and has run down the glass; the swept part is
           // cleanest just before the next stroke, and carries a fresh film just after one.
-          const runs = ripple(h.ab.x.add(2).mul(120).add(ripple(h.ab.y.add(1).mul(24)).mul(0.9))).mul(0.6).add(ripple(h.ab.x.add(2).mul(41).add(h.ab.y.mul(3))).mul(0.6)).add(0.4);
+          const runs = float(0).toVar();
+          If(swept.lessThan(1), () => {
+            runs.assign(ripple(h.ab.x.add(2).mul(120).add(ripple(h.ab.y.add(1).mul(24)).mul(0.9))).mul(0.6).add(ripple(h.ab.x.add(2).mul(41).add(h.ab.y.mul(3))).mul(0.6)).add(0.4));
+          });
           const wiped = grooves.mul(grooves).mul(sinceWiped.mul(-1.4).exp().mul(1.4).add(0.6)).add(0.28);
           const thick = mix(runs, wiped, swept).add(ridge.mul(1.5)).add(arcs.mul(10)).mul(film).toVar();
           const added = glow.mul(thick).toVar();
@@ -444,7 +563,10 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         // --- Drops ------------------------------------------------------------------------------
         // Out of focus: average the map over a small disc.
         const tap = (x: number, y: number) => map.sample(h.atlas.add(vec2(x * BLUR_U, y * BLUR_V))).level(float(0)) as unknown as Node<'vec4'>;
-        const m = tap(0, 0).mul(2).add(tap(0.92, 0.38)).add(tap(-0.38, 0.92)).add(tap(-0.92, -0.38)).add(tap(0.38, -0.92)).div(6).toVar();
+        const m = vec4(0).toVar();
+        If(close.lessThan(1), () => {
+          m.assign(tap(0, 0).mul(2).add(tap(0.92, 0.38)).add(tap(-0.38, 0.92)).add(tap(-0.92, -0.38)).add(tap(0.38, -0.92)).div(6));
+        });
         If(close.greaterThan(0.01), () => {
           // There the disc of confusion covers many pixels: more taps, wider, so that beads melt at the edges.
           const wide = vec4(0).toVar();
@@ -466,7 +588,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           // a third of the view, so it carries a glint of any lamp within about 25 degrees.
           // The faces of a strand are long and shallow: it moves the picture about, a bead turns it over.
           const seen = at.sub(toImage(n).mul(bend).mul(joined.mul(-0.68).add(1))).toVar();
-          const inside = look(seen, float(4)).mul(steep.smoothstep(0.6, 1).mul(-0.35).add(1.15)).min(vec3(GLINT));
+          const inside = look(seen, INSIDE_LEVEL).mul(steep.smoothstep(0.6, 1).mul(-0.35).add(1.15)).min(vec3(GLINT));
           // Water does not glow and does not look like dirt: a bead shows only when it catches a light.
           // From a dashcam, centimetres away, the same bead is a big soft lens and plainly bends the picture.
           // So does a strand of water a finger wide: the road bends and wavers in it.
@@ -486,8 +608,8 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         If(amount.greaterThan(0.004), () => {
           // Water driven up the glass by the wind: long streaks along the flow, torn edges as it thins.
           const p = vec2(h.ab.x.sub(h.ab.y.mul(slant)), h.ab.y).toVar();
-          const streak = mx_noise_vec3(vec3(p.x.mul(24).add(p.y.mul(3)), p.y.mul(2.6).sub(sheet.w), 3)).toVar();
-          const torn = mx_noise_vec3(vec3(p.x.mul(7), p.y.mul(3).sub(sheet.w.mul(0.8)), 9)).toVar();
+          const streak = streaks(vec2(p.x.mul(24).add(p.y.mul(3)), p.y.mul(2.6).sub(sheet.w)) as unknown as Node<'vec2'>).toVar();
+          const torn = tears(vec2(p.x.mul(7), p.y.mul(3).sub(sheet.w.mul(0.8))) as unknown as Node<'vec2'>).toVar();
           // The blade that passes after the hit takes the sheet with it.
           const kept = sinceWiped.sub(sheet.z).smoothstep(-0.03, 0.01).mul(0.95).add(0.05);
           // In front of it the sheet piles up into a wave.
@@ -498,19 +620,23 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           const side = toImage(vec2(streak.x.add(torn.y.mul(0.5)), streak.y.mul(0.35)) as unknown as Node<'vec2'>).mul(0.05).toVar();
           const along = toImage(vec2(slant, 1) as unknown as Node<'vec2'>).mul(0.014).toVar();
           const from = at.sub(side).toVar();
-          const wash = look(from.add(along) as unknown as Node<'vec2'>, float(2.4)).add(look(from.sub(along) as unknown as Node<'vec2'>, float(2.4))).mul(0.5);
+          const wash = look(from.add(along) as unknown as Node<'vec2'>, 2.4).add(look(from.sub(along) as unknown as Node<'vec2'>, 2.4)).mul(0.5);
           base.assign(mix(base, wash.min(vec3(GLINT)).mul(streak.z.mul(0.15).add(0.85)), c));
           // Its crests catch the lamps, most where a blade piles it up: that is what is seen being shoved aside.
           base.addAssign(glow.mul(c).mul(streak.x.abs().oneMinus().max(0).pow(4)).mul(wave.mul(6).add(1.8)));
         });
-      }).ElseIf(outsideCar.greaterThan(0.5), () => {
-        const place = vec2(at.x.sub(0.5).mul(aspect), at.y.sub(0.5).negate()) as unknown as Node<'vec2'>;
-        const { cover, slope } = lens.sample(place);
-        If(cover.greaterThan(0.004), () => {
-          const seen = at.sub(vec2(slope.x.div(aspect), slope.y.negate()).mul(0.42)) as unknown as Node<'vec2'>;
-          base.assign(mix(base, disc(seen, 0.03, 10).min(vec3(GLINT * 2)).mul(slope.length().smoothstep(0.4, 1.1).mul(-0.25).add(1)), cover.mul(0.92)));
+      };
+
+      const indoors = (): void => {
+        const { t, hit } = glass.ray(at);
+        // The cabin hides nearly half of the glass: there the picture stays as it is.
+        If(inputs.viewDistance(at).greaterThan(t), () => {
+          const h = hit();
+          If(h.inside.greaterThan(0.5), () => lookThrough(h, t));
         });
-      });
+      };
+      if (patch) indoors();
+      else If(outsideCar.greaterThan(0.5), () => onLens(at, (shown, cover) => base.assign(mix(base, shown, cover)))).Else(indoors);
       return vec4(base, 1);
     })() as unknown as Node<'vec4'>;
   };
@@ -537,7 +663,8 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
     outsideCar,
     dispose(): void {
       for (const p of passes) p.dispose();
-      passes.length = 0;
+      passes.clear();
+      noise.dispose();
     },
   };
 }

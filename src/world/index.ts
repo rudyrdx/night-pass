@@ -9,8 +9,9 @@
  * Draws every TrackGeometry mesh except `road`, `kerb` and `shoulder`. Adds no
  * lights. Nine materials, all made here. Luminance in cd/m2.
  */
-import { Group, Mesh, SphereGeometry, type BufferGeometry, type Object3D } from 'three/webgpu';
+import { Group, Mesh, type BufferGeometry, type Object3D } from 'three/webgpu';
 import type { SceneModule } from '../core/scene';
+import { createSkyDome } from '../render/sky';
 import type { FrameContext, Track, TrackGeometry } from '../core/types';
 import { createCardAtlas } from './cards';
 import { addTownLights, blankFrame, buildLamps, GlowBuilder } from './lamps';
@@ -72,7 +73,7 @@ export async function createWorld(deps: WorldDeps, options: WorldOptions = {}): 
   const root = new Group();
   root.name = 'world';
   const statics: Record<string, number> = {};
-  const add = (g: BufferGeometry, slot: StaticSlot | 'glow' | 'sky' | 'card', name: string): Mesh => {
+  const add = (g: BufferGeometry, slot: StaticSlot | 'glow' | 'card', name: string): Mesh => {
     const mesh = new Mesh(g, materials[slot]);
     mesh.name = name;
     mesh.matrixAutoUpdate = false;
@@ -104,10 +105,8 @@ export async function createWorld(deps: WorldDeps, options: WorldOptions = {}): 
 
   add(glow.build(), 'glow', 'lamp glass and far lights').frustumCulled = false;
 
-  const dome = add(new SphereGeometry(50, 24, 16), 'sky', 'sky');
-  dome.frustumCulled = false;
-  dome.renderOrder = -1000;
-  dome.matrixAutoUpdate = true;
+  const dome = createSkyDome(materials.sky, 24, 16);
+  root.add(dome);
 
   return {
     root,

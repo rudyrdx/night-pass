@@ -10,7 +10,7 @@
  *   renderer.scene.fogNode = weather.fogNode   // before warmUp()
  */
 import { Vector2, Vector3, type Node } from 'three/webgpu';
-import { Fn, cameraPosition, float, output, positionWorld, renderGroup, select, uniform, vec3, vec4 } from 'three/tsl';
+import { Fn, If, cameraPosition, float, output, positionWorld, renderGroup, select, uniform, vec3, vec4 } from 'three/tsl';
 import type { FrameContext, Track, TrackFrame } from '../core/types';
 import { hazeDensity } from '../lighting/haze';
 
@@ -29,6 +29,8 @@ export function createMist(track: Track): Mist {
   const density = uniform(0.003).setGroup(renderGroup);
   const bank = uniform(0).setGroup(renderGroup);
   const ground = uniform(0).setGroup(renderGroup);
+  /** exp(-h / LAYER) at the camera: one end of every ray. */
+  const atCamera = uniform(1).setGroup(renderGroup);
   /**
    * The lit haze of a tunnel ends at its mouths. x, y = metres of bore left ahead of and behind the
    * camera (0 in the open), and the direction of the road there.
@@ -43,22 +45,28 @@ export function createMist(track: Track): Mist {
     const ray = positionWorld.sub(cameraPosition).toVar();
     const metres = ray.length().toVar();
     // Mean of exp(-h / LAYER) along the ray, from its two ends: exact enough for a gentle layer.
-    const h0 = cameraPosition.y.sub(ground).max(-20).div(-LAYER).exp();
     const h1 = positionWorld.y.sub(ground).max(-20).div(-LAYER).exp();
-    const layer = h0.add(h1).mul(0.5).min(3).toVar();
+    const layer = atCamera.add(h1).mul(0.5).min(3).toVar();
     // Banks 40 to 120 m long, drifting slowly across the road.
     const p = cameraPosition.add(ray.mul(0.6)).add(drift).toVar();
     const a = p.x.mul(0.043).add(p.z.mul(0.021).sin().mul(1.7)).sin();
     const b = p.z.mul(0.057).add(p.x.mul(0.017).sin().mul(2.1)).sin();
     const patch = a.mul(b).add(a.add(b).mul(0.35)).smoothstep(0.1, 1.0);
     // First the part of the view that lies inside the tunnel, then the open air beyond its mouth.
-    const along = ray.dot(road).div(metres.max(0.01)).toVar();
-    const inside = select(along.greaterThan(0), bore.x, bore.y).div(along.abs().max(0.05)).min(metres).toVar();
+    const inTunnel = bore.x.add(bore.y).greaterThan(0);
+    const inside = float(0).toVar();
+    If(inTunnel, () => {
+      const along = ray.dot(road).div(metres.max(0.01)).toVar();
+      inside.assign(select(along.greaterThan(0), bore.x, bore.y).div(along.abs().max(0.05)).min(metres));
+    });
     const depth = metres.sub(inside).mul(density).mul(layer.mul(0.55).add(0.45)).mul(float(1).add(patch.mul(bank)));
     const open = depth.negate().exp().toVar();
-    const held = inside.mul(-TUNNEL_DENSITY).exp().toVar();
-    const outside = output.rgb.mul(open).add(vec3(airlight).mul(open.oneMinus()));
-    return vec4(outside.mul(held).add(vec3(...SODIUM_HAZE).mul(held.oneMinus())), output.a);
+    const light = output.rgb.mul(open).add(vec3(airlight).mul(open.oneMinus())).toVar();
+    If(inTunnel, () => {
+      const held = inside.mul(-TUNNEL_DENSITY).exp().toVar();
+      light.assign(light.mul(held).add(vec3(...SODIUM_HAZE).mul(held.oneMinus())));
+    });
+    return vec4(light, output.a);
   })() as unknown as Node<'vec4'>;
 
   const f: TrackFrame = {
@@ -90,6 +98,7 @@ export function createMist(track: Track): Mist {
       track.frameAt(vehicle.s, f);
       road.value.fromArray(f.tangent);
       ground.value += (f.position[1] - ground.value) * (Math.abs(f.position[1] - ground.value) > 30 ? 1 : Math.min(1, dt * 0.8));
+      atCamera.value = Math.exp(-Math.max(frame.camera.position[1] - ground.value, -20) / LAYER);
     },
   };
 }

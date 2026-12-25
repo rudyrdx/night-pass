@@ -8,7 +8,7 @@
  * Positions are in image heights from the image centre, x right, y up.
  */
 import { Vector4, type Node, type UniformArrayNode } from 'three/webgpu';
-import { float, renderGroup, uniformArray, vec2 } from 'three/tsl';
+import { If, float, renderGroup, uniformArray, vec2 } from 'three/tsl';
 
 const DROPS = 9;
 
@@ -24,9 +24,12 @@ export interface LensInput {
 export class LensWater {
   /** xy = position, z = radius, w = amount 0..1. */
   private readonly place: UniformArrayNode<'vec4'>;
-  /** xy = tail (points where the drop came from), image heights. */
+  /** xy = tail (points where the drop came from), image heights; z = square of the distance beyond which it covers nothing. */
   private readonly tail: UniformArrayNode<'vec4'>;
   private readonly drops = Array.from({ length: DROPS }, () => ({ x: 0, y: 0, r: 0, life: 0, amount: 0, seed: 0 }));
+
+  /** Whether any water is on the lens. Without it nothing reads the blurred view behind the drops. */
+  wet = false;
 
   constructor() {
     const slots = () => Array.from({ length: DROPS }, () => new Vector4());
@@ -38,6 +41,7 @@ export class LensWater {
     const { dt, rain } = input;
     const v = Math.max(0, input.speed);
     const wind = Math.min(1, v / 40);
+    this.wet = false;
     for (let i = 0; i < DROPS; i++) {
       const d = this.drops[i]!;
       if (d.life <= 0) {
@@ -72,15 +76,19 @@ export class LensWater {
       d.life -= dt * (0.05 + 0.25 * wind + (rain < 0.02 ? 0.12 : 0));
       if (Math.abs(d.x) > 1.15 || Math.abs(d.y) > 0.75) d.life = 0;
       d.amount += (Math.min(1, d.life * 4) - d.amount) * Math.min(1, dt * 18);
-      slot.set(d.x, d.y, d.r, Math.max(0, d.amount));
+      const amount = Math.max(0, d.amount);
+      slot.set(d.x, d.y, d.r, amount);
       const reach = Math.min(0.28, 0.16 * push * stick);
       const n = Math.hypot(vx, vy) + 1e-5;
-      tail.set((-vx / n) * reach, (-vy / n) * reach, 0, 0);
+      // The edge of a drop has faded out at 1.15 times its radius; a little room for rounding.
+      tail.set((-vx / n) * reach, (-vy / n) * reach, amount > 0 ? (1.151 * d.r + reach) ** 2 : 0, 0);
+      if (amount > 0) this.wet = true;
     }
   }
 
   clear(): void {
     for (const d of this.drops) d.life = 0;
+    this.wet = false;
   }
 
   /**
@@ -92,16 +100,20 @@ export class LensWater {
     const slope = vec2(0).toVar();
     for (let i = 0; i < DROPS; i++) {
       const p = this.place.element(i) as unknown as Node<'vec4'>;
-      const t = (this.tail.element(i) as unknown as Node<'vec4'>).xy;
+      const tail = this.tail.element(i) as unknown as Node<'vec4'>;
+      const t = tail.xy;
       const q = at.sub(p.xy).toVar();
-      // Distance to the segment from the drop back along its tail, which narrows and thins.
-      const along = q.dot(t).div(t.dot(t).max(1e-6)).clamp().toVar();
-      const d = q.sub(t.mul(along)).toVar();
-      const radius = p.z.mul(along.mul(-0.6).add(1));
-      const rho = d.length().div(radius).toVar();
-      const m = rho.smoothstep(1.15, 0.35).mul(p.w).mul(along.mul(-0.75).add(1)).toVar();
-      cover.assign(cover.max(m));
-      slope.addAssign(d.div(radius).mul(m));
+      // A drop covers a small part of the picture: elsewhere it needs no more than this one look.
+      If(q.dot(q).lessThan(tail.z), () => {
+        // Distance to the segment from the drop back along its tail, which narrows and thins.
+        const along = q.dot(t).div(t.dot(t).max(1e-6)).clamp().toVar();
+        const d = q.sub(t.mul(along)).toVar();
+        const radius = p.z.mul(along.mul(-0.6).add(1));
+        const rho = d.length().div(radius).toVar();
+        const m = rho.smoothstep(1.15, 0.35).mul(p.w).mul(along.mul(-0.75).add(1)).toVar();
+        cover.assign(cover.max(m));
+        slope.addAssign(d.div(radius).mul(m));
+      });
     }
     return { cover: cover as unknown as Node<'float'>, slope: slope as unknown as Node<'vec2'> };
   }
