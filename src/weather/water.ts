@@ -101,12 +101,14 @@ export const AGE_BINS = 256;
 export const NEVER = 1000;
 
 /** Small fast generator; the water never needs to be reproducible, only cheap. */
-let seedState = 0x2545f491;
+const seedState = new Int32Array([0x2545f491]); // In a plain variable, Chrome makes a new object of every such large number.
 function rnd(): number {
-  seedState ^= seedState << 13;
-  seedState ^= seedState >>> 17;
-  seedState ^= seedState << 5;
-  return (seedState >>> 0) / 4294967296;
+  let x = seedState[0]!;
+  x ^= x << 13;
+  x ^= x >>> 17;
+  x ^= x << 5;
+  seedState[0] = x;
+  return (x >>> 0) / 4294967296;
 }
 
 function gaussian(): number {
