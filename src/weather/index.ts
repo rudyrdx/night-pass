@@ -19,7 +19,7 @@ import { DEFAULT_GLASS, Glass, type GlassSpec } from './glass';
 import { LensWater } from './lens';
 import { createMist } from './mist';
 import { GlassWater } from './water';
-import { createWindscreen } from './windscreen';
+import { createWindscreen, FLOW } from './windscreen';
 
 export { DEFAULT_GLASS, type GlassSpec, type WiperSpec } from './glass';
 
@@ -112,7 +112,7 @@ export async function createWeather(deps: WeatherDeps): Promise<Weather> {
       }
       water.update(input);
       const { left, right, age } = water.sheet;
-      flow = (flow + frame.dt * (2 + 0.09 * vehicle.speed)) % 256;
+      flow = (flow + frame.dt * (2 + 0.09 * vehicle.speed)) % FLOW;
       screen.sheet.value.set(left, right, age, flow);
       screen.soaked.value = water.soaked;
       const { blades } = water;

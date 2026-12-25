@@ -56,7 +56,17 @@ const NEAR_DROPS = 6000;
 const FAR_DROPS = 13000;
 const SPLASHES = 2200;
 const PUFFS = 70;
+const KINDS = [NEAR_DROPS, FAR_DROPS, SPLASHES, PUFFS] as const;
 const TOTAL = NEAR_DROPS + FAR_DROPS + SPLASHES + PUFFS;
+
+/**
+ * How many of each kind fall at this much rain, 0..1. Drop number i of n is there while i / n < 1.05 * rain. One more
+ * than that is counted, as the graphics card works with rounded numbers: a drop too many is invisible, see `alive`.
+ */
+export function falling(rain: number, counts: number[] = []): number[] {
+  KINDS.forEach((n, i) => { counts[i] = Math.max(0, Math.min(n, Math.ceil(1.05 * rain * n) + 1)); });
+  return counts;
+}
 
 const NEAR_BOX: [number, number, number] = [14, 7, 14];
 const FAR_BOX: [number, number, number] = [36, 20, 44];
@@ -115,6 +125,9 @@ export function createAir(track: Track, nodes: SceneNodes | null): Air {
   const bodyBack = uniform(new Vector3(0, 0, 1)).setGroup(renderGroup);
   const firstStation = uniform(0).setGroup(renderGroup);
   const carS = uniform(0).setGroup(renderGroup);
+  /** Only the drops that fall are drawn, one kind after the other: where each kind ends in the draw, and how far its numbers are off. */
+  const ends = uniform(new Vector3()).setGroup(renderGroup);
+  const skipped = uniform(new Vector3()).setGroup(renderGroup);
 
   /** xyz = centreline point, w = half width; and the road's right vector. */
   const roadPoint = uniformArray(Array.from({ length: STATIONS }, () => new Vector4()), 'vec4').setGroup(renderGroup);
@@ -174,6 +187,7 @@ export function createAir(track: Track, nodes: SceneNodes | null): Air {
   material.vertexNode = Fn(() => {
     const corner = attribute<'vec3'>('position', 'vec3').xy;
     const id = float(instanceIndex).toVar();
+    id.addAssign(id.lessThan(ends.x).select(0, id.lessThan(ends.y).select(skipped.x, id.lessThan(ends.z).select(skipped.y, skipped.z))));
     const clip = vec4(2, 2, 2, 1).toVar();
     const r0 = hash(id).toVar();
     const r1 = hash(id.add(31337)).toVar();
@@ -227,29 +241,35 @@ export function createAir(track: Track, nodes: SceneNodes | null): Air {
         const sb = cb.xy.div(cb.w).mul(screenSize).mul(0.5).toVar();
         const along = sb.sub(sa).toVar();
         const pixels = along.length().toVar();
-        const dir = select(pixels.greaterThan(0.01), along.div(pixels.max(0.01)), vec2(0, 1)).toVar();
-        const depth = va.z.add(vb.z).mul(-0.5).toVar();
-        // Pixels per metre at that distance.
-        const focal = focalScale.mul(screenSize.y).mul(0.5).div(depth).toVar();
-        const real = radius.mul(2e-3).mul(focal).toVar();
-        const width = real.clamp(1, 1.4).toVar();
-        const end = corner.y.greaterThan(0);
-        const base = end.select(cb, ca).toVar();
-        const offset = vec2(dir.y.negate(), dir.x).mul(corner.x).mul(width.mul(0.5).add(0.45)).add(dir.mul(corner.y).mul(0.6));
-        clip.assign(vec4(base.xy.add(offset.mul(2).div(screenSize).mul(base.w)), base.zw));
-        const world = end.select(b, a) as unknown as V3;
-        // Energy: cross-section of the drop over the area it is smeared across.
-        const area = pixels.add(width).mul(width).div(focal.mul(focal));
-        const strength = radius.mul(radius).mul(3.1416e-6).div(area.max(1e-9));
-        // Many faint lines, not a few sparks: however close to the lamp it falls, no streak outshines the
-        // lamp's own halo. The colour is the lamp's, washed out by the white of the overcast air.
-        const raw = scattered(world, true).mul(strength).mul(gain).toVar();
-        const level = raw.dot(vec3(0.2126, 0.7152, 0.0722)).max(1e-6).toVar();
-        const shown = level.div(ceiling).negate().exp().oneMinus().mul(ceiling);
-        const tint = mix(raw.div(level), vec3(1), 0.4);
-        light.assign(tint.mul(shown).mul(alive).mul(inside).mul(depth.smoothstep(0.5, 1.6)));
-        shape.assign(corner);
-        info.assign(vec4(depth, 0, r3, pixels));
+        // A streak is at most 1.3 pixels wider than its middle line. Beside the picture there is no need to know its light.
+        const side = screenSize.mul(0.5).add(2).toVar();
+        const low = sa.min(sb);
+        const high = sa.max(sb);
+        If(low.x.lessThan(side.x).and(high.x.greaterThan(side.x.negate())).and(low.y.lessThan(side.y)).and(high.y.greaterThan(side.y.negate())), () => {
+          const dir = select(pixels.greaterThan(0.01), along.div(pixels.max(0.01)), vec2(0, 1)).toVar();
+          const depth = va.z.add(vb.z).mul(-0.5).toVar();
+          // Pixels per metre at that distance.
+          const focal = focalScale.mul(screenSize.y).mul(0.5).div(depth).toVar();
+          const real = radius.mul(2e-3).mul(focal).toVar();
+          const width = real.clamp(1, 1.4).toVar();
+          const end = corner.y.greaterThan(0);
+          const base = end.select(cb, ca).toVar();
+          const offset = vec2(dir.y.negate(), dir.x).mul(corner.x).mul(width.mul(0.5).add(0.45)).add(dir.mul(corner.y).mul(0.6));
+          clip.assign(vec4(base.xy.add(offset.mul(2).div(screenSize).mul(base.w)), base.zw));
+          const world = end.select(b, a) as unknown as V3;
+          // Energy: cross-section of the drop over the area it is smeared across.
+          const area = pixels.add(width).mul(width).div(focal.mul(focal));
+          const strength = radius.mul(radius).mul(3.1416e-6).div(area.max(1e-9));
+          // Many faint lines, not a few sparks: however close to the lamp it falls, no streak outshines the
+          // lamp's own halo. The colour is the lamp's, washed out by the white of the overcast air.
+          const raw = scattered(world, true).mul(strength).mul(gain).toVar();
+          const level = raw.dot(vec3(0.2126, 0.7152, 0.0722)).max(1e-6).toVar();
+          const shown = level.div(ceiling).negate().exp().oneMinus().mul(ceiling);
+          const tint = mix(raw.div(level), vec3(1), 0.4);
+          light.assign(tint.mul(shown).mul(alive).mul(inside).mul(depth.smoothstep(0.5, 1.6)));
+          shape.assign(corner);
+          info.assign(vec4(depth, 0, r3, pixels));
+        });
       });
     }).Else(() => {
       const splash = id.lessThan(NEAR_DROPS + FAR_DROPS + SPLASHES);
@@ -353,6 +373,7 @@ export function createAir(track: Track, nodes: SceneNodes | null): Air {
   };
   const wrap = (s: number): number => (track.closed ? ((s % track.length) + track.length) % track.length : Math.min(track.length, Math.max(0, s)));
   let station = Number.NaN;
+  const counts: number[] = [];
   const cover = track.zones.filter((z) => z.kind !== 'bridge');
   const street = track
     .buildGeometry()
@@ -439,6 +460,10 @@ export function createAir(track: Track, nodes: SceneNodes | null): Air {
         }
       }
       mesh.visible = sky.value > 0.004;
+      falling(sky.value, counts);
+      g.instanceCount = counts[0]! + counts[1]! + counts[2]! + counts[3]!;
+      ends.value.set(counts[0]!, counts[0]! + counts[1]!, counts[0]! + counts[1]! + counts[2]!);
+      skipped.value.set(NEAR_DROPS, NEAR_DROPS + FAR_DROPS, NEAR_DROPS + FAR_DROPS + SPLASHES).sub(ends.value);
     },
     dispose(): void {
       g.dispose();

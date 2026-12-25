@@ -1048,6 +1048,8 @@ function createStampMaterial(rects: [PaneRect, PaneRect, PaneRect]): NodeMateria
   m.name = 'water stamps';
   m.transparent = true;
   m.side = DoubleSide;
+  // Every stamp is flat and seen from one side or the other: one draw, not one for each side.
+  m.forceSinglePass = true;
   m.depthTest = false;
   m.depthWrite = false;
   m.fog = false;
