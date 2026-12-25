@@ -5,7 +5,7 @@
 import { DataTexture, FloatType, LinearFilter, NearestFilter, QuadMesh, RenderTarget, RGBAFormat, WebGPURenderer } from 'three/webgpu';
 import type { Node, NodeMaterial } from 'three/webgpu';
 import { Fn, float, int, ivec2, mx_noise_float, screenCoordinate, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { sheetNoise } from '../../src/post/haze';
 import { grow, growNext, shrink } from '../../src/post/light';
 import { defaultParams, tapeParams } from '../../src/post/params';
@@ -15,6 +15,8 @@ import { PostUniforms } from '../../src/post/uniforms';
 import { createRenderer, neutralFrame } from '../../src/render';
 import type { SceneNodes } from '../../src/render/api';
 import { dataOf, install, levelsOf, state } from '../../tools/performance/soft/device';
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // every pixel is worked out on the processor, which may be busy
 
 const { canvas } = install({ width: 96, height: 54 }) as unknown as { canvas: HTMLCanvasElement };
 let three: WebGPURenderer;

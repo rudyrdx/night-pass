@@ -6,7 +6,7 @@
 import { FloatType, NearestFilter, QuadMesh, RenderTarget } from 'three/webgpu';
 import type { Node, NodeMaterial, Texture, WebGPURenderer } from 'three/webgpu';
 import { Fn, safeHalfFloat, texture, uv, vec4 } from 'three/tsl';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultParams, tapeParams } from '../../src/post/params';
 import { quadMaterial } from '../../src/post/passes';
 import { TILES_X, TILES_Y, createTiles, motionLengths } from '../../src/post/tiles';
@@ -14,6 +14,8 @@ import { PostUniforms } from '../../src/post/uniforms';
 import { createRenderer, neutralFrame } from '../../src/render';
 import type { GameRenderer } from '../../src/render/api';
 import { dataOf, half, install, levelsOf, state } from '../../tools/performance/soft/device';
+
+vi.setConfig({ testTimeout: 60_000 }); // every pixel is worked out on the processor, which may be busy
 
 const WIDTH = 96;
 const HEIGHT = 54;
