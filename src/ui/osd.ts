@@ -8,7 +8,7 @@
 import type { GameEvent, LapResult } from '../game/api';
 import { POWER } from '../game/car';
 import { CharLine } from './chargen';
-import { chars, el } from './dom';
+import { chars, el, toggle } from './dom';
 import { createDriftLine } from './drift';
 import { clipName, clock, difference, horsepower, stamp } from './format';
 import { gearModeOf, gearText } from './modes';
@@ -55,7 +55,8 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   const clip = new CharLine();
   const lap = new CharLine();
   const note = new CharLine();
-  note.element.hidden = true;
+  const showNote = toggle(note.element);
+  showNote(false);
   const recording = el('div', 'np-rec', el('span', 'np-lamp'), clip.element);
   const standby = chars('STBY');
   standby.classList.add('np-stby');
@@ -68,6 +69,7 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   const score = new CharLine(2);
   const scoreBox = el('div', 'np-drift', score.element);
   const element = el('div', 'np-osd', block, scoreBox);
+  const [showGear, showScore] = [toggle(gearBox), toggle(scoreBox)];
   element.setAttribute('aria-hidden', 'true');
 
   const origin = new Date();
@@ -80,7 +82,7 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
   /** The third line: a controller that came or went, then the demo, then why there is no sound. */
   function writeNote(): void {
     const silent = !!demo?.silent && game.phase !== 'title';
-    note.element.hidden = !noticed && !demo?.on && !silent;
+    showNote(!!noticed || !!demo?.on || silent);
     if (noticed) note.set('CONTROLLER  ', [noticed, 'dim']);
     else if (demo?.on) note.set('DEMO  ', [demoNote(demo), 'dim']);
     else if (silent) note.set(['Press a key or click for sound', 'dim']);
@@ -168,10 +170,10 @@ export function createOsd(game: UiGame, demo?: UiOptions['demo']): Osd {
 
     // Both are the player's own: neither has a place in a demo.
     const driving = state !== 'standby' && !demo?.on;
-    gearBox.hidden = !driving;
+    showGear(driving);
     if (driving) gear.set(gearText(game.frame.vehicle.gear, gearModeOf(game.settings.assists)));
     const text = driving ? drift.read() : [];
-    scoreBox.hidden = text.length === 0;
+    showScore(text.length > 0);
     if (text.length) score.set(...text);
 
     if (practice) return practice.update(state === 'standby');

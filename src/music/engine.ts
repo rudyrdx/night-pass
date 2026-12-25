@@ -21,7 +21,7 @@ export const MAX_DRUM_VOICES = 20;
 const CEILING = 0.76;
 const TAU = Math.PI * 2;
 
-class Voice {
+export class Voice {
   on = false;
   type = 0;
   orbit = 0;
@@ -84,8 +84,73 @@ class Hit {
   age = 0;
 }
 
+/** Adds one of the detuned saws of a voice to both sides. */
+export function saw(v: Voice, j: number, freq: number, sr: number, tl: Float32Array, tr: Float32Array, from: number, n: number): void {
+  const inc = (freq * v.ratio[j]) / sr;
+  const edge = 1 - inc;
+  const gl = v.gl[j];
+  const gr = v.gr[j];
+  let ph = v.ph[j];
+  for (let i = from; i < n; i++) {
+    ph += inc;
+    if (ph >= 1) ph -= 1;
+    let y = 2 * ph - 1;
+    // Smooth the jump over two samples (polyBLEP), which keeps aliasing down.
+    if (ph < inc) {
+      const t = ph / inc;
+      y -= t + t - t * t - 1;
+    } else if (ph > edge) {
+      const t = (ph - 1) / inc;
+      y -= t * t + t + t + 1;
+    }
+    tl[i] += y * gl;
+    tr[i] += y * gr;
+  }
+  v.ph[j] = ph;
+}
+
+/** The same for two of them at once. They are added one after the other, in single precision, as `saw` would. */
+export function saws(v: Voice, j: number, freq: number, sr: number, tl: Float32Array, tr: Float32Array, from: number, n: number): void {
+  const incA = (freq * v.ratio[j]) / sr;
+  const incB = (freq * v.ratio[j + 1]) / sr;
+  const edgeA = 1 - incA;
+  const edgeB = 1 - incB;
+  const lA = v.gl[j];
+  const rA = v.gr[j];
+  const lB = v.gl[j + 1];
+  const rB = v.gr[j + 1];
+  let a = v.ph[j];
+  let b = v.ph[j + 1];
+  for (let i = from; i < n; i++) {
+    a += incA;
+    if (a >= 1) a -= 1;
+    b += incB;
+    if (b >= 1) b -= 1;
+    let y = 2 * a - 1;
+    let z = 2 * b - 1;
+    if (a < incA) {
+      const t = a / incA;
+      y -= t + t - t * t - 1;
+    } else if (a > edgeA) {
+      const t = (a - 1) / incA;
+      y -= t * t + t + t + 1;
+    }
+    if (b < incB) {
+      const t = b / incB;
+      z -= t + t - t * t - 1;
+    } else if (b > edgeB) {
+      const t = (b - 1) / incB;
+      z -= t * t + t + t + 1;
+    }
+    tl[i] = Math.fround(tl[i] + y * lA) + z * lB;
+    tr[i] = Math.fround(tr[i] + y * rA) + z * rB;
+  }
+  v.ph[j] = a;
+  v.ph[j + 1] = b;
+}
+
 /** Low-pass a stretch of a buffer in place, two poles. */
-function lowpass(x: Float32Array, a: number, b: number, z: Float64Array, o: number, g: number, k: number): void {
+export function lowpass(x: Float32Array, a: number, b: number, z: Float64Array, o: number, g: number, k: number): void {
   const a1 = 1 / (1 + g * (g + k));
   const a2 = g * a1;
   const a3 = g * a2;
@@ -103,7 +168,36 @@ function lowpass(x: Float32Array, a: number, b: number, z: Float64Array, o: numb
   z[o + 1] = s2;
 }
 
-function highpass(x: Float32Array, a: number, b: number, z: Float64Array, o: number, g: number, k: number): void {
+/** The same for the left and the right side of one voice, together. */
+export function lowpass2(l: Float32Array, r: Float32Array, a: number, b: number, z: Float64Array, o: number, p: number, g: number, k: number): void {
+  const a1 = 1 / (1 + g * (g + k));
+  const a2 = g * a1;
+  const a3 = g * a2;
+  let s1 = z[o];
+  let s2 = z[o + 1];
+  let t1 = z[p];
+  let t2 = z[p + 1];
+  for (let i = a; i < b; i++) {
+    const v3 = l[i] - s2;
+    const w3 = r[i] - t2;
+    const v1 = a1 * s1 + a2 * v3;
+    const w1 = a1 * t1 + a2 * w3;
+    const v2 = s2 + a2 * s1 + a3 * v3;
+    const w2 = t2 + a2 * t1 + a3 * w3;
+    s1 = 2 * v1 - s1;
+    t1 = 2 * w1 - t1;
+    s2 = 2 * v2 - s2;
+    t2 = 2 * w2 - t2;
+    l[i] = v2;
+    r[i] = w2;
+  }
+  z[o] = s1;
+  z[o + 1] = s2;
+  z[p] = t1;
+  z[p + 1] = t2;
+}
+
+export function highpass(x: Float32Array, a: number, b: number, z: Float64Array, o: number, g: number, k: number): void {
   const a1 = 1 / (1 + g * (g + k));
   const a2 = g * a1;
   const a3 = g * a2;
@@ -122,14 +216,51 @@ function highpass(x: Float32Array, a: number, b: number, z: Float64Array, o: num
   z[o + 1] = s2;
 }
 
+/** The same for the left and the right side of one voice, together. */
+export function highpass2(l: Float32Array, r: Float32Array, a: number, b: number, z: Float64Array, o: number, p: number, g: number, k: number): void {
+  const a1 = 1 / (1 + g * (g + k));
+  const a2 = g * a1;
+  const a3 = g * a2;
+  let s1 = z[o];
+  let s2 = z[o + 1];
+  let t1 = z[p];
+  let t2 = z[p + 1];
+  for (let i = a; i < b; i++) {
+    const x0 = l[i];
+    const y0 = r[i];
+    const v3 = x0 - s2;
+    const w3 = y0 - t2;
+    const v1 = a1 * s1 + a2 * v3;
+    const w1 = a1 * t1 + a2 * w3;
+    const v2 = s2 + a2 * s1 + a3 * v3;
+    const w2 = t2 + a2 * t1 + a3 * w3;
+    s1 = 2 * v1 - s1;
+    t1 = 2 * w1 - t1;
+    s2 = 2 * v2 - s2;
+    t2 = 2 * w2 - t2;
+    l[i] = x0 - k * v1 - v2;
+    r[i] = y0 - k * w1 - w2;
+  }
+  z[o] = s1;
+  z[o + 1] = s2;
+  z[p] = t1;
+  z[p + 1] = t2;
+}
+
+function send(l: Float64Array, r: Float64Array, amount: number, outL: Float32Array, outR: Float32Array, from: number, n: number): void {
+  for (let i = from; i < n; i++) {
+    outL[i] += l[i] * amount;
+    outR[i] += r[i] * amount;
+  }
+}
+
 /** Eight delay lines feeding each other through a Hadamard matrix. */
-class Reverb {
+export class Reverb {
   private readonly lines: Float32Array[] = [];
   private readonly len: number[] = [];
   private readonly at = new Int32Array(8);
   private readonly damp = new Float64Array(8);
   private readonly fb = new Float64Array(8);
-  private readonly v = new Float64Array(8);
   private readonly pre: Float32Array;
   private preAt = 0;
   private hpL = 0;
@@ -163,38 +294,58 @@ class Reverb {
       if (this.quiet > this.sr * 6) return;
       this.quiet += n;
     } else this.quiet = 0;
-    const { lines, len, at, damp, fb, v, pre } = this;
+    // Written out for the eight lines, all of it in plain variables: this runs for every sample of the music.
+    const { len, at, damp, fb, pre } = this;
+    const [m0, m1, m2, m3, m4, m5, m6, m7] = this.lines;
+    let { preAt, hpL } = this;
+    let i0 = at[0], i1 = at[1], i2 = at[2], i3 = at[3], i4 = at[4], i5 = at[5], i6 = at[6], i7 = at[7];
+    let d0 = damp[0], d1 = damp[1], d2 = damp[2], d3 = damp[3], d4 = damp[4], d5 = damp[5], d6 = damp[6], d7 = damp[7];
+    const f0 = fb[0], f1 = fb[1], f2 = fb[2], f3 = fb[3], f4 = fb[4], f5 = fb[5], f6 = fb[6], f7 = fb[7];
+    const n0 = len[0], n1 = len[1], n2 = len[2], n3 = len[3], n4 = len[4], n5 = len[5], n6 = len[6], n7 = len[7];
+    const turn = pre.length;
     for (let i = 0; i < n; i++) {
       const dry = (inL[i] + inR[i]) * 0.5;
-      const x0 = pre[this.preAt];
-      pre[this.preAt] = dry;
-      if (++this.preAt >= pre.length) this.preAt = 0;
+      const x0 = pre[preAt];
+      pre[preAt] = dry;
+      if (++preAt >= turn) preAt = 0;
       // Keep the low end out of the tail.
-      this.hpL += (x0 - this.hpL) * 0.035;
-      const x = x0 - this.hpL + 1e-18;
-      for (let j = 0; j < 8; j++) {
-        const s = lines[j][at[j]];
-        damp[j] += (s - damp[j]) * 0.42;
-        v[j] = damp[j] * fb[j];
-      }
-      outL[i] += v[0] + v[2] - v[4] + v[6];
-      outR[i] += v[1] - v[3] + v[5] + v[7];
-      // Hadamard butterflies.
-      for (let h = 1; h < 8; h <<= 1) {
-        for (let j = 0; j < 8; j += h << 1) {
-          for (let m = j; m < j + h; m++) {
-            const a = v[m];
-            const b = v[m + h];
-            v[m] = a + b;
-            v[m + h] = a - b;
-          }
-        }
-      }
-      for (let j = 0; j < 8; j++) {
-        lines[j][at[j]] = v[j] + (j & 1 ? -x : x);
-        if (++at[j] >= len[j]) at[j] = 0;
-      }
+      hpL += (x0 - hpL) * 0.035;
+      const x = x0 - hpL + 1e-18;
+      d0 += (m0[i0] - d0) * 0.42;
+      d1 += (m1[i1] - d1) * 0.42;
+      d2 += (m2[i2] - d2) * 0.42;
+      d3 += (m3[i3] - d3) * 0.42;
+      d4 += (m4[i4] - d4) * 0.42;
+      d5 += (m5[i5] - d5) * 0.42;
+      d6 += (m6[i6] - d6) * 0.42;
+      d7 += (m7[i7] - d7) * 0.42;
+      const v0 = d0 * f0, v1 = d1 * f1, v2 = d2 * f2, v3 = d3 * f3, v4 = d4 * f4, v5 = d5 * f5, v6 = d6 * f6, v7 = d7 * f7;
+      outL[i] += v0 + v2 - v4 + v6;
+      outR[i] += v1 - v3 + v5 + v7;
+      // Hadamard butterflies: neighbours, then two apart, then four.
+      const a0 = v0 + v1, a1 = v0 - v1, a2 = v2 + v3, a3 = v2 - v3, a4 = v4 + v5, a5 = v4 - v5, a6 = v6 + v7, a7 = v6 - v7;
+      const b0 = a0 + a2, b1 = a1 + a3, b2 = a0 - a2, b3 = a1 - a3, b4 = a4 + a6, b5 = a5 + a7, b6 = a4 - a6, b7 = a5 - a7;
+      m0[i0] = b0 + b4 + x;
+      m1[i1] = b1 + b5 + -x;
+      m2[i2] = b2 + b6 + x;
+      m3[i3] = b3 + b7 + -x;
+      m4[i4] = b0 - b4 + x;
+      m5[i5] = b1 - b5 + -x;
+      m6[i6] = b2 - b6 + x;
+      m7[i7] = b3 - b7 + -x;
+      if (++i0 >= n0) i0 = 0;
+      if (++i1 >= n1) i1 = 0;
+      if (++i2 >= n2) i2 = 0;
+      if (++i3 >= n3) i3 = 0;
+      if (++i4 >= n4) i4 = 0;
+      if (++i5 >= n5) i5 = 0;
+      if (++i6 >= n6) i6 = 0;
+      if (++i7 >= n7) i7 = 0;
     }
+    this.preAt = preAt;
+    this.hpL = hpL;
+    at[0] = i0; at[1] = i1; at[2] = i2; at[3] = i3; at[4] = i4; at[5] = i5; at[6] = i6; at[7] = i7;
+    damp[0] = d0; damp[1] = d1; damp[2] = d2; damp[3] = d3; damp[4] = d4; damp[5] = d5; damp[6] = d6; damp[7] = d7;
   }
 }
 
@@ -275,6 +426,9 @@ export class MusicEngine {
   private readonly roomL = new Float32Array(BLOCK);
   private readonly roomR = new Float32Array(BLOCK);
   private readonly chorusIn = new Float32Array(BLOCK);
+  /** One voice as it goes into the mix, for its sends. Not rounded. */
+  private readonly sentL = new Float64Array(BLOCK);
+  private readonly sentR = new Float64Array(BLOCK);
   // ducking, per orbit
   private readonly duck: Float32Array[] = Array.from({ length: ORBITS }, () => new Float32Array(BLOCK));
   private readonly duckT = new Float64Array(ORBITS).fill(1e9);
@@ -293,8 +447,7 @@ export class MusicEngine {
   private readonly reverb: Reverb;
   private readonly chorus: Chorus;
   // speed filter
-  private readonly zL = new Float64Array(2);
-  private readonly zR = new Float64Array(2);
+  private readonly z = new Float64Array(4);
   private open = 1;
   // limiter
   private readonly holdL = new Float32Array(BLOCK);
@@ -583,29 +736,9 @@ export class MusicEngine {
       case OSC.supersaw: {
         tl.fill(0, from, n);
         tr.fill(0, from, n);
-        for (let j = 0; j < v.osc; j++) {
-          const inc = (freq * v.ratio[j]) / sr;
-          const edge = 1 - inc;
-          const gl = v.gl[j];
-          const gr = v.gr[j];
-          let ph = v.ph[j];
-          for (let i = from; i < n; i++) {
-            ph += inc;
-            if (ph >= 1) ph -= 1;
-            let y = 2 * ph - 1;
-            // Smooth the jump over two samples (polyBLEP), which keeps aliasing down.
-            if (ph < inc) {
-              const t = ph / inc;
-              y -= t + t - t * t - 1;
-            } else if (ph > edge) {
-              const t = (ph - 1) / inc;
-              y -= t * t + t + t + 1;
-            }
-            tl[i] += y * gl;
-            tr[i] += y * gr;
-          }
-          v.ph[j] = ph;
-        }
+        let j = 0;
+        for (; j + 2 <= v.osc; j += 2) saws(v, j, freq, sr, tl, tr, from, n);
+        if (j < v.osc) saw(v, j, freq, sr, tl, tr, from, n);
         break;
       }
       case OSC.square:
@@ -694,8 +827,8 @@ export class MusicEngine {
     const z = v.z;
     if (v.hcut > 0) {
       const g = Math.tan((Math.PI * Math.min(v.hcut, sr * 0.45)) / sr);
-      highpass(tl, from, n, z, 8, g, 1.414);
-      if (stereo) highpass(tr, from, n, z, 10, g, 1.414);
+      if (stereo) highpass2(tl, tr, from, n, z, 8, 10, g, 1.414);
+      else highpass(tl, from, n, z, 8, g, 1.414);
     }
     if (v.cut > 0) {
       for (let a = from; a < n; a += 32) {
@@ -709,10 +842,10 @@ export class MusicEngine {
         } else v.fe *= v.fDec;
         const hz = Math.max(30, Math.min(sr * 0.44, v.cut * Math.pow(2, v.lpenv * v.fe)));
         const g = Math.tan((Math.PI * hz) / sr);
-        lowpass(tl, a, b, z, 0, g, v.k);
+        if (stereo) lowpass2(tl, tr, a, b, z, 0, 2, g, v.k);
+        else lowpass(tl, a, b, z, 0, g, v.k);
         // 12 dB per octave like Strudel's default; the acid voice gets the steep 24.
         if (v.type === OSC.acid) lowpass(tl, a, b, z, 4, g, 1.3);
-        if (stereo) lowpass(tr, a, b, z, 2, g, v.k);
       }
     }
 
@@ -720,7 +853,7 @@ export class MusicEngine {
     const duck = this.duck[v.orbit];
     const right = stereo ? tr : tl;
     const { gainL, gainR, echo, room, chorus, aInc, dCoef, sus, rCoef } = v;
-    const chorusIn = this.chorusIn;
+    const { chorusIn, sentL, sentR } = this;
     let env = v.env;
     let gate = v.gate;
     let attacking = v.attacking;
@@ -740,12 +873,13 @@ export class MusicEngine {
       const r = right[i] * e * gainR;
       mixL[i] += l;
       mixR[i] += r;
-      echoL[i] += l * echo;
-      echoR[i] += r * echo;
-      roomL[i] += l * room;
-      roomR[i] += r * room;
-      chorusIn[i] += (l + r) * chorus;
+      sentL[i] = l;
+      sentR[i] = r;
     }
+    // Nothing is added where a voice sends nothing.
+    if (echo !== 0) send(sentL, sentR, echo, echoL, echoR, from, n);
+    if (room !== 0) send(sentL, sentR, room, roomL, roomR, from, n);
+    if (chorus !== 0) for (let i = from; i < n; i++) chorusIn[i] += (sentL[i] + sentR[i]) * chorus;
     v.env = env;
     v.gate = gate;
     v.attacking = attacking;
@@ -785,23 +919,29 @@ export class MusicEngine {
   private renderEcho(n: number, feedback: number): void {
     const { dl, dr, mixL, mixR, echoL, echoR, roomL, roomR } = this;
     const mask = dl.length - 1;
+    const { dLen } = this;
+    let { dAt: at, dLpL, dLpR, dHpL, dHpR } = this;
     for (let i = 0; i < n; i++) {
-      const at = this.dAt;
-      const from = (at - this.dLen) & mask;
+      const from = (at - dLen) & mask;
       const l = dl[from];
       const r = dr[from];
       mixL[i] += l;
       mixR[i] += r;
       roomL[i] += l * 0.2;
       roomR[i] += r * 0.2;
-      this.dLpL += (r * feedback - this.dLpL) * 0.42;
-      this.dLpR += (l * feedback - this.dLpR) * 0.42;
-      this.dHpL += (this.dLpL - this.dHpL) * 0.03;
-      this.dHpR += (this.dLpR - this.dHpR) * 0.03;
-      dl[at] = (echoL[i] + echoR[i]) * 0.6 + this.dLpL - this.dHpL + 1e-18;
-      dr[at] = echoR[i] * 0.25 + this.dLpR - this.dHpR + 1e-18;
-      this.dAt = (at + 1) & mask;
+      dLpL += (r * feedback - dLpL) * 0.42;
+      dLpR += (l * feedback - dLpR) * 0.42;
+      dHpL += (dLpL - dHpL) * 0.03;
+      dHpR += (dLpR - dHpR) * 0.03;
+      dl[at] = (echoL[i] + echoR[i]) * 0.6 + dLpL - dHpL + 1e-18;
+      dr[at] = echoR[i] * 0.25 + dLpR - dHpR + 1e-18;
+      at = (at + 1) & mask;
     }
+    this.dAt = at;
+    this.dLpL = dLpL;
+    this.dLpR = dLpR;
+    this.dHpL = dHpL;
+    this.dHpR = dHpR;
   }
 
   private master(outL: Float32Array, outR: Float32Array, n: number, trim: number, open: number): void {
@@ -814,8 +954,7 @@ export class MusicEngine {
     this.open += (open - this.open) * 0.02;
     if (this.open < 0.995) {
       const g = Math.tan((Math.PI * Math.min(19000, 4200 * Math.pow(4.6, this.open))) / this.sr);
-      lowpass(mixL, 0, n, this.zL, 0, g, 1.414);
-      lowpass(mixR, 0, n, this.zR, 0, g, 1.414);
+      lowpass2(mixL, mixR, 0, n, this.z, 0, 2, g, 1.414);
     }
     // Look-ahead limiter: what comes out now was measured one block ago, so the
     // gain is already down when a peak arrives and the ceiling is never crossed.

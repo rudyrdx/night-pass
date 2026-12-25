@@ -40,6 +40,16 @@ const toHalf = DataUtils.toHalfFloat;
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
 const widthOf = (section: number): number => 2 * Math.sqrt(Math.max(0, section));
 
+/** Cosine and sine of `n` angles across a sweep, a bin apart; the first is `from` bins past the parked blade. */
+interface Directions {
+  readonly cos: Float64Array;
+  readonly sin: Float64Array;
+}
+function directions(w: WiperSpec, n: number, from: number): Directions {
+  const angles = Float64Array.from({ length: n }, (_, i) => w.parkAngle + ((w.endAngle - w.parkAngle) * (i + from)) / LINE_BINS);
+  return { cos: angles.map(Math.cos), sin: angles.map(Math.sin) };
+}
+
 export class BladeWater {
   /** R = width in mm, G = where the strand lies: mm beyond its line, for the ridge metres it has flowed outwards. */
   readonly map: DataTexture;
@@ -62,6 +72,11 @@ export class BladeWater {
   private lostLow = 0;
   private lostHigh = 0;
   private readonly outward = [0, 0];
+  /** Length of a bin of each strand, mm. */
+  private readonly bin: readonly number[];
+  /** Direction from the pivot, for each wiper: at the edges of the bins of its rim, and at their middles. */
+  private readonly edges: readonly Directions[];
+  private readonly middles: readonly Directions[];
 
   constructor(
     private readonly spec: GlassSpec,
@@ -71,6 +86,12 @@ export class BladeWater {
     this.map.name = 'blade water';
     this.map.minFilter = LinearFilter;
     this.map.magFilter = LinearFilter;
+    this.bin = Array.from({ length: LINE_ROWS }, (_, row) => {
+      const w = spec.wipers[row & 1]!;
+      return (row >= ROW.rim ? (w.outer * (w.endAngle - w.parkAngle)) / LINE_BINS : this.step(w)) * 1e3;
+    });
+    this.edges = spec.wipers.map((w) => directions(w, LINE_BINS + 1, 0));
+    this.middles = spec.wipers.map((w) => directions(w, LINE_BINS, 0.5));
   }
 
   private step(w: WiperSpec): number {
@@ -106,9 +127,7 @@ export class BladeWater {
   }
 
   private widthAt(row: number, i: number): number {
-    const w = this.spec.wipers[row & 1]!;
-    const length = (row >= ROW.rim ? (w.outer * (w.endAngle - w.parkAngle)) / LINE_BINS : this.step(w)) * 1e3;
-    return widthOf(this.water[row * LINE_BINS + i]! / length);
+    return widthOf(this.water[row * LINE_BINS + i]! / this.bin[row]!);
   }
 
   /**
@@ -282,6 +301,7 @@ export class BladeWater {
     this.flow(row, length, dt);
     const keep = Math.exp(-dt * (age > 0.25 ? 1.3 : 0.3));
     const full = SHELF_FULL * length * 1e3;
+    const fray = Math.exp(-age * 3);
     for (let i = 0; i < LINE_BINS; i++) {
       const k = at + i;
       water[k] = Math.min(full * 1.6, water[k]! * keep);
@@ -291,7 +311,7 @@ export class BladeWater {
       const outwards = side * (push.b * cos - fa * sin);
       const width = this.widthAt(row, i);
       // It sags, thick parts first, and its edge frays.
-      const sag = clamp(outwards * 5 * Math.min(1.5, width / 6), -18, 40) + jag[k]! * 3 * Math.exp(-age * 3);
+      const sag = clamp(outwards * 5 * Math.min(1.5, width / 6), -18, 40) + jag[k]! * 3 * fray;
       shift[k] = clamp(shift[k]! + sag * dt, -7, 16);
       const out = (shift[k]! + width * 0.5) * 1e-3 * side;
       const x = a - sin * out;
@@ -324,21 +344,21 @@ export class BladeWater {
     const w = this.spec.wipers[j]!;
     const span = w.endAngle - w.parkAngle;
     const length = (w.outer * span) / LINE_BINS;
+    const edge = this.edges[j]!;
     for (let i = 0; i <= LINE_BINS; i++) {
-      const angle = w.parkAngle + (span * i) / LINE_BINS;
-      const cos = Math.cos(angle);
+      const cos = edge.cos[i]!;
       const fa = push.a + (push.spread * (w.pivot[0] + cos * w.outer)) / 0.7;
       const heavy = 0.35 + (this.widthAt(row, Math.max(0, i - 1)) + this.widthAt(row, Math.min(LINE_BINS - 1, i))) / 12;
-      this.speed[i] = clamp(0.03 * (push.b * cos - fa * Math.sin(angle)) * heavy, -0.4, 0.4);
+      this.speed[i] = clamp(0.03 * (push.b * cos - fa * edge.sin[i]!) * heavy, -0.4, 0.4);
     }
     this.flow(row, length, dt);
     const keep = Math.exp(-dt * 0.7);
     const full = RIM_FULL * length * 1e3;
+    const middle = this.middles[j]!;
     for (let i = 0; i < LINE_BINS; i++) {
       const k = at + i;
-      const angle = w.parkAngle + (span * (i + 0.5)) / LINE_BINS;
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
+      const cos = middle.cos[i]!;
+      const sin = middle.sin[i]!;
       const amount = water[k]! * keep;
       const fa = push.a + (push.spread * (w.pivot[0] + cos * w.outer)) / 0.7;
       const outwards = fa * cos + push.b * sin;
@@ -355,11 +375,20 @@ export class BladeWater {
   /** Rows of the texture, from the amounts. */
   upload(): void {
     const half = this.map.image.data as Uint16Array;
+    // Most strands are dry, and the ridge of a blade is shifted as one: the same numbers come many times in a row.
+    let width = NaN;
+    let shift = NaN;
+    let halfWidth = 0;
+    let halfShift = 0;
     for (let row = 0; row < LINE_ROWS; row++) {
       for (let i = 0; i < LINE_BINS; i++) {
         const k = row * LINE_BINS + i;
-        half[k * 2] = toHalf(this.widthAt(row, i));
-        half[k * 2 + 1] = toHalf(this.shift[k]!);
+        const w = this.widthAt(row, i);
+        const s = this.shift[k]!;
+        if (w !== width) halfWidth = toHalf((width = w));
+        if (s !== shift || s === 0) halfShift = toHalf((shift = s)); // 0 and -0 are not the same bits.
+        half[k * 2] = halfWidth;
+        half[k * 2 + 1] = halfShift;
       }
     }
     this.map.needsUpdate = true;

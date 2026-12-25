@@ -90,16 +90,24 @@ const UP = 4;
 const TAPS = 48;
 const PHASE = TAPS / UP;
 
-/** Soft clipping at four times the sample rate, so the crunch does not fold back as whistles. */
+/** Samples handled at once, at most: what an AudioWorklet asks for. */
+const CHUNK = 128;
+
+/**
+ * Soft clipping at four times the sample rate, so the crunch does not fold back as whistles. Both ears together.
+ *
+ * Every sum below runs from the newest sample to the oldest, one number after the other. Several sums run side by
+ * side, which gives the same bits and lets the processor work while each of them waits for its last addition.
+ */
 class OversampledClip {
   private static readonly fir = OversampledClip.design();
-  // Ring buffers written twice, so every convolution reads one straight run.
-  private readonly inBuf = new Float32Array(2 * PHASE);
-  private readonly hiBuf = new Float32Array(2 * TAPS);
-  private inAt = 0;
-  private hiAt = 0;
+  // In the order of time: what the filters still need of the past, then this chunk. Single precision, as numbers.
+  private readonly inL = new Float64Array(PHASE - 1 + CHUNK);
+  private readonly inR = new Float64Array(PHASE - 1 + CHUNK);
+  private readonly hiL = new Float64Array(TAPS - 1 + UP * CHUNK);
+  private readonly hiR = new Float64Array(TAPS - 1 + UP * CHUNK);
 
-  private static design(): Float32Array {
+  private static design(): Float64Array {
     // Windowed sinc, cutoff just under the original Nyquist frequency.
     const h = new Float32Array(TAPS);
     let sum = 0;
@@ -111,7 +119,7 @@ class OversampledClip {
       sum += h[i]!;
     }
     for (let i = 0; i < TAPS; i++) h[i] = h[i]! / sum;
-    return h;
+    return Float64Array.from(h);
   }
 
   constructor(
@@ -119,21 +127,77 @@ class OversampledClip {
     private readonly to: number,
   ) {}
 
-  step(x: number): number {
+  /** `l` and `r` in place, `n` samples of them (at most CHUNK). */
+  process(l: Float64Array, r: Float64Array, n: number): void {
     const h = OversampledClip.fir;
-    const { inBuf, hiBuf } = this;
-    this.inAt = this.inAt === 0 ? PHASE - 1 : this.inAt - 1;
-    const i0 = this.inAt;
-    inBuf[i0] = inBuf[i0 + PHASE] = x;
-    for (let p = 0; p < UP; p++) {
-      let y = 0;
-      for (let k = 0; k < PHASE; k++) y += h[p + k * UP]! * inBuf[i0 + k]!;
-      this.hiAt = this.hiAt === 0 ? TAPS - 1 : this.hiAt - 1;
-      hiBuf[this.hiAt] = hiBuf[this.hiAt + TAPS] = softClip(y * UP, this.from, this.to);
+    const { inL, inR, hiL, hiR, from, to } = this;
+    for (let i = 0; i < n; i++) {
+      inL[PHASE - 1 + i] = Math.fround(l[i]!);
+      inR[PHASE - 1 + i] = Math.fround(r[i]!);
     }
-    let out = 0;
-    for (let k = 0, j = this.hiAt; k < TAPS; k++, j++) out += h[k]! * hiBuf[j]!;
-    return out;
+
+    // Up: four samples out of one, each with its own quarter of the filter.
+    for (let i = 0; i < n; i++) {
+      let l0 = 0, l1 = 0, l2 = 0, l3 = 0;
+      let r0 = 0, r1 = 0, r2 = 0, r3 = 0;
+      for (let k = 0, at = PHASE - 1 + i; k < TAPS; k += UP, at--) {
+        const x = inL[at]!, y = inR[at]!;
+        const h0 = h[k]!, h1 = h[k + 1]!, h2 = h[k + 2]!, h3 = h[k + 3]!;
+        l0 += h0 * x;
+        l1 += h1 * x;
+        l2 += h2 * x;
+        l3 += h3 * x;
+        r0 += h0 * y;
+        r1 += h1 * y;
+        r2 += h2 * y;
+        r3 += h3 * y;
+      }
+      const at = TAPS - 1 + UP * i;
+      hiL[at] = Math.fround(softClip(l0 * UP, from, to));
+      hiL[at + 1] = Math.fround(softClip(l1 * UP, from, to));
+      hiL[at + 2] = Math.fround(softClip(l2 * UP, from, to));
+      hiL[at + 3] = Math.fround(softClip(l3 * UP, from, to));
+      hiR[at] = Math.fround(softClip(r0 * UP, from, to));
+      hiR[at + 1] = Math.fround(softClip(r1 * UP, from, to));
+      hiR[at + 2] = Math.fround(softClip(r2 * UP, from, to));
+      hiR[at + 3] = Math.fround(softClip(r3 * UP, from, to));
+    }
+
+    // Down again: three samples of either ear at a time.
+    let i = 0;
+    for (; i + 3 <= n; i += 3) {
+      let l0 = 0, l1 = 0, l2 = 0;
+      let r0 = 0, r1 = 0, r2 = 0;
+      for (let k = 0, at = TAPS + 2 + UP * i; k < TAPS; k++, at--) {
+        const c = h[k]!;
+        l0 += c * hiL[at]!;
+        l1 += c * hiL[at + UP]!;
+        l2 += c * hiL[at + 2 * UP]!;
+        r0 += c * hiR[at]!;
+        r1 += c * hiR[at + UP]!;
+        r2 += c * hiR[at + 2 * UP]!;
+      }
+      l[i] = l0;
+      l[i + 1] = l1;
+      l[i + 2] = l2;
+      r[i] = r0;
+      r[i + 1] = r1;
+      r[i + 2] = r2;
+    }
+    for (; i < n; i++) {
+      let l0 = 0, r0 = 0;
+      for (let k = 0, at = TAPS + 2 + UP * i; k < TAPS; k++, at--) {
+        l0 += h[k]! * hiL[at]!;
+        r0 += h[k]! * hiR[at]!;
+      }
+      l[i] = l0;
+      r[i] = r0;
+    }
+
+    inL.copyWithin(0, n, n + PHASE - 1);
+    inR.copyWithin(0, n, n + PHASE - 1);
+    hiL.copyWithin(0, UP * n, UP * n + TAPS - 1);
+    hiR.copyWithin(0, UP * n, UP * n + TAPS - 1);
   }
 }
 
@@ -153,10 +217,13 @@ export class CameraMic {
   private readonly noise: number;
   private readonly ceiling: number;
   private readonly rng = new Rng(77);
-  private readonly pre: [Biquad[], Biquad[]];
-  private readonly preTyre: [Biquad[], Biquad[]];
+  /** One after the other; each has a section for the left and the right of the world, and of the tyres. */
+  private readonly pre: Biquad[][];
   private readonly tyreFloor: number;
-  private readonly clip: [OversampledClip, OversampledClip];
+  private readonly clip: OversampledClip;
+  /** World left and right, tyres left and right, and the hiss. */
+  private readonly signals = [0, 1, 2, 3].map(() => new Float64Array(CHUNK));
+  private readonly white = new Float64Array(CHUNK);
   private readonly kUp: number;
   private readonly kDown: number;
   private readonly kAttack: number;
@@ -175,11 +242,11 @@ export class CameraMic {
       new Biquad('lowpass', sampleRate, s.highCut, Math.SQRT1_2),
       new Biquad('peak', sampleRate, s.presenceHz, s.presenceQ, s.presenceDb),
     ];
-    this.pre = [chain(), chain()];
-    this.preTyre = [chain(), chain()];
+    const chains = [chain(), chain(), chain(), chain()];
+    this.pre = chains[0]!.map((_, k) => chains.map((c) => c[k]!));
     this.tyreFloor = dbToGain(s.tyreFloorDb);
     const from = dbToGain(s.clipFromDb), to = dbToGain(s.clipAtDb);
-    this.clip = [new OversampledClip(from, to), new OversampledClip(from, to)];
+    this.clip = new OversampledClip(from, to);
     this.noise = dbToGain(s.noiseDb);
     this.ceiling = dbToGain(s.ceilingDb);
     const dt = 1 / sampleRate;
@@ -205,46 +272,70 @@ export class CameraMic {
   process(
     inL: Float32Array, inR: Float32Array, tyreL: Float32Array, tyreR: Float32Array, outL: Float32Array, outR: Float32Array, n: number,
   ): void {
-    const [pl, pr] = this.pre;
-    const [tl, tr] = this.preTyre;
+    for (let at = 0; at < n; at += CHUNK) this.chunk(inL, inR, tyreL, tyreR, outL, outR, at, Math.min(CHUNK, n - at));
+  }
+
+  /** `n` samples from `at` on. One stage after the other, each for all of them. */
+  private chunk(
+    inL: Float32Array, inR: Float32Array, tyreL: Float32Array, tyreR: Float32Array, outL: Float32Array, outR: Float32Array, at: number, n: number,
+  ): void {
+    const { white, signals, noise, tyreFloor, kUp, kDown, kLimitDown, kLimitUp, ceiling } = this;
+    const [l, r, gl, gr] = signals as [Float64Array, Float64Array, Float64Array, Float64Array];
     const width = this.settings.width;
+
+    this.rng.fill(white, n);
+    let pink = this.pink;
     for (let i = 0; i < n; i++) {
       // Hiss with a low tilt, close to -3 dB per octave over the band that survives.
-      const white = this.rng.next() * 2 - 1;
-      this.pink += (white - this.pink) * 0.06;
-      const hiss = (white * 0.95 + this.pink * 5) * this.noise;
-      let l = inL[i]! + hiss;
-      let r = inR[i]! + hiss;
-      for (let k = 0; k < pl.length; k++) {
-        l = pl[k]!.step(l);
-        r = pr[k]!.step(r);
-      }
-      let gl = tyreL[i]!;
-      let gr = tyreR[i]!;
-      for (let k = 0; k < tl.length; k++) {
-        gl = tl[k]!.step(gl);
-        gr = tr[k]!.step(gr);
-      }
-      const mid = 0.5 * (l + r);
-      const side = 0.5 * (l - r) * width;
-      const tyreMid = 0.5 * (gl + gr);
-      const tyreSide = 0.5 * (gl - gr) * width;
+      const w = white[i]! * 2 - 1;
+      pink += (w - pink) * 0.06;
+      const hiss = (w * 0.95 + pink * 5) * noise;
+      l[i] = inL[at + i]! + hiss;
+      r[i] = inR[at + i]! + hiss;
+      gl[i] = tyreL[at + i]!;
+      gr[i] = tyreR[at + i]!;
+    }
+    this.pink = pink;
+
+    for (let k = 0; k < this.pre.length; k++) Biquad.four(this.pre[k]!, signals, n);
+
+    let { power, gain, gainStep } = this;
+    for (let i = 0; i < n; i++) {
+      const mid = 0.5 * (l[i]! + r[i]!);
+      const side = 0.5 * (l[i]! - r[i]!) * width;
+      const tyreMid = 0.5 * (gl[i]! + gr[i]!);
+      const tyreSide = 0.5 * (gl[i]! - gr[i]!) * width;
 
       const e = (mid + tyreMid) * (mid + tyreMid) + (side + tyreSide) * (side + tyreSide);
-      this.power += (e - this.power) * (e > this.power ? this.kUp : this.kDown);
-      if (this.count === 0) this.control();
+      power += (e - power) * (e > power ? kUp : kDown);
+      if (this.count === 0) {
+        this.power = power;
+        this.gain = gain;
+        this.control();
+        gainStep = this.gainStep;
+      }
       this.count = (this.count + 1) % BLOCK;
-      this.gain += this.gainStep;
+      gain += gainStep;
 
-      const tyreGain = this.gain > this.tyreFloor ? this.gain : this.tyreFloor;
-      l = this.clip[0].step((mid + side) * this.gain + (tyreMid + tyreSide) * tyreGain);
-      r = this.clip[1].step((mid - side) * this.gain + (tyreMid - tyreSide) * tyreGain);
-
-      const peak = Math.max(Math.abs(l), Math.abs(r));
-      const want = peak * this.limit > this.ceiling ? this.ceiling / peak : 1;
-      this.limit += (want - this.limit) * (want < this.limit ? this.kLimitDown : this.kLimitUp);
-      outL[i] = clamp(l * this.limit, -this.ceiling, this.ceiling);
-      outR[i] = clamp(r * this.limit, -this.ceiling, this.ceiling);
+      const tyreGain = gain > tyreFloor ? gain : tyreFloor;
+      l[i] = (mid + side) * gain + (tyreMid + tyreSide) * tyreGain;
+      r[i] = (mid - side) * gain + (tyreMid - tyreSide) * tyreGain;
     }
+    this.power = power;
+    this.gain = gain;
+
+    this.clip.process(l, r, n);
+
+    let limit = this.limit;
+    for (let i = 0; i < n; i++) {
+      const x = l[i]!;
+      const y = r[i]!;
+      const peak = Math.max(Math.abs(x), Math.abs(y));
+      const want = peak * limit > ceiling ? ceiling / peak : 1;
+      limit += (want - limit) * (want < limit ? kLimitDown : kLimitUp);
+      outL[at + i] = clamp(x * limit, -ceiling, ceiling);
+      outR[at + i] = clamp(y * limit, -ceiling, ceiling);
+    }
+    this.limit = limit;
   }
 }

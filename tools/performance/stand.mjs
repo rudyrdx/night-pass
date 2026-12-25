@@ -198,7 +198,8 @@ export async function openBuild(browser, folder, { map, quality, width, height, 
     await page.addInitScript(prepare, true);
     await page.addInitScript(installPasses);
     await page.addInitScript(installDriver);
-    await page.goto(`${server.url}?map=${map}&quality=${quality}&cap=0&music=0&report=0&autostart=1${query ? '&' + query : ''}`, { waitUntil: 'domcontentloaded' });
+    // The page takes the first value of a name, so `query` can overrule the rest.
+    await page.goto(`${server.url}?${query ? query + '&' : ''}map=${map}&quality=${quality}&cap=0&music=0&report=0&autostart=1`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__bootTimes, null, { timeout: 120000 });
     const info = await page.evaluate(() => {
       window.__passes.attach();
