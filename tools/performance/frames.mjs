@@ -72,12 +72,13 @@ export async function compareViews(games, tape, { mounts, run, settings, folder,
       for (const [side, sum] of [[1, line.b], [2, line.again]]) {
         const off = hashes[0].flatMap((h, i) => (h === hashes[side][i] ? [] : [i]));
         sum.different += off.length;
-        // The first, the middle and the last that differ are enough to say by how much.
-        for (const i of new Set([off[0], off[off.length >> 1], off.at(-1)].filter((x) => x !== undefined))) {
+        // Fetching a picture takes longer than drawing it. The last of each run says by how much they are apart.
+        const i = off.at(-1);
+        if (i !== undefined) {
           const d = { stop, frame: i, ...difference(await bytes(0, i), await bytes(side, i)) };
           sum.most = Math.max(sum.most, d.most);
           if (!sum.worst || d.channels > sum.worst.channels) sum.worst = d;
-          if (side === 1 && folder && d.most > 1 && i === off.at(-1)) await keepPictures(folder, `${label}-${mount}-${stop}-${i}`, await bytes(0, i), await bytes(1, i), size);
+          if (side === 1 && folder && d.most > 1) await keepPictures(folder, `${label}-${mount}-${stop}-${i}`, await bytes(0, i), await bytes(1, i), size);
         }
       }
     }
