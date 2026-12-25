@@ -17,6 +17,7 @@ import {
   mix,
   modelWorldMatrix,
   positionLocal,
+  renderGroup,
   screenSize,
   smoothstep,
   uniform,
@@ -31,7 +32,7 @@ import type { N } from './wetMaterial';
 export const isStud = (kind: string): boolean => /stud|cat.?eye|road.?reflector/i.test(kind);
 
 /** Coefficient of luminous intensity, cd/lx, and the area of glass one side shows, m² (visual-spec.md section 8). */
-export const STUD_CI = uniform(0.15);
+export const STUD_CI = uniform(0.15).setGroup(renderGroup);
 const GLASS_AREA = 0.11 * 0.93 * 0.0165;
 /** 300 times the clip level of the open-road exposure: enough to bloom, not enough to sparkle. */
 const STUD_CAP = 1440;
