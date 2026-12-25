@@ -30,13 +30,14 @@ import {
   type NodeFrame,
   type PassNode,
 } from 'three/webgpu';
-import { Fn, If, context, float, hash, mix, mx_noise_vec3, passTexture, renderGroup, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, If, context, float, mix, passTexture, renderGroup, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { OverlayBuilder, OverlayInputs } from '../render/api';
 import { LINE_ROWS, ROW } from './blades';
 import { Glare } from './glare';
 import { ATLAS_HEIGHT, ATLAS_WIDTH, type Glass, type GlassHit } from './glass';
 import type { LensWater } from './lens';
 import { limitMipLevels } from './mipmaps';
+import { GlassNoise, type Grid } from './noise';
 import { NEVER, NICKS, type GlassWater } from './water';
 
 const quad = /*@__PURE__*/ new QuadMesh(new NodeMaterial());
@@ -55,6 +56,10 @@ const BEAD_LIMIT = 15;
 const BEAD_FROM = 0.012;
 /** Spacing of the beads on soaked glass, metres. */
 const BEAD = 0.0085;
+/** Steps to the metre of the crumpled film between them, across and up. */
+const CRUMPLE = [210, 170] as const;
+/** The sheet of puddle water has flowed this far when its clock starts again, see index.ts. */
+export const FLOW = 256;
 
 /**
  * Exposure over which the ridge in front of a moving blade is smeared, seconds. The camera's own is 1/60; with
@@ -87,13 +92,6 @@ export const REACH = {
 /** Radius of the defocus disc on the glass, in map uv (about 1.2 mm). */
 const BLUR_U = 1.6 / ATLAS_WIDTH;
 const BLUR_V = 1.4 / ATLAS_HEIGHT;
-
-/** Smooth 1D noise, 0..1. */
-const ripple = (x: Node<'float'>): Node<'float'> => {
-  const i = x.floor();
-  const f = x.fract();
-  return mix(hash(i), hash(i.add(1)), f.mul(f).mul(float(3).sub(f.mul(2)))) as unknown as Node<'float'>;
-};
 
 /** Brightest value kept in the copy, cd/m2: about 40 times what clips the camera, enough to light a drop. */
 const LAMP_LIMIT = 200;
@@ -219,6 +217,11 @@ export interface WindscreenUniforms {
   bend: ReturnType<typeof uniform<'float', number>>;
 }
 
+/** Smallest and largest. */
+const span = (values: number[]): [number, number] => [Math.min(...values), Math.max(...values)];
+/** Corners of a noise grid needed for places from `from` to `to`, `scale` steps to the metre, with one to spare. */
+const grid = ([from, to]: [number, number], scale: number): Grid['x'] => [Math.floor(from * scale) - 1, Math.floor(to * scale) + 2];
+
 export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWater) {
   /** 1 = the camera is outside the car: no windscreen in front of it, drops on its own lens instead. */
   const outsideCar = uniform(0).setGroup(renderGroup);
@@ -237,6 +240,23 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
   const blade = uniform(new Vector4()).setGroup(renderGroup);
   const glint = uniform(1).setGroup(renderGroup);
   const passes = new Set<GlassPassNode>();
+
+  // The still patterns, over the panes they are asked for on.
+  const noise = new GlassNoise();
+  const ripple = (x: Node<'float'>): Node<'float'> => noise.ripple(x);
+  const [front] = glass.panes;
+  const across = span(glass.panes.flatMap((p) => [p.a0, p.a1]));
+  const up = span(glass.panes.flatMap((p) => [p.b0, p.b1]));
+  /** Unevenness of the film on soaked glass. */
+  const crumple = noise.slice('glass crumple', { x: grid(across, CRUMPLE[0]), y: grid(up, CRUMPLE[1]), z: 5 }, false);
+  /** The bead in a cell of soaked glass: its place, and its radius in cells: many small, a few big ones that have swallowed their neighbours. */
+  const cellsX = grid(across, 1 / BEAD);
+  const cellsY = grid(up, 0.8 / BEAD);
+  const beadIn = noise.cells('glass beads', [cellsX[0] - 1, cellsY[0] - 1], [cellsX[1] - cellsX[0] + 3, cellsY[1] - cellsY[0] + 3], (roll) => Math.fround(Math.fround(Math.fround(Math.fround(roll * roll) * roll) * 0.5) + Math.fround(0.13)));
+  // The sheet of puddle water flows for 256 units and starts again; the wind leans it by at most its own height.
+  const leaning = Math.max(Math.abs(front.a0), front.a1) + front.b1;
+  const streaks = noise.slice('glass streaks', { x: grid([-leaning * 24 + 3 * front.b0, leaning * 24 + 3 * front.b1], 1), y: grid([2.6 * front.b0 - FLOW, 2.6 * front.b1], 1), z: 3 }, true);
+  const tears = noise.slice('glass tears', { x: grid([-leaning, leaning], 7), y: grid([3 * front.b0 - 0.8 * FLOW, 3 * front.b1], 1), z: 9 }, false);
 
   const overlay: OverlayBuilder = ({ onDispose, ...inputs }) => {
     const pass = new GlassPassNode(inputs, glass, water, outsideCar, lens);
@@ -483,7 +503,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         // The one thing that glows is a lamp: a round bloom about itself.
         const drowned = sinceWiped.smoothstep(NEVER * 0.4, NEVER * 0.6).mul(soaked).toVar();
         If(drowned.greaterThan(0.004), () => {
-          const rough = mx_noise_vec3(vec3(h.ab.mul(vec2(210, 170)), 5)).toVar();
+          const rough = crumple(h.ab.mul(vec2(...CRUMPLE)) as unknown as Node<'vec2'>).toVar();
           const p = h.ab.mul(vec2(1 / BEAD, 0.8 / BEAD)).add(rough.xy.mul(0.09)).toVar();
           const cell = p.floor().toVar();
           const nearest = float(4).toVar();
@@ -491,11 +511,8 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
           for (let j = -1; j <= 1; j++) {
             for (let i = -1; i <= 1; i++) {
               const c = cell.add(vec2(i, j)).toVar();
-              const k = c.x.add(500).add(c.y.add(500).mul(1009)).toVar();
-              const roll = hash(k.add(31337)).toVar();
-              // Radius in cells: many small, a few big ones that have swallowed their neighbours.
-              const radius = roll.mul(roll).mul(roll).mul(0.5).add(0.13);
-              const to = p.sub(c).sub(vec2(hash(k), hash(k.add(77777)))).div(radius).toVar();
+              const bead = beadIn(c as unknown as Node<'vec2'>).toVar();
+              const to = p.sub(c).sub(bead.xy).div(bead.z).toVar();
               const d = to.dot(to).toVar();
               If(d.lessThan(nearest), () => {
                 nearest.assign(d);
@@ -535,7 +552,10 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         // --- Drops ------------------------------------------------------------------------------
         // Out of focus: average the map over a small disc.
         const tap = (x: number, y: number) => map.sample(h.atlas.add(vec2(x * BLUR_U, y * BLUR_V))).level(float(0)) as unknown as Node<'vec4'>;
-        const m = tap(0, 0).mul(2).add(tap(0.92, 0.38)).add(tap(-0.38, 0.92)).add(tap(-0.92, -0.38)).add(tap(0.38, -0.92)).div(6).toVar();
+        const m = vec4(0).toVar();
+        If(close.lessThan(1), () => {
+          m.assign(tap(0, 0).mul(2).add(tap(0.92, 0.38)).add(tap(-0.38, 0.92)).add(tap(-0.92, -0.38)).add(tap(0.38, -0.92)).div(6));
+        });
         If(close.greaterThan(0.01), () => {
           // There the disc of confusion covers many pixels: more taps, wider, so that beads melt at the edges.
           const wide = vec4(0).toVar();
@@ -577,8 +597,8 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
         If(amount.greaterThan(0.004), () => {
           // Water driven up the glass by the wind: long streaks along the flow, torn edges as it thins.
           const p = vec2(h.ab.x.sub(h.ab.y.mul(slant)), h.ab.y).toVar();
-          const streak = mx_noise_vec3(vec3(p.x.mul(24).add(p.y.mul(3)), p.y.mul(2.6).sub(sheet.w), 3)).toVar();
-          const torn = mx_noise_vec3(vec3(p.x.mul(7), p.y.mul(3).sub(sheet.w.mul(0.8)), 9)).toVar();
+          const streak = streaks(vec2(p.x.mul(24).add(p.y.mul(3)), p.y.mul(2.6).sub(sheet.w)) as unknown as Node<'vec2'>).toVar();
+          const torn = tears(vec2(p.x.mul(7), p.y.mul(3).sub(sheet.w.mul(0.8))) as unknown as Node<'vec2'>).toVar();
           // The blade that passes after the hit takes the sheet with it.
           const kept = sinceWiped.sub(sheet.z).smoothstep(-0.03, 0.01).mul(0.95).add(0.05);
           // In front of it the sheet piles up into a wave.
@@ -638,6 +658,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
     dispose(): void {
       for (const p of passes) p.dispose();
       passes.clear();
+      noise.dispose();
     },
   };
 }
