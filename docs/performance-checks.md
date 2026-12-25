@@ -73,3 +73,28 @@ The same hardware and software profile is required across all four runs. It incl
 | 2 | Inconclusive or invalid. Inspect the reason and repeat under matched conditions |
 
 The output directory defaults to `dist-performance-<timestamp>`. Keep the per-run JSON, tape, build digests and `comparison.json` together. Frame rows store simulation seconds, browser timeline milliseconds, renderer CPU milliseconds and vehicle CPU milliseconds. GPU rows store simulation seconds and total GPU milliseconds. Raw reports include machine and browser information. Keep those local. Regular `pnpm test` runs the small [comparison](../tools/performance/budget.test.mjs) and [statistics](../tools/performance/metrics.test.mjs) tests without launching Chrome. Run this hardware check explicitly for changes under review.
+
+## Which pass costs what, and did a change help?
+
+The check above answers for a whole drive. Three more tools look inside a frame. They work on every map, preset, size and camera view, and all of them draw the same steps of the same recorded drive, two simulation steps to a picture, whatever the speed of the build.
+
+```sh
+# Every render pass of one build on the graphics card, the processor's share, and 20 s in real time
+node tools/performance/profile.mjs --build dist --sizes low:1280x720,medium:1920x1080 --out profile.json
+
+# Two builds, frame for frame, drawing in turns in one browser
+node tools/performance/pair.mjs --a dist-before --b dist-after --maps city --sizes low:1280x720
+
+# Is it the same picture? Every byte of the canvas, on all maps and camera views. Exit code 1 if not
+node tools/performance/frames.mjs --a dist-before --b dist-after --out differing-pictures
+
+# What the main thread and the browser's other threads do. Build with: vite build --minify false
+node tools/performance/processor.mjs --build dist-plain --out folder
+```
+
+- The game's own timers name six steps of a frame. `passes.mjs` gives every single pass a pair of timestamps, so the small passes hidden inside a step have a number each. The tools start Chrome with its WebGPU developer features, which makes the timestamps exact; a player's Chrome rounds them to about 0.066 ms.
+- `pair.mjs` compares each frame of build B with the same frame of build A. The builds take turns every twelve frames, so heat, clocks and background work fall on both. It prints the middle difference with the range it falls into when the blocks of frames are drawn again at random, in how many blocks B was lower, and how far A is from itself between two rounds. It says *faster* or *slower* only if the range is clear of zero and at least 70% of the blocks agree. The processor's time also depends on how the browser compiled the page this time: use `--loads 4` for it, and it has to show in every loading.
+- Lines that start with *before* are the time between one pass and the next, in which the card finishes, copies and changes targets. It is part of the frame and of no pass.
+- `frames.mjs` compares the canvas, not the menus and read-outs over it. The same build can differ from itself after another loading, by one level of 255 in a few channels of ten thousand, so it loads the first build twice and says how far that is apart.
+- They wait up to ten minutes for a quiet machine and give up after that. `NP_BENCH_WANTED` names a file that exists while they wait and measure, for other work to look for.
+- **Look at the card's clocks in the output.** A card that idles between frames may stay at low clocks, and then every pass takes longer, some more than others. Two results are comparable only at the same clocks.
