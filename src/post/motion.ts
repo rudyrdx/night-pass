@@ -38,15 +38,21 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
   const px = everywhere(toPx as Node<'vec2'>);
   const pxLength = (v: Node<'vec2'>): Node<'float'> => length(v.mul(px)) as Node<'float'>;
   /** What is stored in the motion texture -> px. */
-  const storedPx = everywhere(vec2(0.5, 0.5).mul(inputs.u.cut.oneMinus()).mul(toPx) as Node<'vec2'>);
-  /** Length of inputs.motion(at), px. Only the empty sky needs the camera's turn worked out. */
-  const speedAt = (at: Node<'vec2'>): Node<'float'> => {
-    const v = inputs.velocity.load(inputs.texel(at)).toVar();
-    const speed = length(v.xy.mul(storedPx)).toVar();
-    If(v.w.lessThanEqual(0.5), () => {
-      speed.assign(pxLength(inputs.skyMotion(at)));
+  const storedPx = everywhere(vec2(0.5).mul(inputs.u.cut.oneMinus()).mul(toPx) as Node<'vec2'>);
+  /** The same -> half the smear, px. */
+  const halfSmear = everywhere(vec2(0.25).mul(inputs.u.cut.oneMinus()).mul(u.blurScale).mul(toPx) as Node<'vec2'>);
+  /**
+   * Lengths of inputs.motion() at several places, all read before anything is done with them. `scale`: from what is stored to the
+   * length wanted, `ofSky`: the same for a length in px. Only where nothing was drawn does the camera's turn have to be worked out.
+   */
+  const speedsAt = (places: Node<'vec2'>[], scale: Node<'vec2'>, ofSky: (px: Node<'float'>) => Node<'float'>): Node<'float'>[] => {
+    const stored = places.map((at) => inputs.velocity.load(inputs.texel(at)).toVar());
+    const speeds = stored.map((v) => length(v.xy.mul(scale)).toVar());
+    const empty = stored.map((v) => v.w.lessThanEqual(0.5));
+    If(empty.reduce((some, one) => some.or(one) as never), () => {
+      speeds.forEach((speed, k) => speed.assign(empty[k]!.select(ofSky(pxLength(inputs.skyMotion(places[k]!))), speed)));
     });
-    return speed as Node<'float'>;
+    return speeds as Node<'float'>[];
   };
 
   const rowMaterial = quadMaterial(
@@ -56,15 +62,13 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
       const row = uv().y.mul(TILES_Y * TILE_TAPS).floor().mod(TILE_TAPS).toVar();
       const best = vec2(0).toVar();
       const bestLength = float(0).toVar();
-      Loop({ start: int(0), end: int(TILE_TAPS), type: 'int', condition: '<' }, ({ i }) => {
-        const cell = vec2(float(i), row);
-        const p = corner.add(cell.add(0.5).div(tiles.mul(TILE_TAPS))).toVar();
-        const l = speedAt(p as Node<'vec2'>);
-        If(l.greaterThan(bestLength), () => {
-          bestLength.assign(l);
-          best.assign(p);
+      for (let i = 0; i < TILE_TAPS; i += 8) {
+        const places = Array.from({ length: 8 }, (_, k) => corner.add(vec2(i + k, row).add(0.5).div(tiles.mul(TILE_TAPS))).toVar() as Node<'vec2'>);
+        speedsAt(places, storedPx, (speed) => speed).forEach((speed, k) => {
+          best.assign(speed.greaterThan(bestLength).select(places[k]!, best));
+          bestLength.assign(max(bestLength, speed));
         });
-      });
+      }
       const moved = vec2(0).toVar();
       If(bestLength.greaterThan(0), () => {
         moved.assign(inputs.motion(best as Node<'vec2'>));
@@ -143,48 +147,57 @@ export function createMotionStage(inputs: EffectInputs, light: LightNodes, u: Po
       const vx = limit(inputs.motion(p)).toVar();
       const whole = pxLength(vx).toVar();
       const lx = whole.mul(0.5).toVar(); // half length: the shutter opens and closes around this instant
-      const zx = inputs.viewDistance(p).toVar();
+      const cx = inputs.closeness(inputs.texel(p)).toVar();
       const lampLimit = everywhere(u.p.lampClip.div(max(light.gain.load(ivec2(0, 0)).r, 1e-4)) as Node<'float'>);
       const still = min(centre, vec3(lampLimit)).toVar();
       const stays = smoothstep(1, 4, lx).oneMinus().toVar();
-      // Depth is unfiltered and smaller than the picture: over a few px it would only add dots.
-      const trustNear = smoothstep(2, 7, ln).toVar();
-      const trustOwn = smoothstep(2, 7, whole).toVar();
+      const reveal = lx.add(1).toVar();
+      const longest = everywhere(u.p.maxBlur.mul(0.5) as Node<'float'>);
       const sum = vec3(0).toVar();
       const kept = float(0).toVar();
 
-      Loop({ start: int(0), end: int(taps), type: 'int', condition: '<' }, ({ i }) => {
-        const t = float(i).add(n1).div(taps).sub(0.5);
-        const own = i.mod(int(2)).equal(int(1)).and(lx.greaterThan(1)).toVar();
-        const dir = own.select(vx, vn);
-        const q = p.add(dir.mul(t)).clamp(0, 1).toVar();
-        const reach = own.select(whole, ln).toVar();
-        const dist = reach.mul(t.abs()).toVar();
+      // Every other tap lies along the surface's own motion if it has any, the rest along the fastest one nearby. All taps of one
+      // direction are done together: they read the same picture, and no read waits for the one before.
+      const own = lx.greaterThan(1).toVar();
+      const lanes = [
+        { dir: vn, reach: ln, first: 0 },
+        { dir: own.select(vx, vn).toVar(), reach: own.select(whole, ln).toVar(), first: 1 },
+      ];
+      for (const { dir, reach, first } of lanes) {
+        const spots = Array.from({ length: Math.ceil((taps - first) / 2) }, (_, k) => {
+          const t = n1.add(first + 2 * k).div(taps).sub(0.5).toVar();
+          return { at: p.add(dir.mul(t)).clamp(0, 1).toVar() as Node<'vec2'>, dist: reach.mul(t.abs()).toVar(), light: vec3(0).toVar() };
+        });
 
         // A gap between taps wider than what one tap covers turns small lights and posts into stripes: read a
         // smaller picture as soon as the taps are more than about 1 px (half size) or 4 px (quarter) apart.
-        const cy = vec3(0).toVar();
         If(reach.greaterThan(taps * 4), () => {
-          cy.assign(light.quarter.sample(q).level(int(0)).rgb);
+          for (const s of spots) s.light.assign(light.quarter.sample(s.at).level(int(0)).rgb);
         }).ElseIf(reach.greaterThan(taps * 1.2), () => {
-          cy.assign(light.half.sample(q).level(int(0)).rgb);
+          for (const s of spots) s.light.assign(light.half.sample(s.at).level(int(0)).rgb);
         }).Else(() => {
-          cy.assign(inputs.color.sample(q).level(int(0)).rgb.clamp(0, lampLimit));
+          for (const s of spots) s.light.assign(inputs.color.sample(s.at).level(int(0)).rgb.clamp(0, lampLimit));
         });
 
-        const ly = min(speedAt(q as Node<'vec2'>).mul(u.blurScale), u.p.maxBlur).mul(0.5); // its length after limit()
-        const zy = inputs.viewDistance(q as Node<'vec2'>);
-        const soft = min(zx, zy).mul(0.2).add(0.05);
-        const further = zy.sub(zx).div(soft).toVar();
-        const inFront = further.oneMinus().clamp(0, 1);
-        const behind = further.add(1).clamp(0, 1);
-        const covers = ly.sub(dist).add(1).clamp(0, 1); // the tap's surface passed over this pixel
-        const reveals = lx.sub(dist).add(1).clamp(0, 1); // this pixel's surface moved off the tap
-        const w = inFront.mul(covers).add(behind.mul(reveals)).clamp(0, 1);
-        const taken = mix(1, w, own.select(trustOwn, trustNear)).toVar();
-        sum.addAssign(cy.mul(taken));
-        kept.addAssign(taken);
-      });
+        const depths = spots.map((s) => inputs.closeness(inputs.texel(s.at)).toVar());
+        const smears = speedsAt(spots.map((s) => s.at), halfSmear, (speed) => speed.mul(u.blurScale).mul(0.5) as Node<'float'>);
+
+        // Depth is unfiltered and smaller than the picture: over a few px it would only add dots.
+        const trust = smoothstep(2, 7, reach).toVar();
+        const blind = trust.oneMinus().toVar();
+        spots.forEach(({ dist, light: seen }, k) => {
+          const cy = depths[k]!;
+          // (zy - zx) / (0.2 * the nearer of the two + 0.05), with z = 1 / closeness.
+          const further = cx.sub(cy).div(min(cx, cy).mul(max(cx, cy).mul(0.05).add(0.2))).toVar();
+          const inFront = further.oneMinus().clamp(0, 1);
+          const behind = further.add(1).clamp(0, 1);
+          const covers = min(smears[k]!, longest).sub(dist).add(1).clamp(0, 1); // the tap's surface passed over this pixel (see limit)
+          const reveals = reveal.sub(dist).clamp(0, 1); // this pixel's surface moved off the tap
+          const taken = inFront.mul(covers).add(behind.mul(reveals)).clamp(0, 1).mul(trust).add(blind).toVar();
+          sum.addAssign(seen.mul(taken));
+          kept.addAssign(taken);
+        });
+      }
       // What the taps were refused is filled with the surface itself, and a little of it is always there.
       const filled = float(taps).sub(kept).mul(stays).add(0.02).toVar();
       result.assign(sum.add(still.mul(filled)).div(kept.add(filled)));
