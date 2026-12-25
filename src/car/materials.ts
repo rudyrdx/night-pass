@@ -18,7 +18,7 @@ import {
   Vector3, Vector4, type Texture,
 } from 'three/webgpu';
 import {
-  attribute, dot, exp, float, Fn, If, max, mix, normalLocal, positionLocal, pow, reflect, smoothstep, step, texture, uniform, uniformArray,
+  attribute, dot, exp, float, Fn, If, max, mix, normalLocal, positionLocal, pow, reflect, renderGroup, smoothstep, step, texture, uniform, uniformArray,
   uv, varying, vec2, vec3, vec4, frontFacing, select, wgslFn,
 } from 'three/tsl';
 import { ATLAS, GLOW } from './atlas';
@@ -29,37 +29,38 @@ import { LAMP_SLOTS, MIRROR_SLOTS, type LampPicker } from './lamps';
 // TSL's published types lose track of swizzles and operator results; the shader code below is typed loosely on purpose.
 type N = any;
 
+/** All in the block that materials share: compared and sent once a frame, not for each part of the cabin. */
 export function createCabinUniforms(lamps: LampPicker, ghost: GhostInMirror) {
   return {
-    lampPos: uniformArray(lamps.around.position, 'vec4') as N,
-    lampCol: uniformArray(lamps.around.color, 'vec4') as N,
+    lampPos: uniformArray(lamps.around.position, 'vec4').setGroup(renderGroup) as N,
+    lampCol: uniformArray(lamps.around.color, 'vec4').setGroup(renderGroup) as N,
     /** The same for the lamps behind the car, which only the mirrors show, and what they add up to at the door mirror, lux. */
-    rearPos: uniformArray(lamps.behind.position, 'vec4') as N,
-    rearCol: uniformArray(lamps.behind.color, 'vec4') as N,
-    rearLux: uniform(lamps.rearLux) as N,
+    rearPos: uniformArray(lamps.behind.position, 'vec4').setGroup(renderGroup) as N,
+    rearCol: uniformArray(lamps.behind.color, 'vec4').setGroup(renderGroup) as N,
+    rearLux: uniform(lamps.rearLux).setGroup(renderGroup) as N,
     /** The tunnel behind the car: where it starts and ends (metres behind), its axis in the body frame (x), 0..1 lit. */
-    tunnel: uniform(new Vector4(0, 0, 0, 0)) as N,
+    tunnel: uniform(new Vector4(0, 0, 0, 0)).setGroup(renderGroup) as N,
     /** 0..1 our own tail and brake lamps on the spray behind us; how much spray there is; metres driven (wraps). */
-    redLight: uniform(0) as N,
-    spray: uniform(0) as N,
-    travelled: uniform(0) as N,
+    redLight: uniform(0).setGroup(renderGroup) as N,
+    spray: uniform(0).setGroup(renderGroup) as N,
+    travelled: uniform(0).setGroup(renderGroup) as N,
     /** Which tape number the display shows: 0-based cell of the strip in the atlas. */
-    tapeCell: uniform(0) as N,
+    tapeCell: uniform(0).setGroup(renderGroup) as N,
     /** The ghost's two headlamps behind the car: xyz in the body frame, w candela. */
-    ghostLamp: uniformArray(ghost.lamps, 'vec4') as N,
+    ghostLamp: uniformArray(ghost.lamps, 'vec4').setGroup(renderGroup) as N,
     /** Their light on the roof lining, lux. */
-    ghostGlow: uniform(0) as N,
+    ghostGlow: uniform(0).setGroup(renderGroup) as N,
     /** The camera, in the body frame. */
-    eye: uniform(new Vector3()) as N,
+    eye: uniform(new Vector3()).setGroup(renderGroup) as N,
     /** Luminance of the headlit road as seen through the windscreen, and of the mist above it. cd/m2, linear RGB. */
-    roadGlow: uniform(new Vector3(0.55, 0.4, 0.25)) as N,
-    mistGlow: uniform(new Vector3(0.05, 0.055, 0.065)) as N,
+    roadGlow: uniform(new Vector3(0.55, 0.4, 0.25)).setGroup(renderGroup) as N,
+    mistGlow: uniform(new Vector3(0.05, 0.055, 0.065)).setGroup(renderGroup) as N,
     /** Light that is everywhere: keeps the blacks from being a hole. */
-    ambient: uniform(new Vector3(0.012, 0.013, 0.016)) as N,
+    ambient: uniform(new Vector3(0.012, 0.013, 0.016)).setGroup(renderGroup) as N,
     /** Luminance of the printed amber, cd/m2. */
-    dialNits: uniform(14) as N,
-    rain: uniform(0) as N,
-    time: uniform(0) as N,
+    dialNits: uniform(14).setGroup(renderGroup) as N,
+    rain: uniform(0).setGroup(renderGroup) as N,
+    time: uniform(0).setGroup(renderGroup) as N,
     /** Brightness of each group of lit things, see parts.GLOW. */
     gains: null as N,
   };
@@ -377,7 +378,7 @@ export interface CabinMaterials {
 }
 
 export function createMaterials(u: CabinUniforms, gains: number[], atlas: Texture, grain: Texture, beads: Texture): CabinMaterials {
-  u.gains = uniformArray(gains, 'float');
+  u.gains = uniformArray(gains, 'float').setGroup(renderGroup);
   const mask = windowMask(u), drops = screenDrops(grain);
   const windows: Windows = { mask, drops };
   const glow = outsideGlow(u);
