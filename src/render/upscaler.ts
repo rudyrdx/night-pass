@@ -13,6 +13,9 @@
  *   the glow built from it pulses. Lamp test, total light over 48 frames, standard deviation / mean:
  *   1.1% and 1.5% this way (two runs), 3.8% and 4.8% with square- and cube-root weighting (one run each).
  * - History is read with a sharp filter; bilinear reads soften the road a little more each frame.
+ * - The alpha of the colour stays 1, although the number of samples a pixel holds would fit there and make the second target half as
+ *   wide: with a number of its own at every pixel a card packs the picture worse, and everybody who reads it pays (measured on a
+ *   GTX 1060: this pass +4%, the light's first copy +18%).
  */
 import { HalfFloatType, NearestFilter, NodeMaterial, NoBlending, QuadMesh, RenderTarget, RGFormat, Vector2 } from 'three/webgpu';
 import type { Node, Texture, TextureNode, WebGPURenderer } from 'three/webgpu';
@@ -111,27 +114,24 @@ export class TemporalUpscaler {
       const neighbour = (x: number, y: number) => centre.add(vec2(x, y)).clamp(vec2(0), last).toConst();
 
       // Depths around this pixel, as 1/distance: linear across any flat surface, however steep the view.
-      const middle = float(0).toVar();
-      const closest = float(0).toVar();
-      const furthest = float(1e9).toVar();
-      const closestTexel = vec2(0).toVar();
-      for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+      const around = [-1, 0, 1].flatMap((y) => [-1, 0, 1].map((x) => {
         const texel = neighbour(x, y);
-        const inverse = nodes.closeness(ivec2(texel) as Node<'ivec2'>).toConst();
-        if (x === 0 && y === 0) middle.assign(inverse);
-        If(inverse.greaterThan(closest), () => {
-          closest.assign(inverse);
-          closestTexel.assign(texel);
-        });
-        furthest.assign(furthest.min(inverse));
-      }
+        return { texel, inverse: nodes.closeness(ivec2(texel) as Node<'ivec2'>).toConst() };
+      }));
+      const middle = around[4]!.inverse;
+      const closest = around.map((a) => a.inverse).reduce((a, b) => a.max(b) as never).toConst();
+      const furthest = around.map((a) => a.inverse).reduce((a, b) => a.min(b) as never).toConst();
 
       // Just outside the outline of something nearer: move with that thing, so its edge stays smooth.
       // Not on a plain slope, where one side is always "nearer". By calculation, borrowing its motion there
       // is off by up to a fifth of a pixel per frame on the near road, always the same way. The demo's error
       // figures did not change with this, so it is a precaution, not a proven gain.
       const outline = closest.sub(middle).greaterThan(middle.sub(furthest).mul(1.5).add(middle.mul(0.02))).toConst();
-      const texel = outline.select(closestTexel, centre.clamp(vec2(0), last)).toConst();
+      const texel = around[4]!.texel.toVar();
+      If(outline, () => {
+        // The first of the nearest: from the last to the first, so that it has the last word.
+        for (const a of [...around].reverse()) texel.assign(a.inverse.equal(closest).select(a.texel, texel));
+      });
       const distance = outline.select(closest, middle).reciprocal().toConst();
 
       // On an unbroken surface, take the motion at exactly this point (the samples sit off the grid by the
@@ -221,11 +221,13 @@ export class TemporalUpscaler {
     const pos = at.mul(size).toConst();
     const c = pos.sub(0.5).floor().add(0.5).toConst();
     const f = pos.sub(c).toConst();
-    const w0 = f.mul(f.mul(f.mul(-0.5).add(1)).sub(0.5)).toConst();
-    const w1 = f.mul(f).mul(f.mul(1.5).sub(2.5)).add(1).toConst();
+    // The four weights of a Catmull-Rom curve, the two in the middle as one: with g = 1 - f they are -f g g / 2, 1 + f g / 2, -f f g / 2.
+    const g = f.oneMinus().toConst();
+    const bow = f.mul(g).mul(0.5).toConst();
+    const w0 = bow.mul(g).negate().toConst();
+    const w3 = bow.mul(f).negate().toConst();
+    const w12 = bow.add(1).toConst();
     const w2 = f.mul(f.mul(f.mul(-1.5).add(2)).add(0.5)).toConst();
-    const w3 = f.mul(f).mul(f.mul(0.5).sub(0.5)).toConst();
-    const w12 = w1.add(w2).toConst();
     const u0 = c.sub(1).div(size).toConst();
     const u12 = c.add(w2.div(w12)).div(size).toConst();
     const u3 = c.add(2).div(size).toConst();
