@@ -6,6 +6,7 @@
 //
 // Options: --maps, --sizes, --mounts, --drives, --query as in profile.mjs     --seconds 20
 //          --threads   only the threads, for comparing two builds (an ordinary build will do)
+//          --js        something to run in the page after the start; @file reads it from there
 //          --graphics  only what the main thread of the browser's graphics process does, by name
 import fs from 'node:fs';
 import path from 'node:path';
@@ -58,7 +59,7 @@ export function inside(trace, threadName) {
 const GPU = ['gpu', 'gpu.service', 'disabled-by-default-gpu.service', 'gpu.dawn', 'disabled-by-default-gpu.dawn', 'viz', 'disabled-by-default-viz.gpu_composite_time', 'skia.gpu'];
 
 async function main() {
-  const o = options(process.argv.slice(2), { build: '', maps: 'city', sizes: 'low:1280x720', mounts: 'head', drives: '', query: '', seconds: '20', out: '.', wait: '10', threads: false, graphics: false });
+  const o = options(process.argv.slice(2), { build: '', maps: 'city', sizes: 'low:1280x720', mounts: 'head', drives: '', query: '', seconds: '20', out: '.', wait: '10', threads: false, graphics: false, js: '' });
   fs.mkdirSync(o.out, { recursive: true });
   await quietWindow('processor profile', async (browser) => {
     for (const map of o.maps.split(',')) {
@@ -68,6 +69,7 @@ async function main() {
         for (const mount of o.mounts.split(',')) {
           const game = await openBuild(browser, o.build, { map, quality, ...sized(size), query: o.query });
           try {
+            if (o.js) await game.page.evaluate((code) => { new Function(code)(); }, o.js.startsWith('@') ? fs.readFileSync(o.js.slice(1), 'utf8') : o.js);
             const run = () => game.page.evaluate(([t, a, b, m]) => window.__drive.realtime(t, a, b, m), [tape, 480, 480 + 120 * Number(o.seconds), mount]);
             const name = path.join(o.out, `${map}-${quality}-${size}-${mount}`);
             // First the threads, undisturbed by the profiler; then the profile.

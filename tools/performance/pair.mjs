@@ -7,6 +7,7 @@
 // Options: --maps, --sizes, --mounts, --drives, --query as in profile.mjs    --rounds 2   times over the whole drive
 //          --loads 1   times both pages are loaded; 4 and more for anything about the processor
 //          --all    print every pass, not only those that moved
+//          --js     something to run in B's pages after the start, to try a thing without building it; @file reads it from there
 //          --soak   water standing on the windscreen, as at the start of a game: its shader has more to do then
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -118,7 +119,7 @@ export function print({ map, quality, size, mount, rows, noise, card, left }, al
 }
 
 async function main() {
-  const o = options(process.argv.slice(2), { a: '', b: '', maps: MAPS.join(), sizes: 'low:1280x720,medium:1920x1080:full', mounts: 'head', rounds: '2', loads: '1', drives: '', query: '', out: '', wait: '10', all: false, soak: false });
+  const o = options(process.argv.slice(2), { a: '', b: '', maps: MAPS.join(), sizes: 'low:1280x720,medium:1920x1080:full', mounts: 'head', rounds: '2', loads: '1', drives: '', query: '', out: '', wait: '10', all: false, soak: false, js: '' });
   const results = [];
   await quietWindow('pair of builds', async (browser, { card, say }) => {
     for (const map of o.maps.split(',')) {
@@ -132,6 +133,7 @@ async function main() {
             const games = [];
             try {
               for (const side of load % 2 ? [1, 0] : [0, 1]) games[side] = await openBuild(browser, [o.a, o.b][side], { map, quality, width, height, query: o.query });
+              if (o.js) await games[1].page.evaluate((code) => { new Function(code)(); }, o.js.startsWith('@') ? fs.readFileSync(o.js.slice(1), 'utf8') : o.js);
               for (const [i, mount] of mounts.entries()) {
                 for (const g of games) await g.page.evaluate(([t, m]) => { window.__drive.seek(t, 480, m); return window.__drive.frames(60, false); }, [tape, mount]);
                 for (const block of await duel(games.map((g) => g.page), tape, mount, Number(o.rounds), o.soak)) blocks[i].push({ ...block, load });
