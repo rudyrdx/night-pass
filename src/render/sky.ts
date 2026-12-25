@@ -1,10 +1,16 @@
-import { BackSide, EqualDepth, Mesh, MeshBasicNodeMaterial, SphereGeometry, type Node, type NodeBuilder } from 'three/webgpu';
+import { BackSide, LessEqualDepth, Mesh, MeshBasicNodeMaterial, SphereGeometry, type Node, type NodeBuilder } from 'three/webgpu';
 import { vec4 } from 'three/tsl';
 
-/** Shade only pixels left clear by opaque scenery. Never occlude the transparent pass. */
+/**
+ * Shade only pixels left clear by opaque scenery. Never occlude the transparent pass.
+ *
+ * The sky lies exactly at the value the depth buffer is cleared to and nothing can lie beyond that, so "nearer or
+ * equal" lets through the same pixels as "equal". It is also the direction every other material tests in, which is
+ * what a graphics card needs to throw whole blocks of covered pixels away at once.
+ */
 export class SkyMaterial extends MeshBasicNodeMaterial {
   constructor() {
-    super({ side: BackSide, fog: false, depthFunc: EqualDepth, depthWrite: false });
+    super({ side: BackSide, fog: false, depthFunc: LessEqualDepth, depthWrite: false });
   }
 
   override setupVertex(builder: NodeBuilder): Node<'vec4'> {
