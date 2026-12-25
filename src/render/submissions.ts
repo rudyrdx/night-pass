@@ -26,6 +26,8 @@ interface Binding {
 }
 interface BindGroup {
   readonly bindings: readonly Binding[];
+  /** Ours: the delivery that the last pass to read it belongs to. */
+  readFor?: number;
 }
 interface Drawn {
   getBindings(): readonly BindGroup[];
@@ -48,9 +50,10 @@ interface Backend {
 export class Submissions {
   private holding = false;
   private readonly waiting: GPUCommandBuffer[] = [];
-  /** What was drawn in passes that are still waiting or still being written down, and the bind groups it reads. */
-  private readonly drawn = new Set<Drawn>();
-  private readonly read = new Set<BindGroup>();
+  /** What was drawn in passes that are still waiting or still being written down. */
+  private readonly drawn: Drawn[] = [];
+  /** Number of the delivery those passes are for. A bind group they read carries it. */
+  private delivery = 1;
   /** The bind group each uniform buffer belongs to. */
   private readonly groupOf = new WeakMap<GPUBuffer, BindGroup>();
   /** Passes being written down: one may be interrupted by another that it needs first. */
@@ -87,17 +90,17 @@ export class Submissions {
       writes[name] = (target, ...rest) => {
         if (this.waiting.length > 0 && !this.harmless) {
           const group = this.groupOf.get(target as GPUBuffer);
-          if (group === undefined || this.read.has(group)) this.flush();
+          if (group === undefined || group.readFor === this.delivery) this.flush();
         }
         return write(target, ...rest);
       };
     }
     const updateTexture = backend.updateTexture.bind(backend);
     backend.updateTexture = (texture, ...rest) =>
-      this.write(texture.renderTarget === null && !this.reads((b) => b.texture === texture), () => updateTexture(texture, ...rest));
+      this.write(texture.renderTarget === null && !this.reads(texture), () => updateTexture(texture, ...rest));
     const updateAttribute = backend.updateAttribute.bind(backend);
     backend.updateAttribute = (attribute, ...rest) =>
-      this.write(!this.reads((b) => b.isStorageBuffer === true && b.attribute === attribute, attribute), () => updateAttribute(attribute, ...rest));
+      this.write(!this.reads(undefined, attribute), () => updateAttribute(attribute, ...rest));
 
     // Nothing may be taken away from under a waiting pass.
     for (const name of ['destroyTexture', 'destroyAttribute', 'destroyUniformBuffer'] as const) {
@@ -119,9 +122,9 @@ export class Submissions {
     const draw = backend.draw.bind(backend);
     backend.draw = (object, info) => {
       if (this.holding) {
-        this.drawn.add(object);
+        this.drawn.push(object);
         const groups = object.getBindings();
-        for (let i = 0; i < groups.length; i++) this.read.add(groups[i]!);
+        for (let i = 0; i < groups.length; i++) groups[i]!.readFor = this.delivery;
       }
       draw(object, info);
     };
@@ -147,8 +150,8 @@ export class Submissions {
     }
     // A pass that is still being written down has read its share already: that stays on the list for later.
     if (this.open > 0) return;
-    this.read.clear();
-    this.drawn.clear();
+    this.delivery++;
+    this.drawn.length = 0;
   }
 
   private write(harmless: boolean, work: () => void): void {
@@ -160,11 +163,15 @@ export class Submissions {
     }
   }
 
-  /** Whether anything drawn in a waiting pass has a binding like this, or takes its vertices from here. */
-  private reads(like: (binding: Binding) => boolean, vertices?: Attribute): boolean {
+  /** Whether anything drawn in a waiting pass reads this picture, or this attribute as vertices, index or storage. */
+  private reads(texture?: Picture, attribute?: Attribute): boolean {
     if (this.waiting.length === 0) return false;
-    for (const group of this.read) if (group.bindings.some(like)) return true;
-    if (vertices) for (const object of this.drawn) if (object.getIndex() === vertices || object.getVertexBuffers().includes(vertices)) return true;
+    for (const object of this.drawn) {
+      if (attribute && (object.getIndex() === attribute || object.getVertexBuffers().includes(attribute))) return true;
+      for (const { bindings } of object.getBindings()) {
+        for (const binding of bindings) if (texture ? binding.texture === texture : binding.isStorageBuffer === true && binding.attribute === attribute) return true;
+      }
+    }
     return false;
   }
 }
