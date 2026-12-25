@@ -190,9 +190,14 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
       const scattered = ranges.dot(cover).mul(density).mul(mix(1, MAIN_BEAM_WALL, headlights.highBeam)).mul(beamGain);
       return vec4(headlights.color.mul(scattered), 1);
     });
-    beamMaterial.vertexNode = vec4(positionGeometry.xy, 0.5, 1);
+    // The sheet hangs just short of where the first range begins. A pixel that shows something nearer than that would
+    // get exactly nothing, so the depth test can turn it away before it is shaded: from the driver's seat that is the
+    // whole cabin, half the picture.
+    const start = cameraProjectionMatrix.mul(vec4(0, 0, -(SLICES[0] - 0.01), 1));
+    beamMaterial.vertexNode = vec4(positionGeometry.xy, start.z.div(start.w), 1);
     beamMaterial.colorNode = colour();
     additive(beamMaterial);
+    beamMaterial.depthTest = true;
   }
   const sheet: BufferGeometry = new PlaneGeometry(2, 2, COLUMNS, ROWS);
   sheet.setIndex(inBlocks(sheet.index!.array, COLUMNS, ROWS));
