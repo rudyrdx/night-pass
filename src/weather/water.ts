@@ -737,6 +737,7 @@ export class GlassWater {
   }
 
   private runners(dt: number, v: number): void {
+    const k = 1 - Math.exp(-dt * 14);
     for (let i = this.n - 1; i >= 0; i--) {
       const pi = this.rp[i]!;
       const p = this.panes[pi]!;
@@ -766,7 +767,6 @@ export class GlassWater {
       const speed = Math.min(1.1, drive * mobility * stick);
       const ta = (dirA - dirB * sway) * speed;
       const tb = (dirB + dirA * sway) * speed;
-      const k = 1 - Math.exp(-dt * 14);
       this.rvx[i]! += (ta - this.rvx[i]!) * k;
       this.rvy[i]! += (tb - this.rvy[i]!) * k;
       const x0 = this.rx[i]!;
