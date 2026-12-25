@@ -200,8 +200,8 @@ export interface GameRenderer extends CoreGameRenderer {
  *   Give the material's `userData.previousPositionNode` the local position one frame ago.
  * - Transparent materials with depthWrite false (mist, beams, halos) automatically keep the motion of
  *   what is behind them. This is applied in warmup(); for materials added later, call
- *   `keepBackgroundMotion(material)` from this module. A sprite that belongs to a solid thing, like a
- *   halo around a lamp, looks better with `material.userData.ownMotion = true`: it then writes its own.
+ *   `keepBackgroundMotion(material)` from this module. They cannot write motion of their own: it would be
+ *   blended like their colour.
  * - Emitters and reflectors: draw them at least 1.5 output pixels wide and scale the light down by the
  *   true area over the drawn area. Anything thinner than a sample is missed on some frames and blinks.
  * - Never toggle `light.visible` or add lights while driving: it recompiles every lit material.
