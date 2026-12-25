@@ -1,4 +1,4 @@
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type NodeBuilder } from 'three/webgpu';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, PlaneGeometry, type NodeBuilder } from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
 import type { LightInstance, TrackFrame, VehicleInfo } from '../core/types';
 import { computeHeadlights, createHeadlightState } from '../core/headlights';
@@ -7,6 +7,7 @@ import { createTrack } from '../track';
 import { carLamps, createLampSelector, createLighting } from './index';
 import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, shapeOf } from './lamps';
 import { cutoffHeight, highBeamCandela, lowBeamCandela, sideSpillCandela } from './pattern';
+import { inBlocks } from './haze';
 import { RigLight, takesLight } from './rig-light';
 import { applyHeadlights, headlights } from './shared';
 
@@ -230,5 +231,48 @@ describe('unlit materials', () => {
     // Reading anything but the lighting model would throw here.
     const context = { lightingModel: unlit, get reflectedLight() { return undefined; } };
     expect(new light._lightNode(light).setup({ context } as unknown as NodeBuilder)).toBeUndefined();
+  });
+});
+
+describe('the sheet the beams are worked out on', () => {
+  const [columns, rows] = [128, 72];
+  const plain = [...new PlaneGeometry(2, 2, columns, rows).index!.array];
+  /** Corners worked out by a card that keeps the last `memory` of them. */
+  const kept = (index: number[], memory: number): number => {
+    const last: number[] = [];
+    let n = 0;
+    for (const i of index) {
+      if (last.includes(i)) continue;
+      n++;
+      last.push(i);
+      if (last.length > memory) last.shift();
+    }
+    return n;
+  };
+  /** The same by a card that works in handfuls of at most 32 corners and 32 triangles, and keeps nothing between them. */
+  const inHandfuls = (index: number[]): number => {
+    let n = 0;
+    let hand = new Set<number>();
+    for (let t = 0, first = 0; t < index.length; t += 3) {
+      const three = index.slice(t, t + 3);
+      if (t - first >= 96 || new Set([...hand, ...three]).size > 32) {
+        hand = new Set();
+        first = t;
+      }
+      for (const i of three) if (!hand.has(i)) { hand.add(i); n++; }
+    }
+    return n;
+  };
+  const triangles = (index: number[]): string[] => Array.from({ length: index.length / 3 }, (_, i) => index.slice(i * 3, i * 3 + 3).join()).sort();
+  it('has the same triangles, listed so that few corners are worked out twice', () => {
+    const ordered = inBlocks(plain, columns, rows);
+    expect(triangles(ordered)).toEqual(triangles(plain));
+    const corners = (columns + 1) * (rows + 1);
+    for (const memory of [32, 64, 128]) {
+      expect(kept(plain, memory) / corners).toBeGreaterThan(1.9);
+      expect(kept(ordered, memory) / corners).toBeLessThan(1.2);
+    }
+    expect(inHandfuls(plain) / corners).toBeGreaterThan(2);
+    expect(inHandfuls(ordered) / corners).toBeLessThan(1.6);
   });
 });

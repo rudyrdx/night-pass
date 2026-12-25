@@ -57,6 +57,9 @@ const SLICES = [2.0, 5, 11, 24, 70] as const;
 /** Samples inside each range. Most of them where the line of sight passes the lamps, or main beam shows as blobs there. */
 const STEPS = [10, 6, 4, 3] as const;
 
+/** Squares along one side of the blocks the sheet is drawn in; see inBlocks(). */
+const BLOCK = 4;
+
 export { hazeDensity };
 
 export interface Haze {
@@ -70,6 +73,27 @@ export interface Haze {
 
 type F = Node<'float'>;
 type V3 = Node<'vec3'>;
+
+/**
+ * The triangles of a PlaneGeometry in another order: in blocks of 4 x 4 squares, two abreast, down the sheet. Each
+ * corner of the beam sheet costs 46 texture reads, and a graphics card keeps only the last few dozen it worked out, or
+ * works in handfuls of 32. A whole row has 129, so in rows nearly every corner is worked out twice.
+ */
+export function inBlocks(index: ArrayLike<number>, columns: number, rows: number): number[] {
+  const out: number[] = [];
+  for (let strip = 0; strip < columns; strip += 2 * BLOCK) {
+    for (let top = 0; top < rows; top += BLOCK) {
+      for (let left = strip; left < Math.min(columns, strip + 2 * BLOCK); left += BLOCK) {
+        for (let y = top; y < Math.min(rows, top + BLOCK); y++) {
+          for (let x = left; x < Math.min(columns, left + BLOCK); x++) {
+            for (let k = 0; k < 6; k++) out.push(index[(y * columns + x) * 6 + k]!);
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
 
 export function createHaze(lamps: readonly Lamp[]): Haze {
   const root = new Group();
@@ -162,6 +186,7 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
     additive(beamMaterial);
   }
   const sheet: BufferGeometry = new PlaneGeometry(2, 2, COLUMNS, ROWS);
+  sheet.setIndex(inBlocks(sheet.index!.array, COLUMNS, ROWS));
   // (colorNode, not fragmentNode: only the former works when the scene pass also writes velocity.)
   const beams = new Mesh(sheet, beamMaterial);
   beams.name = 'headlight haze';
