@@ -198,7 +198,8 @@ export interface GameRenderer extends CoreGameRenderer {
  * - Opaque and alpha-tested materials need nothing: velocity is written for them, instancing included.
  *   Vertices moved by a shader over time (positionNode with time in it) smear unless you say where they were:
  *   Give the material's `userData.previousPositionNode` the local position one frame ago.
- * - Transparent materials with depthWrite false (mist, beams, halos) automatically keep the motion of
+ * - Transparent materials must have depthWrite false: once the first that reads the depth behind it is drawn, the
+ *   depth buffer is read-only for the rest of the scene pass. They (mist, beams, halos) automatically keep the motion of
  *   what is behind them. This is applied in warmup(); for materials added later, call
  *   `keepBackgroundMotion(material)` from this module. They cannot write motion of their own: it would be
  *   blended like their colour.

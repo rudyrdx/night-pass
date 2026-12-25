@@ -22,7 +22,7 @@ import { takeShortcuts } from './shortcuts';
 import { Submissions } from './submissions';
 import { UniformSheets } from './uploads';
 import { JITTER, TemporalUpscaler } from './upscaler';
-import { beginMotionFrame, keepBackgroundMotion, sceneOutputs } from './velocity';
+import { beginMotionFrame, keepBackgroundMotion, leaveMotionAlone, sceneOutputs } from './velocity';
 
 export type * from './api';
 export { keepBackgroundMotion } from './velocity';
@@ -113,6 +113,7 @@ class Renderer implements GameRenderer {
     three.highPrecision = true;
     three.setClearColor(0x000000, 1);
     this.gpu = new GpuClock(three);
+    leaveMotionAlone(three);
 
     // Attachment names must match the names in the MRT. (three's pass() is not used: any node that reads
     // its textures would make it draw the scene a second time.)
@@ -498,7 +499,12 @@ class Renderer implements GameRenderer {
 
   private markTransparent(root: Object3D): void {
     root.traverse((o) => {
-      for (const m of materialsOf(o)) if (m.transparent && !m.depthWrite) keepBackgroundMotion(m);
+      for (const m of materialsOf(o)) {
+        if (!m.transparent) continue;
+        // They read the depth buffer while they are drawn into the same pass (src/lighting/behind.ts).
+        if (m.depthWrite) throw new Error(`Material "${m.name || m.type}" is see-through and writes depth. Set depthWrite = false.`);
+        keepBackgroundMotion(m);
+      }
     });
   }
 
