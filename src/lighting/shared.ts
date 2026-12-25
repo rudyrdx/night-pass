@@ -270,8 +270,11 @@ export interface LampSample {
   direction: Node<'vec3'>;
   /** Lux per channel arriving at the point on a surface facing the lamp, faded to 0 at the lamp's range. */
   lux: Node<'vec3'>;
-  /** The same without the range fade. */
+  /** The same without the range fade: the lamp's colour times `strength`. */
   unfaded: Node<'vec3'>;
+  strength: Node<'float'>;
+  /** The range fade: 1 at the lamp, 0 at its range. */
+  fade: Node<'float'>;
 }
 
 /** The curve of smoothstep() for a share that is already 0 at one edge and 1 at the other. */
@@ -303,13 +306,17 @@ export function lampSeen(toLamp: Node<'vec3'>, above: Node<'float'>, reach: Node
   const below = eased(above.negate().mul(shape.w).sub(1)).oneMinus();
   const t = d2.mul(reach).toVar();
   const window = t.mul(t).oneMinus().clamp();
-  const strength = beam.mul(below);
-  const unfaded = color.rgb.mul((level ? strength.mul(level) : strength).div(d2.add(0.1)));
+  const fade = window.mul(window).toVar();
+  const lit = beam.mul(below);
+  const strength = (level ? lit.mul(level) : lit).div(d2.add(0.1)).toVar();
+  const unfaded = color.rgb.mul(strength);
   return {
     toLamp,
     direction: toLamp.mul(closeness).toVar() as unknown as Node<'vec3'>,
-    lux: unfaded.mul(window.mul(window)) as unknown as Node<'vec3'>,
+    lux: unfaded.mul(fade) as unknown as Node<'vec3'>,
     unfaded: unfaded as unknown as Node<'vec3'>,
+    strength: strength as unknown as Node<'float'>,
+    fade: fade as unknown as Node<'float'>,
   };
 }
 

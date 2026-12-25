@@ -15,7 +15,7 @@ import { Break, Fn, If, Loop, cameraViewMatrix, normalView, positionView, positi
 import type { Quat, Vec3 } from '../core/types';
 import { MAX_LAMPS, type LampField } from './lamps';
 import {
-  candelaAlong, closenessOf, forEachLamp, headlightLuxAt, headlights, lampSeen, lampTables, type HeadlightSide, type LampRay, type LampSample, type UniformVec4Array,
+  candelaAlong, closenessOf, forEachLamp, headlightLuxAt, headlights, lampSeen, lampTables, type HeadlightSide, type LampRay, type UniformVec4Array,
 } from './shared';
 
 /** Lamps whose mirror image may lie on the wet road in front of the car. */
@@ -23,7 +23,7 @@ export const MAX_REFLECTED = 8;
 
 const eight = (): UniformVec4Array => uniformArray(Array.from({ length: MAX_REFLECTED }, () => new Vector4()), 'vec4').setGroup(renderGroup) as unknown as UniformVec4Array;
 
-/** Internal: filled by the module's update(). x = lamp index, y = weight, z = 1 for a slot in use. */
+/** Internal: filled by the module's update(). x = lamp index, y = weight, z = 1 for a slot in use, w = the sum of its colour's channels. */
 export const reflected = {
   slots: eight(),
   count: uniform(0, 'int').setGroup(renderGroup),
@@ -85,6 +85,7 @@ export function placeReflected(field: LampField, camera: Camera): void {
     const b = (MAX_LAMPS + i) * 4;
     const lit = lampTables.blink.value.getComponent(lamp.blink);
     reflected.color.array[k]!.set(data[b]! * lit, data[b + 1]! * lit, data[b + 2]! * lit, data[b + 3]!);
+    slot.w = (data[b]! + data[b + 1]! + data[b + 2]!) * lit;
     reflected.shape.array[k]!.fromArray(data, (MAX_LAMPS * 2 + i) * 4);
   }
 }
@@ -159,8 +160,8 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
       headlamp('left');
       headlamp('right');
 
-      // Any channel: a pure red or blue sign has next to no green.
-      const reaches = (lamp: LampSample): Node<'bool'> => lamp.lux.x.add(lamp.lux.y).add(lamp.lux.z).greaterThan(3e-4) as unknown as Node<'bool'>;
+      /** Lux, all channels together: a pure red or blue sign has next to no green. */
+      const LEAST = 3e-4;
 
       // Mirror images. A lamp 150 m away lights nothing here, but the wet road
       // still reflects it as a long streak: the part of its light that the
@@ -179,10 +180,12 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
             // Worked out in the camera's frame, which is what the lighting model asks for.
             const place = reflected.place.element(i).toVar() as unknown as Node<'vec4'>;
             const toLamp = place.xyz.sub(positionView).toVar() as unknown as V3;
-            const lamp = lampSeen(toLamp, toLamp.dot(reflected.up) as unknown as Node<'float'>, place.w, reflected.color.element(i), reflected.shape.element(i));
-            const here = reaches(lamp).toVar() as unknown as Node<'bool'>;
-            const near = lamp.lux.mul(here.toFloat()) as unknown as V3;
-            addSeen(lamp.direction, lamp.unfaded.sub(lamp.lux).mul(slot.y).add(near) as unknown as V3, { directDiffuse: unused, directSpecular: specular });
+            const color = reflected.color.element(i).toVar() as unknown as Node<'vec4'>;
+            const lamp = lampSeen(toLamp, toLamp.dot(reflected.up) as unknown as Node<'float'>, place.w, color, reflected.shape.element(i));
+            const here = slot.w.mul(lamp.strength).mul(lamp.fade).greaterThan(LEAST).toVar() as unknown as Node<'bool'>;
+            // Its share as a light, if it reaches this far, and of the rest its weight as a mirror image.
+            const share = slot.y.mul(lamp.fade.oneMinus()).add(here.toFloat().mul(lamp.fade));
+            addSeen(lamp.direction, color.rgb.mul(lamp.strength.mul(share)) as unknown as V3, { directDiffuse: unused, directSpecular: specular });
             If(here, () => {
               addSeen(lamp.direction, lamp.lux, { directDiffuse: diffuse, directSpecular: unused });
             });
@@ -193,7 +196,7 @@ class RigLightNode extends AnalyticLightNode<RigLight> {
       const done = (index: Node<'float'>): Node<'bool'> =>
         flat.and(reflected.first.equal(vec4(index)).any().or(reflected.second.equal(vec4(index)).any())) as unknown as Node<'bool'>;
       forEachLamp(p, (lamp) => {
-        If(reaches(lamp), () => {
+        If(lamp.lux.x.add(lamp.lux.y).add(lamp.lux.z).greaterThan(LEAST), () => {
           add(lamp.direction, lamp.lux, both);
         });
       }, done);

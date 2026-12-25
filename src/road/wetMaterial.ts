@@ -135,7 +135,7 @@ class WetLightingModel extends LightingModel {
    * What every lamp needs to know of this pixel and none of them changes. A road in the city is lit by a dozen lamps a
    * pixel, in loops, and the shader compiler does not move this out of them.
    */
-  private pixel: { nv: N; wide: Lobe; sharp: Lobe; outOfWater: N } | null = null;
+  private pixel: { squarely: N; nv: N; wide: Lobe; sharp: Lobe; outOfWater: N } | null = null;
 
   constructor(private readonly mirror: MirrorSource | null) {
     super();
@@ -144,19 +144,20 @@ class WetLightingModel extends LightingModel {
   override start(builder: N): void {
     const V = positionViewDirection as N;
     const nvm = surf.solidNormal.dot(V).clamp(0.002, 1).toVar();
-    const nv = (normalView as N).dot(V).clamp(0.004, 1).toVar();
+    const squarely = (normalView as N).dot(V).toVar();
+    const nv = squarely.clamp(0.004, 1).toVar();
     this.pixel = {
-      nv, wide: lobe(surf.alphaWide, float(1).sub(surf.sharpness), nv), sharp: lobe(surf.alphaSharp, surf.sharpness, nv),
+      squarely, nv, wide: lobe(surf.alphaWide, float(1).sub(surf.sharpness), nv), sharp: lobe(surf.alphaSharp, surf.sharpness, nv),
       outOfWater: float(1).sub(surf.submerged.mul(schlick(0.02, nvm))).toVar(),
     };
     super.start(builder);
   }
 
   override direct({ lightDirection, lightColor, reflectedLight }: N): void {
-    const { nv, wide, sharp, outOfWater } = this.pixel!;
+    const { squarely, nv, wide, sharp, outOfWater } = this.pixel!;
     const L = vec3(lightDirection).toVar() as N;
     const V = positionViewDirection as N;
-    const H = L.add(V).normalize().toVar();
+    const towards = L.dot(V).toVar();
 
     // --- light that enters the stone and comes back out
     const x = surf.solidNormal.dot(L).toVar();
@@ -164,7 +165,7 @@ class WetLightingModel extends LightingModel {
     const facing = x.add(x.mul(x).add(surf.slopeVar.mul(0.05)).sqrt()).mul(0.5).toVar();
     const nlm = x.clamp(0.002, 1).toVar();
     // Only for a lamp close to the line of sight, i.e. the car's own.
-    const lv = L.dot(V).clamp();
+    const lv = towards.clamp();
     const lv2 = lv.mul(lv);
     const lv4 = lv2.mul(lv2);
     const back = lv4.mul(lv4).mul(smoothstep(-0.02, 0.03, x));
@@ -175,9 +176,13 @@ class WetLightingModel extends LightingModel {
     reflectedLight.directDiffuse.addAssign(vec3(lightColor).mul(body));
 
     // --- light that bounces off the top
-    const nl = (normalView as N).dot(L).clamp().toVar();
-    const nh = (normalView as N).dot(H).clamp().toVar();
-    const vh = V.dot(H).clamp();
+    const facingLamp = (normalView as N).dot(L).toVar();
+    const nl = facingLamp.clamp().toVar();
+    // The vector halfway between the two, H = (L + V) / |L + V|, is only asked for its products with them and with the
+    // normal, and those follow from L . V: |L + V|^2 = 2 + 2 L . V.
+    const half = towards.mul(2).add(2).max(1e-6).inverseSqrt().toVar();
+    const nh = facingLamp.add(squarely).mul(half).clamp().toVar();
+    const vh = towards.add(1).mul(half).clamp();
     // Both lobes over one division: a / x + b / y = (a y + b x) / (x y).
     const nh2 = nh.mul(nh).toVar();
     const wideBelow = below(wide, nh2, nl, nv), sharpBelow = below(sharp, nh2, nl, nv);
