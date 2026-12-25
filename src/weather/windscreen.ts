@@ -1,7 +1,7 @@
 /**
  * Looking through wet glass: turns the water map into refraction, dark rims,
  * sparkle and wiper smear. One full-screen pass (the overlay node) plus a
- * quarter-size copy of what is outside the car, with mip levels, which the drops
+ * half-size copy of what is outside the car, with mip levels, which the drops
  * sample: a drop squeezes a third of the view into a few pixels, so reading the
  * full-size image would only pick random pixels and flicker.
  *
@@ -96,11 +96,12 @@ const BLUR_V = 1.4 / ATLAS_HEIGHT;
 /** Brightest value kept in the copy, cd/m2: about 40 times what clips the camera, enough to light a drop. */
 const LAMP_LIMIT = 200;
 /**
- * Sizes of the copy: level 1 is a quarter of the picture, every level after it half the one before. Nothing reads a
- * finer one, so level 1 is the first that is drawn. The droplet interior uses the coarsest; discs, streaks and film
- * lie between.
+ * The droplet interior uses the coarsest view. Discs, streaks and film use levels below it, never the finest.
+ *
+ * The finest is drawn all the same, in the way it always was: its pixels ask the depth picture for places that lie, at
+ * a scale of 1 (High), exactly on the line between two texels. Which of the two they get hangs on the last bit of the
+ * place, so the cabin's edge in the copy moves with any other way of working it out.
  */
-const FINEST_LEVEL = 1;
 const INSIDE_LEVEL = 4;
 
 /** Owns the small passes that must run before the full-screen one. */
@@ -113,8 +114,6 @@ class GlassPassNode extends NodeBase {
   readonly glare: Glare;
   private material: NodeMaterial | null = null;
   private readonly result: Node<'vec4'>;
-  /** Half the size of the picture, pixels. The copy averages over points this far apart. */
-  private readonly half = uniform(new Vector2(960, 540)).setGroup(renderGroup);
   /** The copy holds a picture, and what draws it has been compiled. */
   private drawn = false;
 
@@ -127,7 +126,7 @@ class GlassPassNode extends NodeBase {
   ) {
     super('vec4');
     this.updateBeforeType = NodeUpdateType.FRAME;
-    this.outside = new RenderTarget(480, 270, { depthBuffer: false, type: HalfFloatType });
+    this.outside = new RenderTarget(960, 540, { depthBuffer: false, type: HalfFloatType });
     const t = this.outside.texture;
     t.name = 'outside the car';
     t.generateMipmaps = true;
@@ -145,11 +144,11 @@ class GlassPassNode extends NodeBase {
     const renderer = frame.renderer!;
     saved = RendererUtils.resetRendererState(renderer, saved as never);
     renderer.getDrawingBufferSize(size);
-    const { value: half } = this.half;
-    half.set(Math.max(2, size.x >> 1), Math.max(2, size.y >> 1));
-    if (this.outside.width !== half.x >> 1 || this.outside.height !== half.y >> 1) this.drawn = false;
-    this.outside.setSize(half.x >> 1, half.y >> 1);
-    limitMipLevels(this.outside, INSIDE_LEVEL - FINEST_LEVEL);
+    const width = Math.max(2, size.x >> 1);
+    const height = Math.max(2, size.y >> 1);
+    if (this.outside.width !== width || this.outside.height !== height) this.drawn = false;
+    this.outside.setSize(width, height);
+    limitMipLevels(this.outside, INSIDE_LEVEL);
     this.water.render(renderer as never, quad.camera);
     const behindGlass = (this.outsideCar as unknown as { value: number }).value < 0.5;
     // From the bumper only a drop on the lens shows this view. It is drawn once in any case, so that it is ready.
@@ -179,24 +178,13 @@ class GlassPassNode extends NodeBase {
     m.name = 'outside the car';
     m.fog = false;
     m.fragmentNode = Fn(() => {
-      // The four points of a half-size picture round this one, weighted as a card blends between pixels.
-      const place = uv().mul(this.half).sub(0.5).toVar();
-      const first = place.floor().toVar();
-      const share = place.sub(first).toVar();
-      const sum = vec4(0).toVar();
-      for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
-        const at = first.add(vec2(i, j)).clamp(vec2(0), this.half.sub(1)).add(0.5).div(this.half).toVar();
-        const { t } = glass.ray(at);
-        // What the cabin hides counts as nothing.
-        If(viewDistance(at).greaterThan(t).or(this.outsideCar.greaterThan(0.5)), () => {
-          // Tame lamps so that one pixel does not rule a whole mip level, but keep their colour.
-          const c = color.sample(at).rgb.toVar();
-          const peak = c.r.max(c.g).max(c.b);
-          const weight = (i ? share.x : share.x.oneMinus()).mul(j ? share.y : share.y.oneMinus());
-          sum.addAssign(vec4(c.mul(float(LAMP_LIMIT).div(peak.max(LAMP_LIMIT))), 1).mul(weight));
-        });
-      }
-      return sum;
+      const at = uv();
+      const { t } = glass.ray(at);
+      const mask = viewDistance(at).greaterThan(t).select(float(1), float(0)).max(this.outsideCar);
+      // Tame lamps so that one pixel does not rule a whole mip level, but keep their colour.
+      const c = color.sample(at).rgb.toVar();
+      const peak = c.r.max(c.g).max(c.b);
+      return vec4(c.mul(float(LAMP_LIMIT).div(peak.max(LAMP_LIMIT))).mul(mask), mask);
     })();
     this.material = m;
     return this.result;
@@ -273,9 +261,9 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
 
     /** What is straight behind the glass at this pixel. Set at the start of the pass. */
     let behind = vec3(0) as unknown as Node<'vec3'>;
-    /** The copy of the view: light, and the share of it that is outside the car. `level`: 0 = half the size of the picture, see FINEST_LEVEL. */
+    /** The copy of the view: light, and the share of it that is outside the car. `level`: 0 = half the size of the picture. */
     const copy = (at: Node<'vec2'>, level: number): Node<'vec4'> =>
-      outside.sample(at.clamp(0.002, 0.998)).level(float(level - FINEST_LEVEL)) as unknown as Node<'vec4'>;
+      outside.sample(at.clamp(0.002, 0.998)).level(float(level)) as unknown as Node<'vec4'>;
     /**
      * Light from reads of the copy added up, `weight` in all. Where they are covered by the cabin, use what is
      * straight behind the glass instead: glass near a pillar is as clear as glass anywhere else.
@@ -290,7 +278,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
       const sum = vec4(0).toVar();
       let total = 0;
       // Each tap covers its share of the disc: pick the mip level whose texel has that size (540 texels high).
-      const level = Math.max(FINEST_LEVEL, Math.log2((radius * 540 * 1.77) / Math.sqrt(taps)));
+      const level = Math.max(0, Math.log2((radius * 540 * 1.77) / Math.sqrt(taps)));
       for (let i = 0; i < taps; i++) {
         const r = Math.sqrt((i + 0.5) / taps);
         const turn = i * 2.39996;
