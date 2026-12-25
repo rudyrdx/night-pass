@@ -117,12 +117,15 @@ class GlassPassNode extends NodeBase {
   private readonly result: Node<'vec4'>;
   /** Half the size of the picture, pixels. The copy averages over points this far apart. */
   private readonly half = uniform(new Vector2(960, 540)).setGroup(renderGroup);
+  /** The copy holds a picture, and what draws it has been compiled. */
+  private drawn = false;
 
   constructor(
     private readonly inputs: OverlayInputs,
     private readonly glass: Glass,
     private readonly water: GlassWater,
     private readonly outsideCar: Node<'float'>,
+    private readonly lens: LensWater,
   ) {
     super('vec4');
     this.updateBeforeType = NodeUpdateType.FRAME;
@@ -146,16 +149,22 @@ class GlassPassNode extends NodeBase {
     renderer.getDrawingBufferSize(size);
     const { value: half } = this.half;
     half.set(Math.max(2, size.x >> 1), Math.max(2, size.y >> 1));
+    if (this.outside.width !== half.x >> 1 || this.outside.height !== half.y >> 1) this.drawn = false;
     this.outside.setSize(half.x >> 1, half.y >> 1);
     limitMipLevels(this.outside, INSIDE_LEVEL - FINEST_LEVEL);
     this.water.render(renderer as never, quad.camera);
-    renderer.autoClear = true;
-    renderer.setRenderTarget(this.outside);
-    quad.material = this.material!;
-    quad.name = 'outside the car';
-    quad.render(renderer as never);
+    const behindGlass = (this.outsideCar as unknown as { value: number }).value < 0.5;
+    // From the bumper only a drop on the lens shows this view. It is drawn once in any case, so that it is ready.
+    if (behindGlass || this.lens.wet || !this.drawn) {
+      renderer.autoClear = true;
+      renderer.setRenderTarget(this.outside);
+      quad.material = this.material!;
+      quad.name = 'outside the car';
+      quad.render(renderer as never);
+      this.drawn = true;
+    }
     // Outside the car there is no windscreen for the light to fall on.
-    if ((this.outsideCar as unknown as { value: number }).value < 0.5) this.glare.render(renderer as never, quad);
+    if (behindGlass) this.glare.render(renderer as never, quad);
     RendererUtils.restoreRendererState(renderer, saved as never);
     return undefined;
   }
@@ -190,6 +199,7 @@ class GlassPassNode extends NodeBase {
       return sum;
     })();
     m.needsUpdate = true;
+    this.drawn = false;
     this.material = m;
     return this.result;
   }
@@ -229,7 +239,7 @@ export function createWindscreen(glass: Glass, water: GlassWater, lens: LensWate
   const passes = new Set<GlassPassNode>();
 
   const overlay: OverlayBuilder = ({ onDispose, ...inputs }) => {
-    const pass = new GlassPassNode(inputs, glass, water, outsideCar);
+    const pass = new GlassPassNode(inputs, glass, water, outsideCar, lens);
     passes.add(pass);
     onDispose?.(() => {
       if (passes.delete(pass)) pass.dispose();
