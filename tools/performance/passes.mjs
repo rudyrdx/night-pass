@@ -49,7 +49,10 @@ export function installPasses() {
   /** Waits for the card without timing anything. */
   T.idle = () => device.queue.onSubmittedWorkDone();
 
-  /** Collects the times of the frame just drawn: [{ stage, name, width, height, mip, from, ms }], times in ms from the first pass on. */
+  /**
+   * Collects the times of the frame just drawn: { start, end, passes: [{ stage, name, width, height, mip, from, ms }] }, all
+   * in ms, `from` counted from `start`.
+   */
   T.read = async () => {
     const mine = rows;
     rows = null;
@@ -65,7 +68,9 @@ export function installPasses() {
     free.push(buffer);
     // In the order in which the card did them: a pass can be opened before the ones it needs are sent off.
     const first = t.reduce((least, x, i) => (i % 2 === 0 && x < least ? x : least), t[0]);
-    return mine.map((row, i) => ({ ...row, from: Number(t[2 * i] - first) / 1e6, ms: Number(t[2 * i + 1] - t[2 * i]) / 1e6 })).sort((a, b) => a.from - b.from);
+    const passes = mine.map((row, i) => ({ ...row, from: Number(t[2 * i] - first) / 1e6, ms: Number(t[2 * i + 1] - t[2 * i]) / 1e6 })).sort((a, b) => a.from - b.from);
+    const start = Number(first) / 1e6;
+    return { start, end: start + Math.max(...passes.map((p) => p.from + p.ms)), passes };
   };
 
   /** Called once, when the game has started. */

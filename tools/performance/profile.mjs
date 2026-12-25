@@ -10,7 +10,8 @@
 //          --query "a=1"               for the page's address
 import fs from 'node:fs';
 import path from 'node:path';
-import { cardState, clocks, drive, MAPS, median, openBuild, options, parseCase, quantile, quietWindow } from './stand.mjs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { cardState, clocks, drive, MAPS, median, openBuild, options, parseCase, quantile, quietWindow, steady } from './stand.mjs';
 
 /** Where the drive is looked at: seconds into it, and frames drawn at each place. */
 export const PLACES = [4, 11, 18, 25, 32, 39];
@@ -27,14 +28,27 @@ export const FREE = ['--disable-frame-rate-limit', '--disable-gpu-vsync'];
  */
 export const nameOf = (p) => `${p.stage} / ${p.name.replace(/ [AB]( \d+)?$/, '')}${p.mip ? ' (smaller levels)' : ''}`;
 
-/** { pass name: ms } of one frame, with `total`: from the first pass's start to the last one's end. */
+/** [name, pass] of each. A target drawn into again later is a pass of its own: the see-through half of the scene, the rain. */
+export function named(passes) {
+  const seen = new Set();
+  return passes.map((p) => {
+    const name = nameOf(p), again = !p.mip && seen.has(name);
+    seen.add(name);
+    return [again ? name + ', second pass' : name, p];
+  });
+}
+
+/**
+ * { pass name: ms } of one frame, with `total`: from the end of the last frame to the end of this one. Copies, uploads and
+ * waiting for an earlier pass belong to no pass but are part of it: `before the first pass` and `between the passes`.
+ */
 export function byPass(frame) {
   const out = {};
-  for (const p of frame.passes) out[nameOf(p)] = (out[nameOf(p)] ?? 0) + p.ms;
-  const last = frame.passes.at(-1);
-  out.total = last.from + last.ms;
-  // Copies, uploads and waiting: part of the frame, but of no pass.
-  out['between the passes'] = out.total - frame.passes.reduce((sum, p) => sum + p.ms, 0);
+  for (const [name, p] of named(frame.passes)) out[name] = (out[name] ?? 0) + p.ms;
+  const inside = Math.max(...frame.passes.map((p) => p.from + p.ms));
+  out['before the first pass'] = frame.lead ?? 0;
+  out['between the passes'] = inside - frame.passes.reduce((sum, p) => sum + p.ms, 0);
+  out.total = inside + out['before the first pass'];
   return out;
 }
 
@@ -42,7 +56,7 @@ export function summary(frames) {
   const table = frames.map(byPass);
   const names = [...new Set(table.flatMap(Object.keys))];
   const sizes = {};
-  for (const p of frames.flatMap((f) => f.passes)) sizes[nameOf(p)] ??= `${p.width}x${p.height}`;
+  for (const [name, p] of frames.flatMap((f) => named(f.passes))) sizes[name] ??= `${p.width}x${p.height}`;
   const passes = names.map((name) => {
     const ms = table.map((row) => row[name] ?? 0);
     const mean = ms.reduce((a, b) => a + b, 0) / ms.length;
@@ -62,25 +76,27 @@ export function intervals(rows) {
     render: median(rows.map((r) => r[3])), sim: median(rows.map((r) => r[4])), slow };
 }
 
+/** Frames at each place of the drive: [{ t0, t1, frames }]. */
 export async function look(page, tape, mount) {
-  const frames = [];
+  const places = [];
   await page.evaluate(([t, s, m]) => window.__drive.seek(t, s, m), [tape, PLACES[0] * 120 - 2 * LEAD, mount]);
   let at = PLACES[0] * 120 - 2 * LEAD;
   for (const second of PLACES) {
     const start = second * 120 - 2 * LEAD;
     await page.evaluate((n) => window.__drive.skip(n), start - at);
+    const t0 = Date.now();
     const drawn = await page.evaluate((n) => window.__drive.frames(n), LEAD + FRAMES);
-    frames.push(...drawn.slice(LEAD).map((f) => ({ place: second, ...f })));
+    places.push({ t0, t1: Date.now(), frames: drawn.slice(LEAD).map((f) => ({ place: second, ...f })) });
     at = start + 2 * (LEAD + FRAMES);
   }
-  return frames;
+  return places;
 }
 
 const f = (n, digits = 3) => (Number.isFinite(n) ? n.toFixed(digits) : '-');
 
 export function print(result) {
   const { map, quality, size, internal, mount, gpu, real, card } = result;
-  console.log(`\n${map}  ${quality} ${size} (inside ${internal})  ${mount}   card ${card?.clockLow}-${card?.clockHigh} MHz ${card?.states} ${card?.tempC} C`);
+  console.log(`\n${map}  ${quality} ${size} (inside ${internal})  ${mount}   card ${card?.clockLow}-${card?.clockHigh} MHz ${card?.states} ${card?.tempC} C${result.left ? `; ${result.left} places left out because the clocks moved` : ''}`);
   console.log('  ' + 'pass'.padEnd(52) + 'size'.padEnd(12) + 'median'.padStart(8) + 'mean'.padStart(8) + 'p95'.padStart(8) + 'in frames'.padStart(11));
   for (const p of gpu.passes) console.log('  ' + p.name.padEnd(52) + p.size.padEnd(12) + f(p.median).padStart(8) + f(p.mean).padStart(8) + f(p.p95).padStart(8) + `${(100 * p.inFrames).toFixed(0)}%`.padStart(11));
   const c = gpu.processor;
@@ -106,9 +122,11 @@ async function main() {
           for (const mount of o.mounts.split(',')) {
             await game.page.evaluate(([t, m]) => { window.__drive.seek(t, 480, m); return window.__drive.frames(60, false); }, [tape, mount]);
             const from = Date.now();
-            const frames = await look(game.page, tape, mount);
+            const places = await look(game.page, tape, mount);
             const end = await game.page.evaluate(() => window.__drive.where());
-            const result = { map, quality, size, clock, internal: game.info.internal.join('x'), mount, end, gpu: summary(frames), card: cardState(card, from) };
+            await sleep(1600); // the last reading of the clocks
+            const { kept, left } = steady(card.card, places), frames = kept.flatMap((p) => p.frames);
+            const result = { map, quality, size, clock, internal: game.info.internal.join('x'), mount, end, left, gpu: summary(frames), card: cardState({ card: card.card.filter((x) => kept.some((p) => x.t >= p.t0 && x.t <= p.t1)) }, from) };
             if (Number(o.seconds) > 0) {
               const real = await game.page.evaluate(([t, a, b, m]) => window.__drive.realtime(t, a, b, m), [tape, 480, 480 + 120 * Number(o.seconds), mount]);
               result.real = { ...intervals(real.rows), dropped: real.dropped, hidden: real.hidden };

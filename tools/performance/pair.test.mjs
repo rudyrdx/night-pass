@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { difference } from './frames.mjs';
 import { compareBlocks, spread } from './pair.mjs';
 import { byPass, intervals, nameOf } from './profile.mjs';
+import { steady, untilTurn } from './stand.mjs';
 
 const pass = (stage, name, from, ms, mip = 0) => ({ stage, name, from, ms, mip, width: 1, height: 1 });
 /** A frame whose scene costs `scene` ms and whose blur costs `blur`. */
@@ -47,9 +48,14 @@ describe('the numbers of one frame', () => {
     expect(nameOf(pass('effects', 'post / light 1/4', 0, 1, 2))).toBe('effects / post / light 1/4 (smaller levels)');
   });
 
-  it('takes the whole frame from the first pass to the end of the last', () => {
-    const f = { passes: [pass('scene', 'output', 0, 5), pass('finish', 'canvas', 6, 1)] };
-    expect(byPass(f)).toEqual({ 'scene / output': 5, 'finish / canvas': 1, total: 7, 'between the passes': 1 });
+  it('keeps the see-through half of the scene apart from the solid one', () => {
+    const f = { passes: [pass('scene', 'output', 0, 5), pass('scene', 'output', 5, 2), pass('effects', 'light', 7, 1, 1), pass('effects', 'light', 8, 1, 2)] };
+    expect(byPass(f)).toMatchObject({ 'scene / output': 5, 'scene / output, second pass': 2, 'effects / light (smaller levels)': 2 });
+  });
+
+  it('takes the whole frame from the end of the last one to its own end', () => {
+    const f = { lead: 0.5, passes: [pass('scene', 'output', 0, 5), pass('finish', 'canvas', 6, 1)] };
+    expect(byPass(f)).toEqual({ 'scene / output': 5, 'finish / canvas': 1, total: 7.5, 'between the passes': 1, 'before the first pass': 0.5 });
   });
 
   it('reads intervals from the times at which frames were drawn', () => {
@@ -61,4 +67,21 @@ describe('the numbers of one frame', () => {
 it('says how far two pictures are apart', () => {
   expect(difference(Buffer.from([1, 2, 3, 4]), Buffer.from([1, 2, 3, 4]))).toEqual({ channels: 0, share: 0, most: 0, mean: 0 });
   expect(difference(Buffer.from([1, 2, 3, 4]), Buffer.from([1, 5, 3, 3]))).toEqual({ channels: 2, share: 0.5, most: 3, mean: 1 });
+});
+
+it('leaves out what ran while the clocks moved, or at another clock', () => {
+  const card = Array.from({ length: 20 }, (_, i) => ({ t: i * 1000, clock: i > 12 ? 1506 : 708, memClock: i > 12 ? 3802 : 810 }));
+  const pieces = [1, 3, 5, 7, 11, 16].map((s) => ({ t0: s * 1000, t1: s * 1000 + 800 }));
+  const { kept, left } = steady(card, pieces);
+  expect(kept.map((p) => p.t0 / 1000)).toEqual([1, 3, 5, 7]);
+  expect(left).toBe(2);
+});
+
+it('waits for its turn of the hour', () => {
+  const at = (text) => new Date(`2026-12-25T${text}`);
+  expect(untilTurn('30-55', at('06:30:00'))).toBe(0);
+  expect(untilTurn('30-55', at('06:54:59'))).toBe(0);
+  expect(untilTurn('30-55', at('06:55:00'))).toBe(35);
+  expect(untilTurn('30-55', at('07:10:30'))).toBe(19.5);
+  expect(untilTurn(undefined, at('07:10:30'))).toBe(0);
 });

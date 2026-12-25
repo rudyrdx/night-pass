@@ -96,7 +96,6 @@ async function main() {
   const o = options(process.argv.slice(2), { a: '', b: '', maps: MAPS.join(), sizes: 'low:1280x720,medium:1280x720', mounts: MOUNTS.join(), run: '16', settings: '', drives: '', query: '', out: '', json: '', wait: '10' });
   const results = [];
   const verdicts = new Set();
-  // Speed does not matter here, so a busier machine will do. The card still has to be free.
   await quietWindow('picture comparison', async (browser) => {
     for (const map of o.maps.split(',')) {
       const tape = await drive(o.drives || path.join(o.a, '..'), map, browser, o.a);
@@ -118,7 +117,7 @@ async function main() {
         }
       }
     }
-  }, { minutes: Number(o.wait), cpu: 70 });
+  }, { minutes: Number(o.wait), timing: false });
   const verdict = ['different', 'as equal as the build is to itself', 'identical'].find((v) => verdicts.has(v));
   if (o.json) fs.writeFileSync(o.json, JSON.stringify({ a: o.a, b: o.b, taken: new Date().toISOString(), verdict, results }, null, 1));
   console.log('THE PICTURE: ' + verdict);

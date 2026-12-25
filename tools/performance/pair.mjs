@@ -11,8 +11,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { byPass, FLAGS, FREE, LEAD, nameOf, PLACES } from './profile.mjs';
-import { cardState, clocks, drive, MAPS, median, openBuild, options, parseCase, quietWindow } from './stand.mjs';
+import { byPass, FLAGS, FREE, LEAD, named, PLACES } from './profile.mjs';
+import { cardState, clocks, drive, MAPS, median, openBuild, options, parseCase, quietWindow, steady } from './stand.mjs';
 
 const BLOCKS = 6, BLOCK = 12; // blocks at each place, frames in each
 
@@ -33,8 +33,8 @@ export function costs(frame) {
   for (const [name, ms] of Object.entries(passes)) if (name !== 'total') out['card: ' + name] = ms;
   // Copies, uploads and waiting for an earlier pass to be readable belong to no pass. They are part of the frame all the same.
   let end = 0;
-  for (const p of frame.passes) {
-    out['card: before ' + nameOf(p)] = (out['card: before ' + nameOf(p)] ?? 0) + p.from - end;
+  for (const [name, p] of named(frame.passes)) {
+    out['card: before ' + name] = (out['card: before ' + name] ?? 0) + p.from - end;
     end = p.from + p.ms;
   }
   out['processor: whole frame'] = frame.cpu;
@@ -80,11 +80,11 @@ export async function duel(pages, tape, mount, rounds, soak = false) {
       const start = place * 120 - 2 * LEAD;
       for (const page of pages) await page.evaluate(([n, lead]) => { window.__drive.skip(n); return window.__drive.frames(lead, false); }, [start - at, LEAD]);
       for (let k = 0; k < BLOCKS; k++, turn++) {
-        const order = turn % 2 ? [1, 0] : [0, 1], drawn = [];
+        const order = turn % 2 ? [1, 0] : [0, 1], drawn = [], t0 = Date.now();
         // The first two frames after the other build's turn are drawn but not counted: caches and clocks settle.
         for (const side of order) drawn[side] = (await pages[side].evaluate((n) => window.__drive.frames(n), BLOCK)).slice(2);
         assert.deepEqual(drawn[0].map((f) => f.step), drawn[1].map((f) => f.step));
-        blocks.push({ round, place, a: drawn[0], b: drawn[1] });
+        blocks.push({ round, place, k, t0, t1: Date.now(), a: drawn[0], b: drawn[1] });
       }
       const [x, y] = await Promise.all(pages.map((page) => page.evaluate(() => window.__drive.where())));
       assert.equal(x.hash, y.hash, 'the two builds drive differently');
@@ -96,18 +96,19 @@ export async function duel(pages, tape, mount, rounds, soak = false) {
 
 /** How far A is from itself between two rounds: what this stand cannot tell from nothing. */
 export function selfNoise(blocks) {
-  const of = (round) => blocks.filter((b) => b.round === round).map((b) => b.a);
-  const [x, y] = [of(0), of(1)];
-  if (!y.length) return null;
-  return compareBlocks(x.map((a, i) => ({ a, b: y[i], load: 0 })));
+  const twins = blocks.filter((b) => b.round === 0).flatMap((x) => {
+    const y = blocks.find((b) => b.round === 1 && b.load === x.load && b.place === x.place && b.k === x.k);
+    return y ? [{ a: x.a, b: y.a, load: x.load }] : [];
+  });
+  return twins.length ? compareBlocks(twins) : null;
 }
 
 const f = (n, digits = 3) => (n > 0 ? '+' : '') + n.toFixed(digits);
 
-export function print({ map, quality, size, mount, rows, noise, card }, all) {
-  console.log(`\n${map}  ${quality} ${size}  ${mount}   card ${card?.clockLow}-${card?.clockHigh} MHz ${card?.states}, ${card?.tempC} C`);
+export function print({ map, quality, size, mount, rows, noise, card, left }, all) {
+  console.log(`\n${map}  ${quality} ${size}  ${mount}   card ${card?.clockLow}-${card?.clockHigh} MHz ${card?.states}, ${card?.tempC} C${left ? `; ${left} blocks left out because the clocks moved` : ''}`);
   console.log('  ' + ''.padEnd(58) + 'A'.padStart(8) + 'B'.padStart(9) + 'B - A'.padStart(9) + '95% range'.padStart(19) + '  %'.padStart(8) + '  B lower in   A against itself');
-  const shown = rows.filter((r) => all || /whole frame|all of it|between the passes|draw call|rest/.test(r.name) || r.verdict !== 'no measurable difference');
+  const shown = rows.filter((r) => all || /whole frame|all of it|between the passes|before the first pass|draw call|rest/.test(r.name) || r.verdict !== 'no measurable difference');
   for (const r of shown) {
     const self = noise?.find((n) => n.name === r.name);
     console.log('  ' + r.name.padEnd(58) + r.before.toFixed(3).padStart(8) + r.after.toFixed(3).padStart(9) + f(r.middle).padStart(9) +
@@ -141,7 +142,8 @@ async function main() {
             }
           }
           for (const [i, mount] of mounts.entries()) {
-            const result = { map, quality, size, clock, mount, rows: compareBlocks(blocks[i]), noise: selfNoise(blocks[i]), card: cardState(card, from), errors };
+            const { kept, left } = steady(card.card, blocks[i]);
+            const result = { map, quality, size, clock, mount, left, rows: compareBlocks(kept), noise: selfNoise(kept), card: cardState({ card: card.card.filter((x) => kept.some((b) => x.t >= b.t0 && x.t <= b.t1)) }, from), errors };
             results.push(result);
             print(result, o.all);
           }

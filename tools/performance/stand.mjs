@@ -22,17 +22,28 @@ export const STEPS = 5400; // 45 s at 120 steps a second
 // A quiet machine
 // ---------------------------------------------------------------------------
 
+/** Minutes until the next turn; 0 inside one. NP_BENCH_TURN='30-55': a run may begin in these minutes of every hour. */
+export function untilTurn(turn = process.env.NP_BENCH_TURN, now = new Date()) {
+  if (!turn) return 0;
+  const [from, to] = turn.split('-').map(Number), at = now.getMinutes() + now.getSeconds() / 60;
+  assert(from >= 0 && from < to && to <= 60, 'NP_BENCH_TURN looks like 30-55');
+  return at >= from && at < to ? 0 : (from - at + 60) % 60;
+}
+
 /**
  * Asks other work to pause (NP_BENCH_WANTED names the file that says so), waits until the machine is quiet as
  * load.mjs defines it and nobody else uses the graphics card, takes the measurement lock, runs `measure`, and
  * tidies up. Throws when the machine does not get quiet in `minutes`: somebody is using it.
+ *
+ * With `timing: false`, for runs whose result does not depend on how busy the machine is, nobody is asked to pause and
+ * the processor may be as busy as it likes. The lock is taken all the same: one browser at a time.
  */
-export async function quietWindow(what, measure, { minutes = 10, cpu = 30, gpu = 10, chromeArgs = [] } = {}) {
-  const sign = process.env.NP_BENCH_WANTED;
-  const until = Date.now() + minutes * 60000;
+export async function quietWindow(what, measure, { minutes = 10, timing = true, cpu = timing ? 30 : 101, gpu = timing ? 10 : 50, chromeArgs = [] } = {}) {
+  const sign = timing ? process.env.NP_BENCH_WANTED : null;
+  let until = Date.now() + minutes * 60000;
   const say = (text) => console.log(new Date().toTimeString().slice(0, 8), text);
   let release = null, chrome = null, card = null;
-  if (sign) fs.writeFileSync(sign, `${process.pid} ${what}\n`);
+  const ask = () => { if (sign) fs.writeFileSync(sign, `${process.pid} ${what}\n`); };
   // Only our own: by the time this process ends, the next one may have put up its sign.
   const tidy = () => {
     try {
@@ -40,12 +51,33 @@ export async function quietWindow(what, measure, { minutes = 10, cpu = 30, gpu =
     } catch { /* gone */ }
   };
   process.once('exit', tidy);
+  // A run that goes on past the hour takes its sign down all the same.
+  const over = setInterval(() => {
+    if (process.env.NP_BENCH_TURN && new Date().getMinutes() < Number(process.env.NP_BENCH_TURN.split('-')[0])) tidy();
+  }, 5000);
   try {
     card = watchGpu();
     await card.ready();
     const take = monitor();
     let calm = 0, last = '';
+    let asked = false;
     while (calm < 3) {
+      const rest = untilTurn();
+      if (rest) {
+        // Somebody else's turn: nothing of ours stands in their way until it is over.
+        tidy();
+        release?.();
+        release = null;
+        asked = false;
+        calm = 0;
+        say(`not our turn, ${rest.toFixed(0)} minutes to go`);
+        await sleep(rest * 60000 + 500);
+        until = Date.now() + minutes * 60000;
+        take();
+        continue;
+      }
+      if (!asked) ask();
+      asked = true;
       if (Date.now() > until) throw new Error(`The machine did not get quiet in ${minutes} minutes: ${last}`);
       const from = Date.now();
       await sleep(3000);
@@ -68,6 +100,7 @@ export async function quietWindow(what, measure, { minutes = 10, cpu = 30, gpu =
     chrome = await launchChrome({ args: chromeArgs });
     return await measure(chrome.browser, { card, chromePid: chrome.pid, say, load: take });
   } finally {
+    clearInterval(over);
     await chrome?.close();
     card?.stop();
     release?.();
@@ -100,6 +133,21 @@ export async function clocks(which) {
     holder.stdin.end();
     await gone;
   };
+}
+
+/**
+ * The driver may lift or drop the clocks in the middle of a run. Of `pieces` ({ t0, t1 } in wall time) this keeps those that
+ * ran at the clock most of them had, and says how many it left out.
+ */
+export function steady(card, pieces) {
+  const at = pieces.map(({ t0, t1 }) => {
+    const seen = new Set(card.filter((x) => x.t >= t0 - 500 && x.t <= t1 + 1500).map((x) => x.memClock + '/' + Math.round(x.clock / 100)));
+    return seen.size === 1 ? [...seen][0] : 'changing';
+  });
+  const count = new Map();
+  for (const x of at) if (x !== 'changing') count.set(x, (count.get(x) ?? 0) + 1);
+  const usual = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return { kept: pieces.filter((_, i) => at[i] === usual), left: at.filter((x) => x !== usual).length };
 }
 
 // ---------------------------------------------------------------------------
@@ -229,13 +277,15 @@ export function installDriver() {
         g.step(2);
         const ms = performance.now() - t0;
         D.at += 2;
-        const row = { step: D.at, cpu: ms, render: P.renderMs, sim: P.simMs, passes: null };
+        const row = { step: D.at, cpu: ms, render: P.renderMs, sim: P.simMs };
         rows.push(row);
-        const read = timed ? P.read().then((passes) => { row.passes = passes; }) : P.idle();
+        const read = timed ? P.read().then((times) => Object.assign(row, times)) : P.idle();
         if (before) await before; // one frame ahead of the card, as in the game, so that it never waits for the processor long
         before = read;
       }
       await before;
+      // Between two frames the card copies what the processor sent for the next one. It has no pause there: it is behind.
+      rows.forEach((row, i) => { row.lead = timed && i ? row.start - rows[i - 1].end : 0; });
       return rows;
     },
 
