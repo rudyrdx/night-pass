@@ -65,8 +65,8 @@ describe('the numbers of one frame', () => {
 });
 
 it('says how far two pictures are apart', () => {
-  expect(difference(Buffer.from([1, 2, 3, 4]), Buffer.from([1, 2, 3, 4]))).toEqual({ channels: 0, share: 0, most: 0, mean: 0 });
-  expect(difference(Buffer.from([1, 2, 3, 4]), Buffer.from([1, 5, 3, 3]))).toEqual({ channels: 2, share: 0.5, most: 3, mean: 1 });
+  expect(difference(Buffer.from([1, 2, 3, 4]), Buffer.from([1, 2, 3, 4]))).toEqual({ channels: 0, share: 0, most: 0, mean: 0, brighter: 0.5 });
+  expect(difference(Buffer.from([1, 2, 3, 4]), Buffer.from([1, 5, 3, 3]))).toEqual({ channels: 2, share: 0.5, most: 3, mean: 1, brighter: 0.5 });
 });
 
 it('leaves out what ran while the clocks moved, or at another clock', () => {

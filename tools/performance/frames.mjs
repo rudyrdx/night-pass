@@ -17,16 +17,18 @@ import { drive, MAPS, MOUNTS, openBuild, options, quietWindow, sized } from './s
 /** Steps of the drive at which runs of pictures end; the ones pull request 3 used. */
 export const STOPS = [752, 1674, 2424, 3244, 4494];
 
+/** `brighter`: of the channels that differ, the share in which `b` is the brighter one. Far from a half, the whole picture shifts. */
 export function difference(a, b) {
-  let channels = 0, most = 0, sum = 0;
+  let channels = 0, most = 0, sum = 0, up = 0;
   for (let i = 0; i < a.length; i++) {
     const d = Math.abs(a[i] - b[i]);
     if (!d) continue;
     channels++;
+    if (b[i] > a[i]) up++;
     sum += d;
     if (d > most) most = d;
   }
-  return { channels, share: channels / a.length, most, mean: sum / a.length };
+  return { channels, share: channels / a.length, most, mean: sum / a.length, brighter: channels ? up / channels : 0.5 };
 }
 
 async function keepPictures(folder, name, a, b, { width, height }) {
@@ -92,7 +94,7 @@ export function judge({ b, again }) {
   return again.worst && b.most <= again.most && b.worst.channels <= 2 * again.worst.channels ? VERDICTS[1] : VERDICTS[b.most <= 1 ? 2 : 3];
 }
 
-const inWords = ({ different, worst, most }, frames) => different ? `${different} of ${frames} frames, at most ${worst.channels} channels (${(100 * worst.share).toFixed(4)}%), by ${most} at most` : 'none';
+const inWords = ({ different, worst, most }, frames) => different ? `${different} of ${frames} frames, at most ${worst.channels} channels (${(100 * worst.share).toFixed(4)}%, ${(100 * worst.brighter).toFixed(0)}% of them brighter), by ${most} at most` : 'none';
 
 async function main() {
   const o = options(process.argv.slice(2), { a: '', b: '', maps: MAPS.join(), sizes: 'low:1280x720,medium:1280x720', mounts: MOUNTS.join(), run: '16', settings: '', drives: '', query: '', out: '', json: '', wait: '10' });
@@ -104,7 +106,7 @@ async function main() {
       for (const spec of o.sizes.split(',')) {
         const [quality, text] = spec.split(':'), size = sized(text), games = [];
         try {
-          for (const build of [o.a, o.b, o.a]) games.push(await openBuild(browser, build, { map, quality, ...size, query: o.query }));
+          games.push(...await Promise.all([o.a, o.b, o.a].map((build) => openBuild(browser, build, { map, quality, ...size, query: o.query }))));
           const lines = await compareViews(games, tape, { mounts: o.mounts.split(','), run: Number(o.run), settings: o.settings ? JSON.parse(o.settings) : null, folder: o.out, label: `${map}-${quality}`, size });
           for (const l of lines) {
             const verdict = judge(l);
