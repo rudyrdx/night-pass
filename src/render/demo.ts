@@ -83,7 +83,6 @@ function makeRoad(): SceneModule {
   face.colorNode = vec3(SODIUM.r, SODIUM.g, SODIUM.b).mul(20000);
   const bulbs = new InstancedMesh(new BoxGeometry(0.3, 0.1, 0.6), face, 24);
   const haloMaterial = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
-  haloMaterial.userData.ownMotion = true; // it hangs on the lamp, not on the sky behind it
   haloMaterial.colorNode = vec3(SODIUM.r, SODIUM.g, SODIUM.b).mul(1.2);
   haloMaterial.opacityNode = normalView.z.clamp(0, 1).pow(6);
   const halos = new InstancedMesh(new SphereGeometry(1.4, 24, 16), haloMaterial, 24);

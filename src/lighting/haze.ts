@@ -48,7 +48,7 @@ import {
 } from 'three/tsl';
 import type { FrameContext } from '../core/types';
 import type { Lamp } from './lamps';
-import { hazeDensity, headlightCandela, headlights, lampAt, lampLevel, lampTables, surfaceDistance } from './shared';
+import { candelaAlong, hazeDensity, headlights, lampAt, lampLevel, lampTables, surfaceDistance, type LampRay } from './shared';
 
 const COLUMNS = 128;
 const ROWS = 72;
@@ -56,6 +56,9 @@ const ROWS = 72;
 const SLICES = [2.0, 5, 11, 24, 70] as const;
 /** Samples inside each range. Most of them where the line of sight passes the lamps, or main beam shows as blobs there. */
 const STEPS = [10, 6, 4, 3] as const;
+
+/** Squares along one side of the blocks the sheet is drawn in; see inBlocks(). */
+const BLOCK = 4;
 
 export { hazeDensity };
 
@@ -70,6 +73,27 @@ export interface Haze {
 
 type F = Node<'float'>;
 type V3 = Node<'vec3'>;
+
+/**
+ * The triangles of a PlaneGeometry in another order: in blocks of 4 x 4 squares, two abreast, down the sheet. Each
+ * corner of the beam sheet costs 46 texture reads, and a graphics card keeps only the last few dozen it worked out, or
+ * works in handfuls of 32. A whole row has 129, so in rows nearly every corner is worked out twice.
+ */
+export function inBlocks(index: ArrayLike<number>, columns: number, rows: number): number[] {
+  const out: number[] = [];
+  for (let strip = 0; strip < columns; strip += 2 * BLOCK) {
+    for (let top = 0; top < rows; top += BLOCK) {
+      for (let left = strip; left < Math.min(columns, strip + 2 * BLOCK); left += BLOCK) {
+        for (let y = top; y < Math.min(rows, top + BLOCK); y++) {
+          for (let x = left; x < Math.min(columns, left + BLOCK); x++) {
+            for (let k = 0; k < 6; k++) out.push(index[(y * columns + x) * 6 + k]!);
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
 
 export function createHaze(lamps: readonly Lamp[]): Haze {
   const root = new Group();
@@ -111,6 +135,15 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
       Fn(() => {
         const step = ray().toVar();
         const metres = step.length().toVar();
+        // All samples lie on one straight line, so its start and its direction are turned into the lamps' frame once,
+        // here, and each sample only adds up.
+        const inLampFrame = (v: V3): V3 => vec3(v.dot(headlights.right), v.dot(headlights.up), v.dot(headlights.forward)) as unknown as V3;
+        const direction = inLampFrame(step as unknown as V3).toVar();
+        const metres2 = step.dot(step).toVar();
+        const lamps = ([[headlights.leftPosition, headlights.leftAim], [headlights.rightPosition, headlights.rightAim]] as const).map(([position, aim]) => {
+          const from = cameraPosition.sub(position).toVar() as unknown as V3;
+          return { from: inLampFrame(from).toVar(), along: from.dot(step).toVar(), aim: aim as unknown as Node<'vec2'> };
+        });
         const total: F[] = [];
         for (let k = 0; k < 4; k++) {
           const near = SLICES[k]!;
@@ -123,19 +156,19 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
             const e1 = near * Math.pow(far / near, (i + 1) / steps);
             const t = Math.sqrt(e0 * e1);
             const p = cameraPosition.add(step.mul(t)).toVar() as unknown as V3;
-            const path = metres.mul(t).add(p.sub(headlights.leftPosition).length());
             // The hot points right at the lamps are softened: a few samples cannot follow them.
-            const lit = (lampPosition: V3, aim: Node<'vec2'>): F => {
-              const beam = p.sub(lampPosition).toVar() as unknown as V3;
+            const [left, right] = lamps.map(({ from, along, aim }) => {
+              const beam = from.add(direction.mul(t)).toVar();
               const d2 = beam.dot(beam).toVar();
+              const length = d2.sqrt().toVar();
               // Droplets throw little light back, slightly more exactly along the beam.
-              const offAxis = float(1).sub(beam.dot(step).div(d2.sqrt().mul(metres))).max(0);
+              const offAxis = float(1).sub(along.add(metres2.mul(t)).div(length.mul(metres))).max(0);
               const phase = exp(offAxis.mul(-1500)).mul(0.004).add(0.0045);
-              return headlightCandela(beam, aim).mul(phase).div(d2.add(2.5)) as unknown as F;
-            };
-            const lux = lit(headlights.leftPosition as unknown as V3, headlights.leftAim as unknown as Node<'vec2'>)
-              .add(lit(headlights.rightPosition as unknown as V3, headlights.rightAim as unknown as Node<'vec2'>))
-              .mul(exp(path.mul(density).negate()));
+              const candela = candelaAlong({ forward: beam.z, right: beam.x, up: beam.y, length } as unknown as LampRay, aim);
+              return { length, light: candela.mul(phase).div(d2.add(2.5)) as unknown as F };
+            }) as unknown as [{ length: F; light: F }, { length: F; light: F }];
+            const path = metres.mul(t).add(left.length);
+            const lux = left.light.add(right.light).mul(exp(path.mul(density).negate()));
             sum.addAssign(lux.mul(thickness(p)).mul(metres.mul(e1 - e0)));
           }
           total.push(sum);
@@ -157,11 +190,17 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
       const scattered = ranges.dot(cover).mul(density).mul(mix(1, MAIN_BEAM_WALL, headlights.highBeam)).mul(beamGain);
       return vec4(headlights.color.mul(scattered), 1);
     });
-    beamMaterial.vertexNode = vec4(positionGeometry.xy, 0.5, 1);
+    // The sheet hangs just short of where the first range begins. A pixel that shows something nearer than that would
+    // get exactly nothing, so the depth test can turn it away before it is shaded: from the driver's seat that is the
+    // whole cabin, half the picture.
+    const start = cameraProjectionMatrix.mul(vec4(0, 0, -(SLICES[0] - 0.01), 1));
+    beamMaterial.vertexNode = vec4(positionGeometry.xy, start.z.div(start.w), 1);
     beamMaterial.colorNode = colour();
     additive(beamMaterial);
+    beamMaterial.depthTest = true;
   }
   const sheet: BufferGeometry = new PlaneGeometry(2, 2, COLUMNS, ROWS);
+  sheet.setIndex(inBlocks(sheet.index!.array, COLUMNS, ROWS));
   // (colorNode, not fragmentNode: only the former works when the scene pass also writes velocity.)
   const beams = new Mesh(sheet, beamMaterial);
   beams.name = 'headlight haze';

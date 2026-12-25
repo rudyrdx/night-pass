@@ -50,12 +50,12 @@ export interface CityShading {
 }
 
 export function createShading(noiseMap: Texture, signs: SignLight): CityShading {
-  const wetness = uniform(0.8);
+  const wetness = uniform(0.8).setGroup(renderGroup);
   const time = uniform(0).setGroup(renderGroup);
   const density = uniform(0.005).setGroup(renderGroup);
   const signals = uniform(new Vector2(1, 0)).setGroup(renderGroup);
-  const signFrame = uniform(signs.frame);
-  const glow = uniform(new Vector3(...SKY_GLOW));
+  const signFrame = uniform(signs.frame).setGroup(renderGroup);
+  const glow = uniform(new Vector3(...SKY_GLOW)).setGroup(renderGroup);
 
   const signLux = Fn(([p]: [V3]) => {
     const s = texture(signs.texture, p.xz.sub(signFrame.xy).mul(signFrame.z), 0).toVar();

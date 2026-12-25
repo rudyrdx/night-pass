@@ -19,7 +19,7 @@
  *    so lamps leave a sharp streak inside a wide soft one. Two lobes.
  */
 import { LightingModel, MeshStandardNodeMaterial } from 'three/webgpu';
-import { cameraWorldMatrix, float, mix, normalView, positionViewDirection, positionWorld, property, roughness, smoothstep, step, uniform, vec3 } from 'three/tsl';
+import { cameraWorldMatrix, float, mix, normalView, positionViewDirection, positionWorld, property, renderGroup, roughness, smoothstep, step, uniform, vec3 } from 'three/tsl';
 import { Color, Vector2, Vector3 } from 'three/webgpu';
 
 // TSL's published types do not follow values through long chains; nodes built
@@ -53,8 +53,8 @@ export const surf = {
 
 /** Faint light from the sky and the lit haze, in cd/m². What puddles show when no lamp is in them. */
 export const skyGlow = {
-  horizon: uniform(new Color(0.012, 0.0125, 0.0135)),
-  zenith: uniform(new Color(0.0022, 0.0025, 0.0032)),
+  horizon: uniform(new Color(0.012, 0.0125, 0.0135)).setGroup(renderGroup),
+  zenith: uniform(new Color(0.0022, 0.0025, 0.0032)).setGroup(renderGroup),
 };
 
 /**
@@ -63,13 +63,13 @@ export const skyGlow = {
  */
 export const mouth = {
   /** Middle of the opening at road level, unit vectors into the tunnel and to the right. */
-  centre: uniform(new Vector3()),
-  inward: uniform(new Vector3(0, 0, -1)),
-  right: uniform(new Vector3(1, 0, 0)),
+  centre: uniform(new Vector3()).setGroup(renderGroup),
+  inward: uniform(new Vector3(0, 0, -1)).setGroup(renderGroup),
+  right: uniform(new Vector3(1, 0, 0)).setGroup(renderGroup),
   /** Half width and height of the opening, metres. */
-  size: uniform(new Vector2(4.5, 5.6)),
+  size: uniform(new Vector2(4.5, 5.6)).setGroup(renderGroup),
   /** Luminance of the lit lower wall, cd/m², already faded for distance. 0 = no tunnel ahead. */
-  color: uniform(new Color(0, 0, 0)),
+  color: uniform(new Color(0, 0, 0)).setGroup(renderGroup),
 };
 
 const mouthSeenAlong = (dir: N, blur: N): N => {
@@ -97,13 +97,24 @@ const schlick = (f0: N, cos: N): N => {
   return float(f0).add(float(1).sub(f0).mul(m2.mul(m2).mul(m)));
 };
 
-/** GGX distribution times height-correlated visibility. */
-const ggx = (alpha: N, nh: N, nl: N, nv: N): N => {
+/** One lobe as this pixel is seen: the part of ggx() that no lamp changes. */
+interface Lobe {
+  a2: N;
+  rest: N;
+  seen: N;
+}
+const lobe = (alpha: N, nv: N): Lobe => {
   const a2 = alpha.mul(alpha).toVar();
+  const rest = float(1).sub(a2).toVar();
+  return { a2, rest, seen: nv.mul(nv).mul(rest).add(a2).sqrt().toVar() };
+};
+
+/** GGX distribution times height-correlated visibility. */
+const ggx = ({ a2, rest, seen }: Lobe, nh: N, nl: N, nv: N): N => {
   const k = nh.mul(nh).mul(a2.sub(1)).add(1);
   const d = a2.div(k.mul(k).mul(PI).max(1e-7));
-  const gv = nl.mul(nv.mul(nv).mul(float(1).sub(a2)).add(a2).sqrt());
-  const gl = nv.mul(nl.mul(nl).mul(float(1).sub(a2)).add(a2).sqrt());
+  const gv = nl.mul(seen);
+  const gl = nv.mul(nl.mul(nl).mul(rest).add(a2).sqrt());
   return d.mul(float(0.5).div(gv.add(gl).max(1e-5)));
 };
 
@@ -117,14 +128,31 @@ const ggx = (alpha: N, nh: N, nl: N, nv: N): N => {
 export type MirrorSource = (direction: N, roughness: N, lobes: { alphaSharp: N; alphaWide: N; sharpness: N }) => N;
 
 /** Strength of the mirror source, 0 = off. */
-export const mirrorAmount = uniform(1);
+export const mirrorAmount = uniform(1).setGroup(renderGroup);
 
 class WetLightingModel extends LightingModel {
+  /**
+   * What every lamp needs to know of this pixel and none of them changes. A road in the city is lit by a dozen lamps a
+   * pixel, in loops, and the shader compiler does not move this out of them.
+   */
+  private pixel: { nv: N; wide: Lobe; sharp: Lobe; outOfWater: N } | null = null;
+
   constructor(private readonly mirror: MirrorSource | null) {
     super();
   }
 
+  override start(builder: N): void {
+    const V = positionViewDirection as N;
+    const nvm = surf.solidNormal.dot(V).clamp(0.002, 1).toVar();
+    const nv = (normalView as N).dot(V).clamp(0.004, 1).toVar();
+    this.pixel = {
+      nv, wide: lobe(surf.alphaWide, nv), sharp: lobe(surf.alphaSharp, nv), outOfWater: float(1).sub(surf.submerged.mul(schlick(0.02, nvm))).toVar(),
+    };
+    super.start(builder);
+  }
+
   override direct({ lightDirection, lightColor, reflectedLight }: N): void {
+    const { nv, wide, sharp, outOfWater } = this.pixel!;
     const L = vec3(lightDirection).toVar() as N;
     const V = positionViewDirection as N;
     const H = L.add(V).normalize().toVar();
@@ -134,7 +162,6 @@ class WetLightingModel extends LightingModel {
     // Soft terminator. The full effect of unseen slopes is already in the measured `retro`.
     const facing = x.add(x.mul(x).add(surf.slopeVar.mul(0.05)).sqrt()).mul(0.5).toVar();
     const nlm = x.clamp(0.002, 1).toVar();
-    const nvm = surf.solidNormal.dot(V).clamp(0.002, 1).toVar();
     // Only for a lamp close to the line of sight, i.e. the car's own.
     const lv = L.dot(V).clamp();
     const lv2 = lv.mul(lv);
@@ -142,16 +169,15 @@ class WetLightingModel extends LightingModel {
     const back = lv4.mul(lv4).mul(smoothstep(-0.02, 0.03, x));
     const throughWater = float(1)
       .sub(surf.submerged.mul(schlick(0.02, nlm)))
-      .mul(float(1).sub(surf.submerged.mul(schlick(0.02, nvm))));
+      .mul(outOfWater);
     const body = surf.albedo.mul(facing.mul(1 / PI)).add(surf.retro.mul(back)).mul(throughWater);
     reflectedLight.directDiffuse.addAssign(vec3(lightColor).mul(body));
 
     // --- light that bounces off the top
     const nl = (normalView as N).dot(L).clamp().toVar();
-    const nv = (normalView as N).dot(V).clamp(0.004, 1).toVar();
     const nh = (normalView as N).dot(H).clamp().toVar();
     const vh = V.dot(H).clamp();
-    const lobes = mix(ggx(surf.alphaWide, nh, nl, nv), ggx(surf.alphaSharp, nh, nl, nv), surf.sharpness);
+    const lobes = mix(ggx(wide, nh, nl, nv), ggx(sharp, nh, nl, nv), surf.sharpness);
     const f = schlick(0.022, vh).mul(surf.gloss);
     reflectedLight.directSpecular.addAssign(vec3(lightColor).mul(lobes.mul(f).mul(nl)));
   }
