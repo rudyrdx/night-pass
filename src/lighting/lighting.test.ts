@@ -8,8 +8,10 @@ import { carLamps, createLampSelector, createLighting } from './index';
 import { blinkLevel, buildLampField, buildLamps, CELL_LAMPS, GRID, shapeOf } from './lamps';
 import { cutoffHeight, highBeamCandela, lowBeamCandela, sideSpillCandela } from './pattern';
 import { inBlocks } from './haze';
-import { RigLight, takesLight } from './rig-light';
+import { reflected, RigLight, takesLight } from './rig-light';
 import { applyHeadlights, headlights } from './shared';
+
+const info = { bodyHalfExtents: [0.82, 0.5, 2.2] } as unknown as VehicleInfo;
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
 /** Angles from the horizontal, as in the visual spec; the lamp frame is dipped by 0.6 degrees. */
@@ -187,9 +189,23 @@ describe('mirror-image lamps', () => {
     // 0.25 m a frame is 65 km/h.
     expect(worst).toBeLessThan(0.05);
   });
+  it('are handed to the shader by number as well, so that none is counted twice', async () => {
+    const lights: LightInstance[] = Array.from({ length: 5 }, (_, i) => ({ kind: 'street', position: [3, 8, -i * 30], color: [1, 0.4, 0], intensity: 2200, s: i * 30 }));
+    const lighting = await createLighting({ track: null, geometry: { lights }, info }, { haze: false });
+    const frame = neutralFrame();
+    for (const s of [0, 40, 41, 100, 900]) {
+      frame.vehicle.s = s;
+      lighting.update(frame);
+      const slots = reflected.slots.array;
+      const numbers = [...reflected.first.value.toArray(), ...reflected.second.value.toArray()];
+      expect(numbers).toEqual(slots.map((slot) => (slot.z > 0 ? slot.x : -1)));
+      expect(numbers.filter((n) => n >= 0).length).toBe(lights.filter((l) => l.s - s > 14 && l.s - s < 240).length);
+      // An empty slot names lamp 0 with no weight: the shader must tell it from the real one.
+      expect(slots.every((slot) => slot.z === 1 || slot.y === 0)).toBe(true);
+    }
+    lighting.dispose();
+  });
 });
-
-const info = { bodyHalfExtents: [0.82, 0.5, 2.2] } as unknown as VehicleInfo;
 
 describe('starter', () => {
   it('leaves the headlights alone', () => {

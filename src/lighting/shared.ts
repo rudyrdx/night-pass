@@ -194,7 +194,7 @@ export const lampTables = {
   data: lampData,
   grid: lampGrid,
   /** World x, z of the grid corner, and 1 / cell size. */
-  origin: uniform(new Vector3(0, 0, 1)),
+  origin: uniform(new Vector3(0, 0, 1)).setGroup(renderGroup),
   /** Brightness right now of steady lights (always 1) and of the two groups of blinking signals. */
   blink: uniform(new Vector3(1, 1, 1)).setGroup(renderGroup),
 };
@@ -277,17 +277,29 @@ export function lampAt(index: Node<'int'>, worldPosition: Node<'vec3'>): LampSam
   };
 }
 
-/** Runs `body` for every lamp that reaches `worldPosition`. Must be called inside a TSL Fn or a light's setup. */
-export function forEachLamp(worldPosition: Node<'vec3'>, body: (lamp: LampSample) => void): void {
+/**
+ * Runs `body` for every lamp that reaches `worldPosition`, but for those whose number `skip` says yes to. Must be
+ * called inside a TSL Fn or a light's setup.
+ */
+export function forEachLamp(worldPosition: Node<'vec3'>, body: (lamp: LampSample) => void, skip?: (index: Node<'float'>) => Node<'bool'>): void {
   const cell = worldPosition.xz.sub(lampTables.origin.xy).mul(lampTables.origin.z).floor().clamp(0, GRID - 1);
   const base = ivec2(int(cell.x).mul(CELL_TEXELS), int(cell.y)).toVar();
+  // A texel lists four lamps. It is read once and then shifted along: picking component `i % 4` instead would make the
+  // compiler keep the vector in indexable memory, which is slow.
+  const four = vec4(0).toVar();
   Loop({ start: int(0), end: int(CELL_LAMPS), type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
-    const four = vec4(textureLoad(lampGrid, base.add(ivec2(i.div(4), 0)))).toVar() as unknown as { element(i: Node): Node<'float'> };
-    const entry = int(four.element(i.mod(4))).toVar();
+    If(i.mod(4).equal(0), () => {
+      four.assign(textureLoad(lampGrid, base.add(ivec2(i.div(4), 0))));
+    }).Else(() => {
+      four.assign(four.yzwx);
+    });
+    const entry = int(four.x).toVar();
     If(entry.lessThanEqual(0), () => {
       Break();
     });
-    body(lampAt(entry.sub(1) as unknown as Node<'int'>, worldPosition));
+    const each = (): void => body(lampAt(entry.sub(1) as unknown as Node<'int'>, worldPosition));
+    if (skip) If(skip(four.x.sub(1) as unknown as Node<'float'>).not(), each);
+    else each();
   });
 }
 
