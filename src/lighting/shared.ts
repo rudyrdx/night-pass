@@ -117,21 +117,18 @@ export function getPatternTexture(): DataTexture {
   return t;
 }
 
-/** One ray in the lamps' common frame: metres forward, to the right and up, and 1 / its length (see closenessOf). */
+/** One ray in the lamps' common frame: metres forward, to the right and up, and its length. */
 export interface LampRay {
   forward: Node<'float'>;
   right: Node<'float'>;
   up: Node<'float'>;
-  closeness: Node<'float'>;
+  length: Node<'float'>;
 }
 
-/** 1 / distance from its square, and never more than 1000. */
-export const closenessOf = (d2: Node<'float'>): Node<'float'> => d2.max(1e-6).inverseSqrt() as unknown as Node<'float'>;
+const candela = (ray: Node<'vec3'>, aim: Node<'vec2'>, withSpill: boolean): Node<'float'> =>
+  candelaAlong({ forward: ray.dot(headlights.forward), right: ray.dot(headlights.right), up: ray.dot(headlights.up), length: ray.length() } as unknown as LampRay, aim, withSpill);
 
-/**
- * The intensity of the beam along such a ray: headlightCandela() for a caller that has the ray in the lamps' frame
- * already. `withSpill` adds the weak light beside the beam, which surfaces receive (RigLight) and nothing else does.
- */
+/** headlightCandela() for a caller that has the ray in the lamps' frame already. */
 export const candelaAlong = (ray: LampRay, aim: Node<'vec2'>, withSpill = false): Node<'float'> => {
   const z = ray.forward.toVar();
   const inv = z.max(1e-3).reciprocal();
@@ -142,28 +139,29 @@ export const candelaAlong = (ray: LampRay, aim: Node<'vec2'>, withSpill = false)
   const beam = mix(cd.r, cd.g, headlights.highBeam);
   return (withSpill ? beam.add(cd.b.mul(headlights.sideSpill)) : beam)
     .mul(headlights.intensity)
-    .mul(z.mul(ray.closeness).smoothstep(0.0, 0.12)) as unknown as Node<'float'>;
+    .mul(z.div(ray.length.max(1e-3)).smoothstep(0.0, 0.12)) as unknown as Node<'float'>;
 };
 
 /** Intensity in candela that one lamp sends along `ray` (world, any length, pointing away from the lamp). The beam only, without the side spill. */
-export const headlightCandela = /*@__PURE__*/ Fn(([ray, aim]: [Node<'vec3'>, Node<'vec2'>]) =>
-  candelaAlong({ forward: ray.dot(headlights.forward), right: ray.dot(headlights.right), up: ray.dot(headlights.up), closeness: closenessOf(ray.dot(ray) as Node<'float'>) } as unknown as LampRay, aim));
+export const headlightCandela = /*@__PURE__*/ Fn(([ray, aim]: [Node<'vec3'>, Node<'vec2'>]) => candela(ray, aim, false));
 
-/** Lux per channel from `candela` at the squared distance `d2`. The right-hand reflector is a little more tarnished than the left. */
-export const headlightLuxAt = (side: HeadlightSide, candela: Node<'float'>, d2: Node<'float'>): Node<'vec3'> =>
-  // The lamp face is 16 cm across: do not let the inverse square run away right in front of it.
-  headlights.color.mul(candela.mul(side === 'left' ? 1 : 0.9).div(d2.add(0.02))) as unknown as Node<'vec3'>;
+/** The same with the side spill: what surfaces receive. */
+const headlightCandelaOnSurface = /*@__PURE__*/ Fn(([ray, aim]: [Node<'vec3'>, Node<'vec2'>]) => candela(ray, aim, true));
 
 /**
  * Illuminance in lux, as linear RGB, that ONE lamp delivers to a surface at
- * `worldPosition` which faces it: the beam only, for reflectors, rain and mist.
- * No shadowing.
+ * `worldPosition` which faces it. No shadowing. `withSpill` adds the weak light
+ * beside the beam, which the rig light gives every lit surface; reflectors,
+ * rain and mist do without it.
  */
-export function headlightIlluminanceFrom(side: HeadlightSide, worldPosition: Node<'vec3'>): Node<'vec3'> {
+export function headlightIlluminanceFrom(side: HeadlightSide, worldPosition: Node<'vec3'>, withSpill = false): Node<'vec3'> {
   const position = side === 'left' ? headlights.leftPosition : headlights.rightPosition;
   const aim = side === 'left' ? headlights.leftAim : headlights.rightAim;
   const ray = worldPosition.sub(position);
-  return headlightLuxAt(side, headlightCandela(ray, aim) as unknown as Node<'float'>, ray.dot(ray) as Node<'float'>);
+  // The lamp face is 16 cm across: do not let the inverse square run away right in front of it.
+  // And the right-hand reflector is a little more tarnished than the left.
+  const e = (withSpill ? headlightCandelaOnSurface : headlightCandela)(ray, aim).mul(side === 'left' ? 1 : 0.9).div(ray.dot(ray).add(0.02));
+  return headlights.color.mul(e) as unknown as Node<'vec3'>;
 }
 
 /**
@@ -270,11 +268,8 @@ export interface LampSample {
   direction: Node<'vec3'>;
   /** Lux per channel arriving at the point on a surface facing the lamp, faded to 0 at the lamp's range. */
   lux: Node<'vec3'>;
-  /** The same without the range fade: the lamp's colour times `strength`. */
+  /** The same without the range fade. */
   unfaded: Node<'vec3'>;
-  strength: Node<'float'>;
-  /** The range fade: 1 at the lamp, 0 at its range. */
-  fade: Node<'float'>;
 }
 
 /** The curve of smoothstep() for a share that is already 0 at one edge and 1 at the other. */
@@ -299,24 +294,20 @@ export function lampAt(index: Node<'int'>, worldPosition: Node<'vec3'>): LampSam
  */
 export function lampSeen(toLamp: Node<'vec3'>, above: Node<'float'>, reach: Node<'float'>, color: Node<'vec4'>, shape: Node<'vec4'>, level?: Node<'float'>): LampSample {
   const d2 = toLamp.dot(toLamp).toVar();
-  const closeness = closenessOf(d2 as unknown as Node<'float'>).toVar();
+  const closeness = d2.max(1e-6).inverseSqrt().toVar();
   const cosDown = above.mul(closeness).toVar();
   // The table holds the slopes of these steps, so that nothing is divided here.
   const beam = eased(cosDown.sub(shape.x).mul(shape.y)).mul(mix(float(1), shape.z, eased(cosDown.mul(2).sub(1)))).max(color.w.fract());
   const below = eased(above.negate().mul(shape.w).sub(1)).oneMinus();
   const t = d2.mul(reach).toVar();
   const window = t.mul(t).oneMinus().clamp();
-  const fade = window.mul(window).toVar();
-  const lit = beam.mul(below);
-  const strength = (level ? lit.mul(level) : lit).div(d2.add(0.1)).toVar();
-  const unfaded = color.rgb.mul(strength);
+  const strength = beam.mul(below);
+  const unfaded = color.rgb.mul((level ? strength.mul(level) : strength).div(d2.add(0.1)));
   return {
     toLamp,
     direction: toLamp.mul(closeness).toVar() as unknown as Node<'vec3'>,
-    lux: unfaded.mul(fade) as unknown as Node<'vec3'>,
+    lux: unfaded.mul(window.mul(window)) as unknown as Node<'vec3'>,
     unfaded: unfaded as unknown as Node<'vec3'>,
-    strength: strength as unknown as Node<'float'>,
-    fade: fade as unknown as Node<'float'>,
   };
 }
 

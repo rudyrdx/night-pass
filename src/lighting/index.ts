@@ -18,7 +18,7 @@ import type { FrameContext, Track, TrackGeometry, VehicleInfo } from '../core/ty
 import { createHaze, type Haze } from './haze';
 import { createHeadlightShadow, SHADOW_MAPS } from './headlight-shadow';
 import { blinkLevel, buildLampField, buildLamps, isOpenYard, SIGHT_SPACING, SIGHT_STEPS, type Lamp, type LampField } from './lamps';
-import { MAX_REFLECTED, placeHeadlights, placeReflected, RigLight, reflected } from './rig-light';
+import { MAX_REFLECTED, placeReflected, RigLight, reflected } from './rig-light';
 import { applyHeadlights, CAR_LAMPS, carLamps, headlights, lampTables, NEAR_LAMPS, nearLamps, type UniformVec4Array } from './shared';
 
 export * from './shared';
@@ -102,7 +102,6 @@ export async function createLighting(deps: LightingDeps, options: LightingOption
       shown.direction = state.direction;
       shown.up = state.up;
       applyHeadlights(shown);
-      placeHeadlights(frame.camera);
 
       const { time } = frame.env;
       lampTables.blink.value.set(1, blinkLevel(time, 1), blinkLevel(time, 2));

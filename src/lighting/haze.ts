@@ -48,7 +48,7 @@ import {
 } from 'three/tsl';
 import type { FrameContext } from '../core/types';
 import type { Lamp } from './lamps';
-import { candelaAlong, closenessOf, hazeDensity, headlights, lampAt, lampLevel, lampTables, surfaceDistance, type LampRay } from './shared';
+import { candelaAlong, hazeDensity, headlights, lampAt, lampLevel, lampTables, surfaceDistance, type LampRay } from './shared';
 
 const COLUMNS = 128;
 const ROWS = 72;
@@ -140,7 +140,6 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
         const inLampFrame = (v: V3): V3 => vec3(v.dot(headlights.right), v.dot(headlights.up), v.dot(headlights.forward)) as unknown as V3;
         const direction = inLampFrame(step as unknown as V3).toVar();
         const metres2 = step.dot(step).toVar();
-        const perMetre = metres.reciprocal().toVar();
         const lamps = ([[headlights.leftPosition, headlights.leftAim], [headlights.rightPosition, headlights.rightAim]] as const).map(([position, aim]) => {
           const from = cameraPosition.sub(position).toVar() as unknown as V3;
           return { from: inLampFrame(from).toVar(), along: from.dot(step).toVar(), aim: aim as unknown as Node<'vec2'> };
@@ -161,12 +160,12 @@ export function createHaze(lamps: readonly Lamp[]): Haze {
             const [left, right] = lamps.map(({ from, along, aim }) => {
               const beam = from.add(direction.mul(t)).toVar();
               const d2 = beam.dot(beam).toVar();
-              const closeness = closenessOf(d2 as unknown as F).toVar();
+              const length = d2.sqrt().toVar();
               // Droplets throw little light back, slightly more exactly along the beam.
-              const offAxis = float(1).sub(along.add(metres2.mul(t)).mul(closeness).mul(perMetre)).max(0);
+              const offAxis = float(1).sub(along.add(metres2.mul(t)).div(length.mul(metres))).max(0);
               const phase = exp(offAxis.mul(-1500)).mul(0.004).add(0.0045);
-              const candela = candelaAlong({ forward: beam.z, right: beam.x, up: beam.y, closeness } as unknown as LampRay, aim);
-              return { length: d2.mul(closeness), light: candela.mul(phase).div(d2.add(2.5)) as unknown as F };
+              const candela = candelaAlong({ forward: beam.z, right: beam.x, up: beam.y, length } as unknown as LampRay, aim);
+              return { length, light: candela.mul(phase).div(d2.add(2.5)) as unknown as F };
             }) as unknown as [{ length: F; light: F }, { length: F; light: F }];
             const path = metres.mul(t).add(left.length);
             const lux = left.light.add(right.light).mul(exp(path.mul(density).negate()));
